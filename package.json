@@ -23,7 +23,8 @@
     "check:scripts": "node scripts/check-npm-scripts.mjs",
     "check:refund": "node scripts/check-refund.mjs",
     "check:exchange": "node scripts/check-exchange.mjs",
-    "check:migrations": "node scripts/check-migrations.mjs"
+    "check:migrations": "node scripts/check-migrations.mjs",
+    "check:inline-edit": "node scripts/check-inline-edit.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.48.1",

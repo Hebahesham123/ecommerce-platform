@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n, egp, num } from "@/lib/i18n";
 import { slotLabel } from "@/lib/offers";
 import { IcCash, IcCourier, IcChevron, IcX, IcRedo, IcRefresh, IcEdit, IcMail, IcFile, IcLink, IcPlus, IcTrash } from "@/components/icons";
@@ -178,6 +178,26 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
       <div className="grid gap-4 lg:grid-cols-3">
         {/* Main column */}
         <div className="space-y-4 lg:col-span-2">
+          {/* Editing happens here, in the page, with the order still
+              readable beneath it — fulfilment, what has been paid, the
+              courier and the timeline are what decide whether an edit is
+              sensible, and a dialog hid all four. */}
+          {modal === "edit" && d && (
+            <OrderEditorPanel
+              orderNumber={orderNumber}
+              ar={ar}
+              lang={lang}
+              detail={d}
+              onClose={() => setModal(null)}
+              onDone={async (entry, summary) => {
+                setModal(null);
+                if (entry) setTimeline((prev) => [entry, ...prev]);
+                flashOk(summary);
+                await load();
+              }}
+            />
+          )}
+
           {/* Fulfillment */}
           <div className="rounded-2xl border border-line bg-surface">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
@@ -660,21 +680,6 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
           }}
         />
       )}
-      {modal === "edit" && d && (
-        <EditOrderModal
-          orderNumber={orderNumber}
-          ar={ar}
-          lang={lang}
-          detail={d}
-          onClose={() => setModal(null)}
-          onDone={async (entry, summary) => {
-            setModal(null);
-            if (entry) setTimeline((prev) => [entry, ...prev]);
-            flashOk(summary);
-            await load();
-          }}
-        />
-      )}
       {modal === "return" && d && (
         <ReturnModal
           orderNumber={orderNumber}
@@ -1116,7 +1121,7 @@ function CustomerModal({ orderNumber, ar, detail, onClose, onDone }: {
  * lowered, and cannot be removed: the order must not claim to hold less than
  * what physically left.
  */
-function EditOrderModal({ orderNumber, ar, lang, detail, onClose, onDone }: {
+function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
   orderNumber: string;
   ar: boolean;
   lang: "ar" | "en";
@@ -1152,6 +1157,13 @@ function EditOrderModal({ orderNumber, ar, lang, detail, onClose, onDone }: {
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // A dialog announced itself by covering the screen. A card in a long page
+  // does not, so it brings itself into view once.
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
 
   async function ensureStock() {
     if (!stock) {
@@ -1228,23 +1240,26 @@ function EditOrderModal({ orderNumber, ar, lang, detail, onClose, onDone }: {
   }
 
   return (
-    <Modal
-      title={ar ? "تعديل الطلب" : "Edit order"}
-      subtitle={`#${orderNumber}`}
-      icon={IcEdit}
-      size="lg"
-      onClose={onClose}
+    <div
+      ref={panelRef}
+      className="rounded-2xl border-2 border-brand-600/40 bg-surface shadow-sm"
       dir={ar ? "rtl" : "ltr"}
-      footer={
-        <>
+    >
+      {/* Its own heading, because unlike a dialog this sits among other
+          cards and has to say what it is. */}
+      <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+        <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+          <IcEdit className="h-4 w-4 text-ink-soft" />
+          {ar ? "تعديل الطلب" : "Editing this order"}
+        </span>
+        <div className="flex items-center gap-2">
           <button onClick={onClose} className="btn-outline h-9 px-4 text-sm">{ar ? "إلغاء" : "Cancel"}</button>
           <button onClick={submit} disabled={busy || empty} className="btn-primary h-9 px-5 text-sm disabled:opacity-50">
             {busy ? "…" : ar ? "حفظ التعديل" : "Save changes"}
           </button>
-        </>
-      }
-    >
-      <div className="space-y-3">
+        </div>
+      </div>
+      <div className="space-y-3 px-4 py-3">
         <div className="space-y-2">
           {lines.map((l) => (
             <div key={l.key} className="flex items-center gap-2 rounded-xl border border-line px-2 py-2">
@@ -1360,7 +1375,7 @@ function EditOrderModal({ orderNumber, ar, lang, detail, onClose, onDone }: {
         {empty && <p className="text-sm text-rose-600">{ar ? "لا بد من صنف واحد على الأقل." : "An order needs at least one line."}</p>}
         {err && <p className="text-sm text-rose-600">{err}</p>}
       </div>
-    </Modal>
+    </div>
   );
 }
 
