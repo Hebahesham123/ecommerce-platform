@@ -72,6 +72,25 @@
 		@notread not method GET HEAD
 		respond @notread "read only" 405
 		rewrite * /store-media{path}
+		# The dashboard password (step 1.1 above) made every product image fail
+		# for whoever was logged in. A browser that has authenticated to an
+		# origin resends "Authorization: Basic ..." on EVERY request to it,
+		# images included, and the file store reads any Authorization header as
+		# an S3 signature to verify rather than as an anonymous request: the
+		# bucket is public, but a request carrying credentials it cannot verify
+		# is AccessDenied, not anonymous. Server-side the same GET without the
+		# header returns 200 and with a made-up Basic header returns 403.
+		#
+		# Customers never saw it, because they are never asked for the
+		# password. It would have come back the moment the password went away
+		# and staff logins (3.3) sent an Authorization header of their own, so
+		# it is stripped here rather than worked around.
+		#
+		# Only here. Every other proxied path has a backend that reads this
+		# header for real: /rest/v1 is PostgREST's JWT, :9443 below is the S3
+		# signature for uploads, and the website handles the mobile app's
+		# "Bearer <token>" on /api/storefront/* (src/lib/api/token.ts).
+		request_header -Authorization
 		reverse_proxy files:8333
 		header ?Cache-Control "public, max-age=86400"
 	}
