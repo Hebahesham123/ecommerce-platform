@@ -240,6 +240,83 @@ function cellsToImport(cells: Cells): ImportRow {
   };
 }
 
+// ---- Damaged text -----------------------------------------------------------
+/**
+ * Text that was written as UTF-8 and then read back as if it were Windows-1252.
+ *
+ * Excel on Windows does this every time a sheet with Arabic or curly quotes in
+ * it is saved as plain "CSV" instead of "CSV UTF-8", and the damage is not
+ * reversible from the sheet alone: "منتج" arrives as "Ù…Ù†ØªØ¬". Importing it
+ * would put that in the catalogue, on the storefront, in search, on invoices
+ * and in every WhatsApp message the shop sends, and the only fix afterwards is
+ * to find and re-import every affected row.
+ *
+ * So a sheet carrying it is refused, with the one instruction that fixes it.
+ *
+ * Each pattern is a two-character sequence, never a single letter: a lone "Ø"
+ * is a perfectly good Danish letter and the diameter sign a hardware sheet
+ * uses, while "Ø" followed by a continuation byte in the 0x80-0xBF range is
+ * Arabic that has been through the wrong decoder.
+ */
+const MOJIBAKE = [
+  // The second character is the euro sign when the file went through
+  // Windows-1252 and an invisible control character when it went through
+  // Latin-1. Both happen, so both are caught.
+  /\u00e2(\u20ac|[\u0080-\u009f])/,
+  /\u00c3[\u0080-\u00bf]/, //  Ã© — an accented Latin letter
+  /[\u00d8\u00d9\u00da\u00db][\u0080-\u00bf]/, //  Ø§ Ù„ — Arabic
+  /\u00ef\u00bb\u00bf/, //  ï»¿ — a byte-order mark read as text
+  /\u00c2[\u00a0-\u00bf]/, //  Â  — a non-breaking space or symbol
+];
+
+/** Does this cell's text show the damage? */
+export function hasMojibake(v: unknown): boolean {
+  const s = typeof v === "string" ? v : v == null ? "" : String(v);
+  if (!s) return false;
+  return MOJIBAKE.some((re) => re.test(s));
+}
+
+export type Mojibake = {
+  /** 1-based, counting the header as row 1, so it matches the spreadsheet. */
+  row: number;
+  /** 1-based column, likewise. */
+  column: number;
+  /** The damaged text itself, trimmed, so the merchant recognises the cell. */
+  text: string;
+};
+
+/**
+ * The first damaged cell in a sheet, header row included, or null.
+ *
+ * Only the first is reported: the encoding is a property of the whole file,
+ * so one cell is proof enough and a list of three thousand would not help.
+ */
+export function findMojibake(rows: unknown[][]): Mojibake | null {
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r] ?? [];
+    for (let c = 0; c < row.length; c++) {
+      if (hasMojibake(row[c])) {
+        return { row: r + 1, column: c + 1, text: String(row[c]).trim().slice(0, 60) };
+      }
+    }
+  }
+  return null;
+}
+
+/** The same check once the rows are parsed — the server's own backstop. */
+export function rowsHaveMojibake(rows: ImportRow[]): boolean {
+  return rows.some(
+    (r) =>
+      hasMojibake(r.productName) ||
+      hasMojibake(r.variantTitle) ||
+      hasMojibake(r.category) ||
+      hasMojibake(r.vendor) ||
+      hasMojibake(r.productType) ||
+      hasMojibake(r.sku) ||
+      r.tags.some(hasMojibake),
+  );
+}
+
 export type RowIssue = { row: number; problem: string };
 
 export type ParsedSheet = {

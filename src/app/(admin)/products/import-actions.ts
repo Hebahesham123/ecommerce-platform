@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { invalidateCatalog } from "@/lib/storefront-data";
-import type { ImportRow } from "@/lib/product-import";
+import { rowsHaveMojibake, type ImportRow } from "@/lib/product-import";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -54,6 +54,12 @@ export async function importInventoryRows(
 ): Promise<ActionResult<ImportSummary>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!rows.length) return { ok: true, data: { created: 0, updated: 0, failed: 0, errors: [] } };
+
+  // The UI refuses a file whose text was damaged by the wrong encoding, but a
+  // server action is a POST endpoint whose id ships in the page bundle, so the
+  // same refusal has to stand here. Damaged names are not repairable once
+  // written: they would reach the storefront, search, invoices and WhatsApp.
+  if (rowsHaveMojibake(rows)) return { ok: false, error: "mojibake" };
 
   const summary: ImportSummary = { created: 0, updated: 0, failed: 0, errors: [] };
   const note = (msg: string) => {

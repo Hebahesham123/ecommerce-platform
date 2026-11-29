@@ -269,5 +269,49 @@ ok("the theme's own thumbnail is clicked before the image is forced",
 ok("srcset cannot override the picture we set",
    /m\.removeAttribute\('srcset'\)/.test(handler));
 
+// ---- a damaged sheet is refused -------------------------------------------
+// The patterns are lifted out of the real file and run, rather than read:
+// a detector that rejects a legitimate Arabic or Danish name would stop an
+// import for no reason, and only running it proves it does not.
+const importer = read("src/lib/product-import.ts");
+const block = importer.match(/const MOJIBAKE = \[([\s\S]*?)\n\];/);
+ok("the damaged-text patterns are where the test can reach them", !!block);
+if (block) {
+  const MOJIBAKE = eval("[" + block[1] + "\n]");
+  const flags = (s) => MOJIBAKE.some((re) => re.test(s));
+
+  // Arabic written as UTF-8 and read back as Windows-1252, which is what
+  // Excel's plain "CSV" does every time.
+  ok("Arabic through the wrong decoder is caught", flags("Ù…Ù†ØªØ¬"));
+  ok("a curly quote through the wrong decoder is caught", flags("â€œLipstickâ€"));
+  ok("an accented Latin letter is caught", flags("CrÃ¨me de jour"));
+  ok("a byte-order mark read as text is caught", flags("\u00ef\u00bb\u00bfProduct name"));
+
+  // And the names that must still import. A lone Ø is a Danish letter and the
+  // diameter sign a hardware sheet uses; real Arabic is above U+0600 and
+  // cannot look like this.
+  ok("real Arabic imports", !flags("أحمر شفاه مطفي رقم ٣"));
+  ok("a diameter measurement imports", !flags("Brush Ø 10 mm"));
+  ok("a Danish name imports", !flags("Ødegård Jørgensen"));
+  ok("a French name imports", !flags("Crème de la crème"));
+  ok("an em dash imports", !flags("Lipstick — Nude 04"));
+  ok("a lone Ø imports", !flags("Ø"));
+}
+
+ok("the row and column it reports match the spreadsheet",
+   /row: r \+ 1, column: c \+ 1/.test(importer));
+ok("the header row is checked too",
+   /for \(let r = 0; r < rows\.length; r\+\+\)/.test(importer));
+ok("the import UI refuses the file before any mapping",
+   /const damaged = findMojibake\(rows\);/.test(read("src/components/product-import.tsx")));
+ok("the message says how to fix it, in both languages",
+   /re-save it as CSV UTF-8/.test(read("src/components/product-import.tsx"))
+   && /CSV UTF-8 أو/.test(read("src/components/product-import.tsx")));
+// A server action is a POST endpoint whose id ships in the page bundle, so the
+// refusal cannot live only in the UI.
+ok("the server action refuses it as well",
+   /if \(rowsHaveMojibake\(rows\)\) return \{ ok: false, error: "mojibake" \};/
+     .test(read("src/app/(admin)/products/import-actions.ts")));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
