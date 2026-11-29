@@ -374,8 +374,14 @@ export async function createOrderReturn(
 
     // Refund the money that was actually collected, capped so it can never
     // exceed what was paid (a partly-paid or COD order refunds only that much).
+    //
+    // Returns only. An exchange now rewrites the order's own lines and total
+    // (migration 0071), so the difference already shows as the balance —
+    // refunding it here as well would count it twice. Swapping down leaves
+    // the order overpaid, and the merchant refunds that deliberately with
+    // the Refund button, which is audited and cannot double-fire.
     let refunded = 0;
-    if (created.data.refundAmount > 0) {
+    if (created.data.kind !== "exchange" && created.data.refundAmount > 0) {
       const { data: order } = await supabase
         .from("store_orders")
         .select("amount_paid,payment_method")
@@ -390,7 +396,8 @@ export async function createOrderReturn(
           p_amount: refundable,
           p_method: s(order?.payment_method) || "cash",
           p_reference: created.data.reference,
-          p_note: `${created.data.kind === "exchange" ? "Exchange" : "Return"} ${created.data.reference}`,
+          // Only returns reach here now, so the label is not a question.
+          p_note: `Return ${created.data.reference}`,
         });
         if (!refErr) refunded = refundable;
       }
