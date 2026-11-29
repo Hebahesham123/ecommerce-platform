@@ -292,4 +292,120 @@ begin
   end if;
 end $$;
 
+-- ---- prove it ---------------------------------------------------------------
+-- Everything below is created by the test and rolled back: two products, a
+-- location, stock, a paid order with a fulfilled line, and an exchange
+-- request. Nothing is borrowed from the real catalogue, so it behaves the
+-- same on an empty database as on a full one.
+--
+-- The swap: one item at 5,000 (paid for, shipped) for one at 4,000.
+do $$
+declare
+  v_loc     uuid;
+  v_old     uuid;
+  v_new     uuid;
+  v_order   uuid;
+  v_oi      uuid;
+  v_req     uuid;
+  v_num     text := '__selftest_ex_' || substr(md5(random()::text), 1, 8);
+  v_audit0  bigint;
+  v_audit1  bigint;
+  v_lines   integer;
+  v_total   numeric;
+  v_sub     numeric;
+  v_paid    numeric;
+  v_ful     integer;
+  v_refunds integer;
+  rewritten   boolean := false;
+  unfulfilled boolean := false;
+  no_refund   boolean := false;
+  audited     boolean := false;
+  idempotent  boolean := false;
+begin
+  begin
+    insert into locations (name, is_default) values ('__selftest_loc__', false) returning id into v_loc;
+    insert into inventory_items (product_name, tracked, price)
+      values ('__selftest_old__', true, 5000) returning id into v_old;
+    insert into inventory_items (product_name, tracked, price)
+      values ('__selftest_new__', true, 4000) returning id into v_new;
+    -- Only the replacement needs stock; the returned one is already with the
+    -- customer.
+    insert into inventory_levels (item_id, location_id, on_hand) values (v_new, v_loc, 10);
+
+    insert into store_orders
+      (order_number, customer_name, phone, subtotal, shipping, total, amount_paid,
+       payment_status, fulfillment_status)
+    values (v_num, '__selftest__', '+200000000000', 5000, 0, 5000, 5000, 'paid', 'fulfilled')
+    returning id into v_order;
+
+    insert into store_order_items
+      (order_id, item_id, product_name, price, quantity, fulfilled_quantity)
+    values (v_order, v_old, '__selftest_old__', 5000, 1, 1)
+    returning id into v_oi;
+
+    insert into return_requests
+      (reference, kind, order_id, order_number, phone, order_created_at, window_expires_at)
+    values ('__selftest_ex__', 'exchange', v_order, v_num, '+200000000000', now(), now() + interval '14 days')
+    returning id into v_req;
+
+    insert into return_request_items
+      (request_id, direction, item_id, order_item_id, product_name, price, quantity)
+    values (v_req, 'return', v_old, v_oi, '__selftest_old__', 5000, 1);
+    insert into return_request_items
+      (request_id, direction, item_id, product_name, price, quantity)
+    values (v_req, 'replacement', v_new, '__selftest_new__', 4000, 1);
+
+    select count(*) into v_audit0 from admin_audit;
+
+    -- the exchange
+    perform complete_return_request(v_req, true, 'selftest');
+
+    -- 1. the order's lines and totals follow the swap
+    select count(*) into v_lines from store_order_items where order_id = v_order;
+    select subtotal, total, amount_paid into v_sub, v_total, v_paid
+      from store_orders where id = v_order;
+    rewritten := v_lines = 1
+             and exists (select 1 from store_order_items
+                          where order_id = v_order and product_name = '__selftest_new__' and quantity = 1)
+             and not exists (select 1 from store_order_items
+                              where order_id = v_order and product_name = '__selftest_old__')
+             and v_sub = 4000 and v_total = 4000
+             -- paid 5000 against a 4000 order: overpaid, and it shows
+             and v_paid = 5000;
+
+    -- 2. the replacement is fulfilled, and nothing claims to have shipped the old one
+    select coalesce(sum(fulfilled_quantity), 0) into v_ful
+      from store_order_items where order_id = v_order;
+    unfulfilled := v_ful = 1;
+
+    -- 3. no refund was recorded automatically
+    select count(*) into v_refunds
+      from order_payments where order_id = v_order and kind = 'refund';
+    no_refund := v_refunds = 0;
+
+    -- 4. exactly one audit row
+    select count(*) into v_audit1 from admin_audit;
+    audited := v_audit1 = v_audit0 + 1;
+
+    -- 5. completing the same exchange again changes nothing
+    perform complete_return_request(v_req, true, 'selftest');
+    select count(*) into v_lines from store_order_items where order_id = v_order;
+    select total into v_total from store_orders where id = v_order;
+    select count(*) into v_audit1 from admin_audit;
+    idempotent := v_lines = 1 and v_total = 4000 and v_audit1 = v_audit0 + 1;
+
+    raise exception using errcode = 'P0001', message = '__selftest_rollback__';
+  exception when others then
+    if sqlerrm <> '__selftest_rollback__' then raise; end if;
+  end;
+
+  if not rewritten   then raise exception '0071 self-test FAILED: the order was not rewritten (lines or totals wrong)'; end if;
+  if not unfulfilled then raise exception '0071 self-test FAILED: fulfilled_quantity did not follow the swap'; end if;
+  if not no_refund   then raise exception '0071 self-test FAILED: an automatic refund was recorded'; end if;
+  if not audited     then raise exception '0071 self-test FAILED: the exchange wrote no audit row (or more than one)'; end if;
+  if not idempotent  then raise exception '0071 self-test FAILED: completing the same exchange twice changed something'; end if;
+
+  raise notice '0071 self-test: order rewritten, fulfilled reduced, no auto-refund, one audit row, second completion is a no-op';
+end $$;
+
 notify pgrst, 'reload schema';

@@ -70,5 +70,24 @@ for (const fn of ["exchange_apply_to_order", "complete_return_request"]) {
      new RegExp(`revoke all on function public\\.${fn}\\([^)]*\\) from public, anon, authenticated`).test(sql));
 }
 
+// ---- the self-test ---------------------------------------------------------
+// It builds its own products, stock, order and request, so it behaves the same
+// on an empty database as on a full one — and a money migration should not
+// rely on the live catalogue happening to contain the right shape.
+ok("the migration tests itself", /__selftest_rollback__/.test(sql));
+ok("it builds its own order rather than borrowing one",
+   /insert into store_orders[\s\S]{0,400}__selftest__/.test(sql));
+ok("and its own products", /insert into inventory_items[\s\S]{0,200}__selftest_old__/.test(sql));
+ok("it creates its own stock for the replacement", /insert into inventory_levels/.test(sql));
+for (const [label, needle] of [
+  ["the order is rewritten", "the order was not rewritten"],
+  ["fulfilled_quantity follows the swap", "fulfilled_quantity did not follow"],
+  ["no automatic refund is recorded", "an automatic refund was recorded"],
+  ["exactly one audit row", "wrote no audit row (or more than one)"],
+  ["completing twice changes nothing", "completing the same exchange twice changed something"],
+]) {
+  ok(`the self-test checks ${label}`, sql.includes(needle));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
