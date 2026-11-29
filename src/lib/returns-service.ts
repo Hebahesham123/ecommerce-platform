@@ -426,6 +426,12 @@ export type AdminReturnPayload = {
   replacementLines: { itemId: string; quantity: number }[];
   reason: string;
   note: string;
+  /**
+   * Whether the goods coming back go on the shelf. Defaults to true, which
+   * is what returns always did. Opened or worn items are not stock, and
+   * restocking them silently invents inventory the shop cannot send.
+   */
+  restock?: boolean;
 };
 
 export type AdminReturnResult = {

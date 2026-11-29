@@ -1640,6 +1640,9 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
   orderNumber: string; ar: boolean; lang: "ar" | "en"; onClose: () => void; onDone: (summary: OrderReturnSummary) => void;
 }) {
   const [kind, setKind] = useState<"return" | "exchange">("return");
+  // Defaults to true: that is what completing a return always did, so an
+  // unchanged form behaves exactly as before.
+  const [backToStock, setBackToStock] = useState(true);
   const [lines, setLines] = useState<ReturnableLine[]>([]);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [reason, setReason] = useState("");
@@ -1695,6 +1698,7 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
     setBusy(true);
     setErr(null);
     const res = await createOrderReturn(orderNumber, {
+      restock: backToStock,
       kind,
       returnLines: lines.map((l) => ({ orderItemId: l.orderItemId, quantity: qty[l.orderItemId] ?? 0 })).filter((l) => l.quantity > 0),
       replacementLines: repl.map((r) => ({ itemId: r.item.id, quantity: r.qty })),
@@ -1783,6 +1787,25 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
             <label className="block"><span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "السبب" : "Reason"}</span><input value={reason} onChange={(e) => setReason(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600" /></label>
             <label className="block"><span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "ملاحظة" : "Note"}</span><input value={note} onChange={(e) => setNote(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600" /></label>
           </div>
+
+          {/* Only about the goods coming back. Replacements are deducted
+              either way — they are leaving whatever state these are in. */}
+          <label className="flex items-start gap-2 text-sm text-ink">
+            <input
+              type="checkbox"
+              checked={backToStock}
+              onChange={(e) => setBackToStock(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-line accent-brand-600"
+            />
+            <span>
+              {ar ? "إعادة المرتجع للمخزون" : "Put the returned items back into stock"}
+              <span className="block text-xs text-ink-soft">
+                {ar
+                  ? "ألغي التحديد إذا كانت القطع مفتوحة أو تالفة ولا تصلح للبيع."
+                  : "Uncheck if they came back opened or damaged and can't be sold."}
+              </span>
+            </span>
+          </label>
 
           <div className="space-y-1.5 rounded-xl bg-surface-page px-3 py-2.5 text-sm">
             <SummaryRow label={ar ? "قيمة المُرتجع" : "Returned value"} value={egp(returnedValue, lang)} muted />

@@ -112,13 +112,22 @@ export function ReturnsList({ lockChannel }: { lockChannel?: Channel } = {}) {
   }, [rows]);
 
   async function changeStatus(r: ReturnRequest, next: RequestStatus) {
+    // The real question here is not "are you sure" but "do these go back on
+    // the shelf", so it is asked as that. Cancel still cancels.
+    let restock = true;
     if (next === "completed") {
       const msg = ar
-        ? "إتمام الطلب سيحدّث المخزون: تعود القطع المرتجعة للمخزون وتُخصم قطع الاستبدال. لا يمكن التراجع. هل تريد المتابعة؟"
-        : "Completing this updates inventory: returned items go back into stock and replacements come out. This cannot be undone. Continue?";
-      if (!window.confirm(msg)) return;
+        ? "إتمام الطلب سيحدّث المخزون ولا يمكن التراجع.\n\nموافق = إعادة المرتجع للمخزون.\nإلغاء الأمر = الإتمام بدون إعادة المرتجع (قطع مفتوحة أو تالفة).\n\nقطع الاستبدال تُخصم في الحالتين."
+        : "Completing this updates inventory and cannot be undone.\n\nOK = put the returned items back into stock.\nCancel = complete WITHOUT restocking (opened or damaged).\n\nReplacements are deducted either way.";
+      restock = window.confirm(msg);
+      if (!restock) {
+        const sure = ar
+          ? "إتمام بدون إعادة المرتجع للمخزون؟"
+          : "Complete without putting the returned items back into stock?";
+        if (!window.confirm(sure)) return;   // they meant to back out entirely
+      }
     }
-    const res = await setRequestStatus(r.id, next);
+    const res = await setRequestStatus(r.id, next, { restock });
     if (!res.ok) {
       window.alert(
         res.error === "insufficient_stock"

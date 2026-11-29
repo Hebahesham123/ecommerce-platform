@@ -17,7 +17,10 @@
     "check:mask": "node scripts/check-mask.mjs",
     "check:filters": "node scripts/check-order-filters.mjs",
     "check:print": "node scripts/check-print.mjs",
-    "check:archive": "node scripts/check-auto-archive.mjs"
+    "check:archive": "node scripts/check-auto-archive.mjs",
+    "check:reopen": "node scripts/check-reopen.mjs",
+    "check:restock": "node scripts/check-return-restock.mjs",
+    "check:scripts": "node scripts/check-npm-scripts.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.48.1",

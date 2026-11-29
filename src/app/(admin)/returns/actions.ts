@@ -3,6 +3,7 @@
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { mapRequestRow, type ReturnRequest, type RequestStatus } from "@/lib/returns";
 import type { ActionResult } from "../../store/actions";
+import { currentActor } from "@/lib/audit";
 
 /** Every return and exchange request, newest first. */
 export async function listReturnRequests(): Promise<ActionResult<ReturnRequest[]>> {
@@ -35,17 +36,28 @@ export async function listReturnRequests(): Promise<ActionResult<ReturnRequest[]
  * complete_return_request() — one transaction that puts the returned goods back
  * on the shelf and takes the replacements off, or fails without doing either.
  * Every other status is just a label.
+ *
+ * `restock` is the merchant's call about the goods coming back: a returned
+ * item that has been opened or worn is not stock, and putting it back
+ * silently creates inventory the shop cannot actually send. It defaults to
+ * true, which is what this always did. Replacements going out are deducted
+ * either way — they are leaving whatever state the returned items are in.
  */
 export async function setRequestStatus(
   id: string,
   status: RequestStatus,
+  opts?: { restock?: boolean },
 ): Promise<ActionResult<ReturnRequest>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
 
     if (status === "completed") {
-      const { error: rpcErr } = await supabase.rpc("complete_return_request", { p_request: id });
+      const { error: rpcErr } = await supabase.rpc("complete_return_request", {
+        p_request: id,
+        p_restock: opts?.restock !== false,
+        p_actor: await currentActor(),
+      });
       if (rpcErr) {
         const msg = rpcErr.message || "";
         if (msg.includes("insufficient_stock")) return { ok: false, error: "insufficient_stock" };
