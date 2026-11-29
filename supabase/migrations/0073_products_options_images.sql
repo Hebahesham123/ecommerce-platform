@@ -380,15 +380,20 @@ returns trigger
 language plpgsql
 as $$
 begin
+  -- product_name is included: renaming a product has to carry its variants
+  -- with it. Leaving them behind would show the old name on the orders list,
+  -- the packing slip, the picker and every courier sheet, while the storefront
+  -- showed the new one.
   update inventory_items
-     set description  = new.description,
+     set product_name = new.title,
+         description  = new.description,
          vendor       = new.vendor,
          product_type = new.product_type,
          status       = new.status,
          tags         = new.tags
    where product_id = new.id
-     and (description, vendor, product_type, status, tags)
-         is distinct from (new.description, new.vendor, new.product_type, new.status, new.tags);
+     and (product_name, description, vendor, product_type, status, tags)
+         is distinct from (new.title, new.description, new.vendor, new.product_type, new.status, new.tags);
   return null;
 end $$;
 
@@ -470,7 +475,31 @@ as $$
 declare
   v_handle text;
   v_id     uuid;
+  v_owner  text;
 begin
+  -- An existing row whose product_name changes may be changing which product
+  -- it belongs to, so its product_id has to be worked out again. Without this
+  -- the row would keep pointing at the product it used to be part of, and the
+  -- storefront would group it under the old name while the admin list showed
+  -- the new one.
+  if tg_op = 'UPDATE' then
+    if new.product_name is not distinct from old.product_name then
+      return new;
+    end if;
+
+    -- The product itself was renamed: products.title is already the new name
+    -- and sync_product_columns is copying it down to exactly these rows. The
+    -- variant is where it belongs, and re-resolving by name would be wrong
+    -- for a product whose handle the merchant set by hand.
+    select title into v_owner from products where id = new.product_id;
+    if btrim(new.product_name) is not distinct from v_owner then
+      return new;
+    end if;
+
+    -- Anything else is a move, so resolve it as if it were new.
+    new.product_id := null;
+  end if;
+
   if new.product_id is not null then
     return new;
   end if;
@@ -514,7 +543,7 @@ end $$;
 
 drop trigger if exists inventory_items_attach_product on public.inventory_items;
 create trigger inventory_items_attach_product
-  before insert on public.inventory_items
+  before insert or update of product_name on public.inventory_items
   for each row execute function public.attach_variant_to_product();
 
 -- ---- prove it ----------------------------------------------------------------
@@ -600,6 +629,72 @@ begin
 
   raise notice '0073 self-test: % product(s), % image(s), every variant keeps its images in order, % active before and after',
     (select count(*) from products), (select count(*) from product_images), v_after;
+end $$;
+
+-- ---- prove the renaming half too ---------------------------------------------
+-- Everything below is created by this test and rolled back: two products and
+-- a variant each. Nothing is borrowed from the real catalogue, so it behaves
+-- the same on an empty database as on a full one.
+do $$
+declare
+  v_a         uuid;
+  v_b         uuid;
+  v_prod_a    uuid;
+  v_prod_b    uuid;
+  v_name      text;
+  v_redirects integer;
+  v_owner     uuid;
+  renamed     boolean := false;
+  redirected  boolean := false;
+  moved       boolean := false;
+  refused     boolean := false;
+begin
+  begin
+    insert into inventory_items (product_name, tracked, price)
+      values ('ZZ Selftest Alpha 0073', true, 1000) returning id, product_id into v_a, v_prod_a;
+    insert into inventory_items (product_name, tracked, price)
+      values ('ZZ Selftest Beta 0073', true, 2000) returning id, product_id into v_b, v_prod_b;
+
+    -- 9. renaming the product carries its variants and leaves the old address
+    --    working.
+    update products
+       set title = 'ZZ Selftest Gamma 0073', handle = 'zz-selftest-gamma-0073'
+     where id = v_prod_a;
+
+    select product_name into v_name from inventory_items where id = v_a;
+    renamed := v_name = 'ZZ Selftest Gamma 0073';
+
+    select count(*) into v_redirects
+      from product_handle_redirects
+     where from_handle = 'zz-selftest-alpha-0073' and product_id = v_prod_a;
+    redirected := v_redirects = 1;
+
+    -- 10. a variant renamed onto another product's name moves to it, rather
+    --     than staying under the product it used to be part of.
+    update inventory_items set product_name = 'ZZ Selftest Gamma 0073' where id = v_b;
+    select product_id into v_owner from inventory_items where id = v_b;
+    moved := v_owner = v_prod_a;
+
+    -- 11. a name that would collide with a different product's handle is
+    --     refused, not silently attached.
+    begin
+      update inventory_items set product_name = 'zz selftest gamma 0073' where id = v_b;
+      refused := false;
+    exception when others then
+      refused := sqlerrm like '%collides with the existing product%';
+    end;
+
+    raise exception using errcode = 'P0001', message = '__selftest_rollback__';
+  exception when others then
+    if sqlerrm <> '__selftest_rollback__' then raise; end if;
+  end;
+
+  if not renamed    then raise exception '0073 self-test FAILED: renaming a product did not rename its variants'; end if;
+  if not redirected then raise exception '0073 self-test FAILED: renaming a product left no redirect from its old handle'; end if;
+  if not moved      then raise exception '0073 self-test FAILED: a variant renamed onto another product did not move to it'; end if;
+  if not refused    then raise exception '0073 self-test FAILED: a colliding product name was accepted'; end if;
+
+  raise notice '0073 self-test: renaming carries the variants and leaves a redirect, a renamed variant moves product, a colliding name is refused';
 end $$;
 
 notify pgrst, 'reload schema';

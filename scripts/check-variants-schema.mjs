@@ -180,6 +180,24 @@ ok("the redirect table is in the RLS and revoke list",
 ok("a redirect cannot outlive its product",
    /product_handle_redirects[\s\S]{0,400}on delete cascade/.test(sql));
 
+// ---- renaming ---------------------------------------------------------------
+ok("renaming a product renames its variants",
+   /set product_name = new\.title/.test(sql));
+ok("the variants are only rewritten when something actually differs",
+   /is distinct from \(new\.title, new\.description/.test(sql));
+ok("a variant renamed onto another product is re-attached",
+   /new\.product_id := null;/.test(sql));
+ok("the attach trigger watches updates as well as inserts",
+   /before insert or update of product_name on public\.inventory_items/.test(sql));
+ok("a product being renamed does not re-resolve its own variants",
+   /if btrim\(new\.product_name\) is not distinct from v_owner then/.test(sql));
+ok("the renaming half has its own self-test, which rolls back",
+   /__selftest_rollback__/.test(raw) && /ZZ Selftest Alpha 0073/.test(raw));
+ok("that self-test proves the redirect, the move and the refusal",
+   /renaming a product left no redirect/.test(raw)
+   && /did not move to it/.test(raw)
+   && /a colliding product name was accepted/.test(raw));
+
 // ---- the app half ----------------------------------------------------------
 // The migration and these changes are one deployment: a database where a
 // product's handle is a stored column, read by an app that still computes one
