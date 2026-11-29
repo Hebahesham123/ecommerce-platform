@@ -39,9 +39,19 @@ begin;
 --
 --   store_order_items      ON DELETE SET NULL  → checked, refuses
 --   return_request_items   ON DELETE SET NULL  → checked, refuses
---   collection_products    ON DELETE SET NULL  → checked, refuses
 --   live_stream_products   ON DELETE SET NULL  → checked, refuses
+--   collection_products    ON DELETE SET NULL  → duplicate links removed,
+--                                                refuses if it is the only
+--                                                copy in that collection
 --   inventory_levels       ON DELETE CASCADE   → goes with the row, by design
+--
+-- Collections are the one place where a link to a doomed row is usually not
+-- a loss. collection_products is unique on (collection_id, product_name), so
+-- the two spellings are two rows: the collection lists the same product
+-- twice today, once under each. Removing the losing entry is the point of
+-- the exercise, not a casualty of it — but only where the surviving name is
+-- in that same collection. Where it is not, deleting would quietly take the
+-- product out of the collection, and that still refuses.
 --
 -- SET NULL is why the first four are checked rather than relied upon: the
 -- database would happily blank the link and leave a collection holding a
@@ -61,6 +71,7 @@ declare
   v_groups    integer := 0;
   v_deleted   integer := 0;
   v_stock     integer;
+  v_links     integer := 0;
   v_tied      text;
 begin
   -- The handle expression is the ASCII one from the production check that
@@ -137,11 +148,50 @@ begin
     if exists (select 1 from return_request_items   where item_id = r.id) then
       raise exception '0072: "%" is on a return — resolve it by hand', r.name;
     end if;
-    if exists (select 1 from collection_products    where item_id = r.id) then
-      raise exception '0072: "%" is in a collection — remove it from the collection first', r.name;
-    end if;
+    -- Collections are handled below rather than here: where the keeper is
+    -- already in the same collection the link is a duplicate entry, not a
+    -- loss, and the collection currently shows the product twice.
     if exists (select 1 from live_stream_products   where item_id = r.id) then
       raise exception '0072: "%" is in a live — remove it from the live first', r.name;
+    end if;
+  end loop;
+
+  -- ---- collection links -----------------------------------------------------
+  -- A doomed row sitting in a collection is a duplicate entry wherever the
+  -- surviving name is in that same collection — the collection is showing
+  -- the product twice today, once under each spelling. Removing the losing
+  -- link is the whole point, so those are deleted rather than refused.
+  --
+  -- Where the keeper is NOT in that collection, deleting would quietly take
+  -- the product out of it. That still refuses.
+  for r in
+    select cp.id            as link_id,
+           cp.collection_id as collection_id,
+           col.title        as collection_title,
+           c.name           as doomed_name,
+           k.name           as keeper_name
+      from _collide c
+      join inventory_items i      on btrim(i.product_name) = c.name
+      join collection_products cp on cp.item_id = i.id
+      join _collide k             on k.handle = c.handle and k.rank = 1
+      left join collections col   on col.id = cp.collection_id
+     where c.rank > 1
+  loop
+    if exists (
+      select 1
+        from collection_products x
+        left join inventory_items xi on xi.id = x.item_id
+       where x.collection_id = r.collection_id
+         and x.id <> r.link_id
+         and (btrim(x.product_name) = r.keeper_name or btrim(xi.product_name) = r.keeper_name)
+    ) then
+      delete from collection_products where id = r.link_id;
+      v_links := v_links + 1;
+      raise notice '0072: collection "%" listed this product twice — removing the "%" entry, keeping "%"',
+        coalesce(r.collection_title, r.collection_id::text), r.doomed_name, r.keeper_name;
+    else
+      raise exception '0072: "%" is the only copy of this product in collection "%" — add "%" to that collection first, or remove it',
+        r.doomed_name, coalesce(r.collection_title, r.collection_id::text), r.keeper_name;
     end if;
   end loop;
 
@@ -170,7 +220,8 @@ begin
   delete from inventory_items where id in (select id from doomed);
   get diagnostics v_deleted = row_count;
 
-  raise notice '0072: % duplicate variant row(s) removed across % handle(s)', v_deleted, v_groups;
+  raise notice '0072: % duplicate collection link(s) and % duplicate variant row(s) removed across % handle(s)',
+    v_links, v_deleted, v_groups;
 end $$;
 
 -- ---- prove it ---------------------------------------------------------------
