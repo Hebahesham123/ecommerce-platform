@@ -20,7 +20,8 @@
     "check:archive": "node scripts/check-auto-archive.mjs",
     "check:reopen": "node scripts/check-reopen.mjs",
     "check:restock": "node scripts/check-return-restock.mjs",
-    "check:scripts": "node scripts/check-npm-scripts.mjs"
+    "check:scripts": "node scripts/check-npm-scripts.mjs",
+    "check:refund": "node scripts/check-refund.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.48.1",
