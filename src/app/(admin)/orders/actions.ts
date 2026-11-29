@@ -349,7 +349,11 @@ export async function createOrderReturn(
     const supabase = getServerSupabase();
     // Move stock. If a replacement went out of stock in the meantime this
     // rejects and the request stays open rather than half-applying.
-    const { error: completeErr } = await supabase.rpc("complete_return_request", { p_request: created.data.id });
+    const { error: completeErr } = await supabase.rpc("complete_return_request", {
+      p_request: created.data.id,
+      p_restock: payload.restock !== false,
+      p_actor: await currentActor(),
+    });
     if (completeErr) return { ok: false, error: mapRpcError(completeErr.message) };
 
     // Refund the money that was actually collected, capped so it can never
