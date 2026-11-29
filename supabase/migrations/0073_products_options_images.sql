@@ -79,16 +79,39 @@ where coalesce(status, 'active') = 'active';
 -- first occurrence wins, blanks dropped — and the number of variants where
 -- that differs from the raw list is reported, because collapsing a duplicate
 -- is a real change to what is stored even though the gallery looks identical.
+-- The ordered list each variant should end up with, computed once and used
+-- for everything: the product gallery's order, the variant links, and the
+-- self-test's expectation. Three separate expressions for one idea is how
+-- they drift.
+--
+-- image_url goes first. It is the variant's main image and every reader
+-- treats it that way, so if it is not already images[0] — and we have only
+-- verified it is somewhere IN images — putting it anywhere else would
+-- silently change which picture represents the variant.
+create temporary table _variant_urls on commit drop as
+select item_id, url, row_number() over (partition by item_id order by ord) as ord
+from (
+  select d.item_id, d.url, min(d.ord) as ord
+  from (
+    select i.id as item_id, btrim(i.image_url) as url, 0 as ord
+      from inventory_items i
+     where btrim(coalesce(i.image_url, '')) <> ''
+    union all
+    select i.id, btrim(u.url), u.ord::int
+      from inventory_items i
+      cross join lateral jsonb_array_elements_text(i.images) with ordinality as u(url, ord)
+     where btrim(u.url) <> ''
+  ) d
+  group by d.item_id, d.url      -- first occurrence wins; duplicates collapse
+) f;
+
 create temporary table _before_images on commit drop as
 select i.id as item_id,
        coalesce((select jsonb_agg(u.url order by u.ord)
                    from jsonb_array_elements_text(i.images) with ordinality as u(url, ord)),
                 '[]'::jsonb) as raw_urls,
-       coalesce((select jsonb_agg(d.url order by d.ord)
-                   from (select u.url, min(u.ord) as ord
-                           from jsonb_array_elements_text(i.images) with ordinality as u(url, ord)
-                          where btrim(u.url) <> ''
-                          group by u.url) d),
+       coalesce((select jsonb_agg(v.url order by v.ord)
+                   from _variant_urls v where v.item_id = i.id),
                 '[]'::jsonb) as urls
   from inventory_items i;
 
@@ -224,22 +247,23 @@ insert into public.product_images (product_id, url, position)
 select x.product_id, x.url, row_number() over (partition by x.product_id order by x.first_at, x.url)
 from (
   select i.product_id,
-         u.url,
-         min((i.created_at, u.ord)) as first_at
-    from inventory_items i
-    cross join lateral jsonb_array_elements_text(i.images) with ordinality as u(url, ord)
-   where i.product_id is not null and btrim(u.url) <> ''
-   group by i.product_id, u.url
+         v.url,
+         min((i.created_at, v.ord)) as first_at
+    from _variant_urls v
+    join inventory_items i on i.id = v.item_id
+   where i.product_id is not null
+   group by i.product_id, v.url
 ) x
 on conflict (product_id, url) do nothing;
 
--- Each variant keeps exactly the images it has now, in the same order.
+-- Each variant keeps exactly the images it has now, in the same order, with
+-- its main image first.
 insert into public.variant_images (item_id, image_id, position)
-select i.id, pi.id, u.ord::int
-  from inventory_items i
-  cross join lateral jsonb_array_elements_text(i.images) with ordinality as u(url, ord)
-  join product_images pi on pi.product_id = i.product_id and pi.url = u.url
- where i.product_id is not null and btrim(u.url) <> ''
+select v.item_id, pi.id, v.ord::int
+  from _variant_urls v
+  join inventory_items i on i.id = v.item_id
+  join product_images pi on pi.product_id = i.product_id and pi.url = v.url
+ where i.product_id is not null
 on conflict (item_id, image_id) do nothing;
 
 -- ---- the projection, kept true by the database ------------------------------
@@ -272,6 +296,115 @@ drop trigger if exists variant_images_sync on public.variant_images;
 create trigger variant_images_sync
   after insert or update or delete on public.variant_images
   for each row execute function public.sync_variant_image_columns();
+
+-- The trigger is created after the backfill, so it never fired during it and
+-- images/image_url still hold the raw arrays — duplicates, blanks, and
+-- whatever order they were in. One set-based pass makes the projection true
+-- from the moment this migration commits, rather than from each row's next
+-- edit. Set-based on purpose: the per-row trigger would be ~17,000 separate
+-- aggregates for no gain.
+with rebuilt as (
+  select vi.item_id,
+         jsonb_agg(pi.url order by vi.position, pi.id) as urls
+    from variant_images vi
+    join product_images pi on pi.id = vi.image_id
+   group by vi.item_id
+)
+update inventory_items i
+   set images    = coalesce(r.urls, '[]'::jsonb),
+       image_url = nullif(coalesce(r.urls, '[]'::jsonb)->>0, '')
+  from rebuilt r
+ where r.item_id = i.id
+   and (i.images is distinct from r.urls
+        or i.image_url is distinct from nullif(r.urls->>0, ''));
+
+-- A variant with no images at all ends up with an empty list rather than a
+-- stale one.
+update inventory_items i
+   set images = '[]'::jsonb, image_url = null
+ where not exists (select 1 from variant_images vi where vi.item_id = i.id)
+   and (i.images is distinct from '[]'::jsonb or i.image_url is not null);
+
+-- ---- product-level fields have one owner from here ---------------------------
+-- description, vendor, product_type, status and tags now belong to products.
+-- The copies on inventory_items stay only so that every existing reader —
+-- the storefront's buildProduct, the catalogue feed, app-preview, the order
+-- editor's picker — keeps working untouched, and they are maintained the
+-- same way the images are: by the database, on write.
+--
+-- This deliberately does NOT rewrite the variants now. 648 products on
+-- production have variants that disagree with each other, and silently
+-- overwriting them during a schema migration would be a data change nobody
+-- asked for. Each product's variants fall into line the first time that
+-- product is saved.
+create or replace function public.sync_product_columns()
+returns trigger
+language plpgsql
+as $$
+begin
+  update inventory_items
+     set description  = new.description,
+         vendor       = new.vendor,
+         product_type = new.product_type,
+         status       = new.status,
+         tags         = new.tags
+   where product_id = new.id
+     and (description, vendor, product_type, status, tags)
+         is distinct from (new.description, new.vendor, new.product_type, new.status, new.tags);
+  return null;
+end $$;
+
+drop trigger if exists products_sync_columns on public.products;
+create trigger products_sync_columns
+  after update on public.products
+  for each row execute function public.sync_product_columns();
+
+-- ---- a new variant always belongs to a product -------------------------------
+-- Four code paths create inventory_items rows today (the editor's save, the
+-- bulk insert beside it, the importer, and scripts/import-products.mjs), and
+-- nothing stops a fifth being added or a row being inserted by hand. Rather
+-- than ask four callers to remember, the row is attached here: an insert
+-- without a product_id finds the product by name, creating it if it is new.
+create or replace function public.attach_variant_to_product()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_handle text;
+  v_id     uuid;
+begin
+  if new.product_id is not null then
+    return new;
+  end if;
+
+  v_handle := regexp_replace(regexp_replace(lower(btrim(new.product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
+                             '^-+|-+$', '', 'g');
+  if v_handle = '' then
+    return new;            -- nameless row: let the caller's own validation speak
+  end if;
+
+  select id into v_id from products where handle = v_handle;
+  if v_id is null then
+    insert into products (handle, title, description, status, vendor, product_type, tags)
+    values (v_handle, btrim(new.product_name), new.description,
+            coalesce(new.status, 'active'), new.vendor, new.product_type,
+            coalesce(new.tags, '[]'::jsonb))
+    on conflict (handle) do nothing
+    returning id into v_id;
+
+    if v_id is null then
+      select id into v_id from products where handle = v_handle;
+    end if;
+  end if;
+
+  new.product_id := v_id;
+  return new;
+end $$;
+
+drop trigger if exists inventory_items_attach_product on public.inventory_items;
+create trigger inventory_items_attach_product
+  before insert on public.inventory_items
+  for each row execute function public.attach_variant_to_product();
 
 -- ---- prove it ----------------------------------------------------------------
 do $$
@@ -325,7 +458,28 @@ begin
     raise exception '0073 self-test FAILED: % variant(s) changed their image list', v_changed;
   end if;
 
-  -- 6. say how many lists were normalised on the way through. Not a failure —
+  -- 6. the projection is true now, not after the next edit
+  select count(*) into v_changed
+    from inventory_items i
+   where i.images is distinct from coalesce(
+           (select jsonb_agg(pi.url order by vi.position, pi.id)
+              from variant_images vi join product_images pi on pi.id = vi.image_id
+             where vi.item_id = i.id), '[]'::jsonb)
+      or i.image_url is distinct from (
+           select pi.url from variant_images vi join product_images pi on pi.id = vi.image_id
+            where vi.item_id = i.id order by vi.position, pi.id limit 1);
+  if v_changed > 0 then
+    raise exception '0073 self-test FAILED: % variant(s) whose images/image_url do not match variant_images', v_changed;
+  end if;
+
+  -- 7. a new variant cannot be created without a product
+  select count(*) into v_changed
+    from pg_trigger where tgname = 'inventory_items_attach_product' and not tgisinternal;
+  if v_changed <> 1 then
+    raise exception '0073 self-test FAILED: the product-attaching trigger is missing';
+  end if;
+
+  -- 8. say how many lists were normalised on the way through. Not a failure —
   --    a variant cannot link to the same image twice — but it is a real
   --    change to what is stored and should not pass in silence.
   select count(*) into v_changed from _before_images where raw_urls is distinct from urls;

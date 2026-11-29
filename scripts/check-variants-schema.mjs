@@ -75,7 +75,48 @@ ok("the before/after snapshots are taken before anything changes",
 
 // ---- the transaction --------------------------------------------------------
 ok("one transaction", /^\s*begin;\s*$/m.test(sql) && /^\s*commit;\s*$/m.test(sql));
-ok("the snapshots do not outlive it", (sql.match(/on commit drop/g) || []).length === 3);
+// Four: the handle set, the active-handle set, the ordered URL list, and the
+// before-images snapshot. Named rather than counted, so adding a fifth is a
+// deliberate edit rather than a number nudged upward.
+for (const t of ["_before_handles", "_before_active", "_variant_urls", "_before_images"]) {
+  ok(`${t} is temporary and dies with the transaction`,
+     new RegExp(`create temporary table ${t} on commit drop`).test(sql));
+}
+ok("no snapshot outlives the transaction",
+   (sql.match(/create temporary table/g) || []).length === (sql.match(/on commit drop/g) || []).length);
+
+// ---- the projection is true on day one ------------------------------------
+// The trigger is created after the backfill, so it never fires during it.
+// Without a set-based pass the columns keep their raw arrays until each row
+// is next edited.
+ok("a set-based rebuild runs after the backfill",
+   sql.includes("with rebuilt as") && sql.includes("set images    = coalesce(r.urls"));
+ok("variants with no images are emptied, not left stale",
+   sql.includes("set images = '[]'::jsonb, image_url = null"));
+ok("the rebuild comes after the links are inserted",
+   sql.indexOf("with rebuilt as") > sql.indexOf("insert into public.variant_images"));
+
+// ---- image_url leads ---------------------------------------------------------
+ok("image_url is placed first, not assumed to be images[0]",
+   sql.includes("btrim(i.image_url) as url, 0 as ord"));
+ok("one ordered list drives the gallery, the links and the test",
+   sql.includes("create temporary table _variant_urls"));
+
+// ---- product-level fields have an owner --------------------------------------
+ok("products owns them and pushes to the variants",
+   sql.includes("create trigger products_sync_columns"));
+ok("the migration does not rewrite disagreeing variants retroactively",
+   !sql.includes("update inventory_items i set description = p.description"));
+
+// ---- a variant cannot exist without a product --------------------------------
+ok("a before-insert trigger attaches every new variant",
+   sql.includes("create trigger inventory_items_attach_product"));
+ok("it creates the product when the name is new",
+   sql.includes("insert into products (handle, title"));
+ok("the self-test checks that trigger exists",
+   sql.includes("the product-attaching trigger is missing"));
+ok("the self-test checks the projection matches",
+   sql.includes("do not match variant_images"));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
