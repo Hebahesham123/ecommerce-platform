@@ -31,11 +31,28 @@ begin;
 -- precedes "with". If a group is ever tied on all four this refuses to
 -- guess and says so.
 --
--- NOTHING WITH HISTORY IS DELETED
+-- NOTHING REFERENCED IS DELETED
 --
--- It refuses outright if any row it would remove is referenced by an order
--- line, a return, a collection or a live. On this catalogue none of them is:
--- every colliding row has been ordered zero times.
+-- Five tables point at inventory_items. This refuses outright if a row it
+-- would remove appears in any of the four that would be left holding
+-- nothing:
+--
+--   store_order_items      ON DELETE SET NULL  → checked, refuses
+--   return_request_items   ON DELETE SET NULL  → checked, refuses
+--   collection_products    ON DELETE SET NULL  → checked, refuses
+--   live_stream_products   ON DELETE SET NULL  → checked, refuses
+--   inventory_levels       ON DELETE CASCADE   → goes with the row, by design
+--
+-- SET NULL is why the first four are checked rather than relied upon: the
+-- database would happily blank the link and leave a collection holding a
+-- line that points at nothing. A hole, not an error.
+--
+-- inventory_levels is the exception on purpose — the stock rows belong to
+-- the variant and should go with it — so the stock is counted and announced
+-- before the delete instead.
+--
+-- On this catalogue none of the four applies: every colliding row has been
+-- ordered zero times.
 -- =============================================================================
 
 do $$
@@ -109,9 +126,22 @@ begin
       join inventory_items i on btrim(i.product_name) = c.name
      where c.rank > 1
   loop
-    if exists (select 1 from store_order_items  where item_id = r.id)
-    or exists (select 1 from return_request_items where item_id = r.id) then
-      raise exception '0072: % is referenced by an order or a return — resolve it by hand', r.name;
+    -- All four references, not just the two with history behind them.
+    -- collection_products and live_stream_products are ON DELETE SET NULL,
+    -- so deleting a row that sits in a collection or a live would leave
+    -- that collection holding a line pointing at nothing — a silent hole
+    -- rather than an error, which is the worst kind.
+    if exists (select 1 from store_order_items      where item_id = r.id) then
+      raise exception '0072: "%" is on an order — resolve it by hand', r.name;
+    end if;
+    if exists (select 1 from return_request_items   where item_id = r.id) then
+      raise exception '0072: "%" is on a return — resolve it by hand', r.name;
+    end if;
+    if exists (select 1 from collection_products    where item_id = r.id) then
+      raise exception '0072: "%" is in a collection — remove it from the collection first', r.name;
+    end if;
+    if exists (select 1 from live_stream_products   where item_id = r.id) then
+      raise exception '0072: "%" is in a live — remove it from the live first', r.name;
     end if;
   end loop;
 

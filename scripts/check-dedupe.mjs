@@ -19,13 +19,31 @@ const ok = (name, cond, extra = "") => {
   else { fail++; console.log("  FAIL " + name + (extra ? "  -> " + extra : "")); }
 };
 
-// ---- nothing with history is destroyed -------------------------------------
-ok("it refuses when an order line points at a row it would delete",
-   /store_order_items  where item_id = r\.id/.test(sql));
-ok("and when a return does",
-   /return_request_items where item_id = r\.id/.test(sql));
-ok("the refusal is an exception, not a skip",
-   /raise exception '0072: % is referenced by an order or a return/.test(sql));
+// ---- nothing referenced is destroyed ---------------------------------------
+// Four of the five tables pointing at inventory_items are ON DELETE SET
+// NULL, so the database would blank the link rather than complain — a
+// collection left holding a line that points at nothing. Each is checked by
+// name, because "the code matches its own header comment" is exactly what
+// went wrong here the first time.
+for (const [table, what] of [
+  ["store_order_items", "an order"],
+  ["return_request_items", "a return"],
+  ["collection_products", "a collection"],
+  ["live_stream_products", "a live"],
+]) {
+  ok(`it refuses when ${what} points at a row it would delete`,
+     new RegExp(`exists \\(select 1 from ${table}\\s+where item_id = r\\.id\\)`).test(sql),
+     `no check for ${table}`);
+}
+ok("every refusal is an exception, not a skip",
+   (sql.match(/raise exception '0072: "%" is/g) || []).length === 4);
+
+// inventory_levels is the deliberate exception: ON DELETE CASCADE, so the
+// stock rows go with the variant. That is why the stock is announced.
+ok("inventory_levels is not checked, because stock goes with the row",
+   !/exists \(select 1 from inventory_levels\s+where item_id = r\.id\)/.test(sql));
+ok("the file says why inventory_levels is different",
+   /inventory_levels       ON DELETE CASCADE/.test(raw));
 
 // ---- the stock is announced before it goes ---------------------------------
 ok("every deleted row's stock is printed", /% on hand/.test(sql));
