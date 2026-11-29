@@ -139,6 +139,29 @@ create table if not exists public.product_options (
 create unique index if not exists product_options_name_idx
   on public.product_options (product_id, lower(name));
 
+-- Old handles keep working after a rename.
+--
+-- The target is a product_id, not a handle. That one choice settles three
+-- things that would otherwise need validating:
+--
+--   * Open redirects are impossible. There is nowhere to put a host, a
+--     scheme or a path — the storefront builds /products/<handle> from the
+--     product it finds. A rule that cannot be expressed cannot be broken.
+--
+--   * Chains cannot form. A renamed twice (A → B → C) leaves two rows, both
+--     pointing at the product, and the product's handle is C. Every old
+--     link resolves in one hop to wherever the product is now. There is no
+--     A → B edge to follow, so nothing to collapse and no loop to detect.
+--
+--   * A redirect cannot outlive its product: ON DELETE CASCADE.
+create table if not exists public.product_handle_redirects (
+  from_handle text primary key,
+  product_id  uuid not null references public.products (id) on delete cascade,
+  created_at  timestamptz not null default now()
+);
+create index if not exists product_handle_redirects_product_idx
+  on public.product_handle_redirects (product_id);
+
 create table if not exists public.product_images (
   id         uuid primary key default gen_random_uuid(),
   product_id uuid not null references public.products (id) on delete cascade,
@@ -190,7 +213,8 @@ create index if not exists inventory_items_product_idx on public.inventory_items
 do $$
 declare t text;
 begin
-  foreach t in array array['products', 'product_options', 'product_images', 'variant_images'] loop
+  foreach t in array array['products', 'product_options', 'product_images', 'variant_images',
+                           'product_handle_redirects'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on table public.%I from public, anon, authenticated', t);
     execute format('grant select, insert, update, delete on table public.%I to service_role', t);
@@ -372,6 +396,66 @@ drop trigger if exists products_sync_columns on public.products;
 create trigger products_sync_columns
   after update on public.products
   for each row execute function public.sync_product_columns();
+
+-- ---- renaming leaves a trail --------------------------------------------------
+-- The handle follows the title, because a product called one thing and
+-- living at another address is its own kind of confusion. The old address
+-- keeps working.
+create or replace function public.keep_old_handle()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.handle is distinct from old.handle then
+    -- The product now owns its new handle outright; any redirect sitting on
+    -- it would be a redirect to itself.
+    delete from product_handle_redirects where from_handle = new.handle;
+
+    insert into product_handle_redirects (from_handle, product_id)
+    values (old.handle, new.id)
+    on conflict (from_handle) do update set product_id = excluded.product_id;
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists products_keep_old_handle on public.products;
+create trigger products_keep_old_handle
+  after update of handle on public.products
+  for each row execute function public.keep_old_handle();
+
+-- A new product may not quietly move into an address that still points
+-- somewhere else.
+--
+-- The alternative was to drop the redirect automatically, which silently
+-- breaks every shared link to the product that used to live there — the
+-- exact thing redirects exist to prevent, done invisibly. Refusing makes it
+-- a decision: remove the redirect, then reuse the handle.
+create or replace function public.handle_not_a_redirect()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_owner text;
+begin
+  select p.title into v_owner
+    from product_handle_redirects r
+    join products p on p.id = r.product_id
+   where r.from_handle = new.handle
+     and r.product_id is distinct from new.id;
+
+  if found then
+    raise exception
+      '/% is a redirect to "%". Remove that redirect before giving the handle to another product.',
+      new.handle, v_owner
+      using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists products_handle_not_a_redirect on public.products;
+create trigger products_handle_not_a_redirect
+  before insert or update of handle on public.products
+  for each row execute function public.handle_not_a_redirect();
 
 -- ---- a new variant always belongs to a product -------------------------------
 -- Four code paths create inventory_items rows today (the editor's save, the

@@ -142,5 +142,43 @@ ok("variant links cascade with the variant",
 ok("the file says why deleting is allowed here but was refused in 0072",
    /0072 was de-duplicating a live catalogue/.test(raw));
 
+// ---- old links keep working --------------------------------------------------
+ok("the redirect table exists",
+   /create table if not exists public\.product_handle_redirects/.test(sql));
+
+// No open redirect. Not "validated against external hosts" — there is
+// nowhere to put one. The target is a product, and the storefront builds the
+// path itself.
+ok("the target is a product, not a URL",
+   /product_id  uuid not null references public\.products \(id\) on delete cascade/.test(sql));
+ok("there is no column that could hold a host or a scheme",
+   !/to_url|target_url|destination|to_handle/.test(sql));
+
+// No chains, no loops: every row points at the product, so one hop always
+// lands on that product's current handle.
+ok("a redirect points at the product, so renaming twice needs no collapsing",
+   /insert into product_handle_redirects \(from_handle, product_id\)/.test(sql));
+ok("a product never redirects to itself",
+   /delete from product_handle_redirects where from_handle = new\.handle/.test(sql));
+ok("the redirect is written when the handle changes",
+   /after update of handle on public\.products/.test(sql));
+ok("renaming back onto an old handle reclaims it rather than looping",
+   sql.indexOf("delete from product_handle_redirects where from_handle = new.handle")
+     < sql.indexOf("insert into product_handle_redirects (from_handle, product_id)"));
+
+// Taking over a handle that still points elsewhere is refused, not silent.
+ok("a new product cannot move into a live redirect",
+   /is a redirect to "%"\. Remove that redirect/.test(sql));
+ok("that check runs before the row is written",
+   /before insert or update of handle on public\.products/.test(sql));
+ok("a product may still hold its own redirect row",
+   /r\.product_id is distinct from new\.id/.test(sql));
+
+// Same lock-down as every other new table.
+ok("the redirect table is in the RLS and revoke list",
+   /'product_handle_redirects'/.test(sql));
+ok("a redirect cannot outlive its product",
+   /product_handle_redirects[\s\S]{0,400}on delete cascade/.test(sql));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
