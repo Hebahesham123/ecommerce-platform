@@ -57,18 +57,27 @@ begin;
 -- =============================================================================
 
 -- ---- before: the facts the self-test will compare against -------------------
+-- The empty handle is excluded from both. A product whose name has no
+-- letters or digits in it - "💄", "★★★" - handleizes to nothing, and
+-- /products/ has never resolved to a product. It is not a URL this migration
+-- could break, and counting it would make the self-test demand a product at
+-- an address that never worked.
 create temporary table _before_handles on commit drop as
-select distinct
-  regexp_replace(regexp_replace(lower(btrim(product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
-                 '^-+|-+$', '', 'g') as handle
-from inventory_items;
+select distinct handle from (
+  select regexp_replace(regexp_replace(lower(btrim(product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
+                        '^-+|-+$', '', 'g') as handle
+    from inventory_items
+) h
+where handle <> '';
 
 create temporary table _before_active on commit drop as
-select distinct
-  regexp_replace(regexp_replace(lower(btrim(product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
-                 '^-+|-+$', '', 'g') as handle
-from inventory_items
-where coalesce(status, 'active') = 'active';
+select distinct handle from (
+  select regexp_replace(regexp_replace(lower(btrim(product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
+                        '^-+|-+$', '', 'g') as handle
+    from inventory_items
+   where coalesce(status, 'active') = 'active'
+) h
+where handle <> '';
 
 -- Each variant's images, in order, exactly as they are now — and the same
 -- list normalised.
@@ -88,6 +97,18 @@ where coalesce(status, 'active') = 'active';
 -- treats it that way, so if it is not already images[0] — and we have only
 -- verified it is somewhere IN images — putting it anywhere else would
 -- silently change which picture represents the variant.
+-- images is "jsonb not null default '[]'", which does not make it an ARRAY.
+-- jsonb_array_elements_text on a scalar or an object raises, and that would
+-- abort the whole migration over one bad row written by something that did
+-- not go through the app - a hand-edited row, or n8n, which is NOT VERIFIED
+-- to leave this column alone. A row like that has no gallery to preserve, so
+-- it is read as empty rather than taking the migration down with it.
+create or replace function public._bb_image_array(v jsonb)
+returns jsonb
+language sql
+immutable
+as $$ select case when jsonb_typeof(v) = 'array' then v else '[]'::jsonb end $$;
+
 create temporary table _variant_urls on commit drop as
 select item_id, url, row_number() over (partition by item_id order by ord) as ord
 from (
@@ -99,7 +120,8 @@ from (
     union all
     select i.id, btrim(u.url), u.ord::int
       from inventory_items i
-      cross join lateral jsonb_array_elements_text(i.images) with ordinality as u(url, ord)
+      cross join lateral jsonb_array_elements_text(public._bb_image_array(i.images))
+                         with ordinality as u(url, ord)
      where btrim(u.url) <> ''
   ) d
   group by d.item_id, d.url      -- first occurrence wins; duplicates collapse
@@ -108,7 +130,8 @@ from (
 create temporary table _before_images on commit drop as
 select i.id as item_id,
        coalesce((select jsonb_agg(u.url order by u.ord)
-                   from jsonb_array_elements_text(i.images) with ordinality as u(url, ord)),
+                   from jsonb_array_elements_text(public._bb_image_array(i.images))
+                        with ordinality as u(url, ord)),
                 '[]'::jsonb) as raw_urls,
        coalesce((select jsonb_agg(v.url order by v.ord)
                    from _variant_urls v where v.item_id = i.id),
@@ -225,10 +248,18 @@ end $$;
 -- status is 'active' if ANY variant is active — an oldest-variant rule would
 -- hide a live product whose first variant happens to be a draft. Everything
 -- else comes from the earliest variant, which is stable across re-runs.
+-- A name with nothing handleizable in it would otherwise produce the empty
+-- handle: allowed by the column (not null, but '' is a value), unique only
+-- once, so a second such product would be dropped by the ON CONFLICT below
+-- and its variants attached to the first one's product. A derived handle is
+-- deterministic, so re-running the migration produces the same address.
 insert into public.products (handle, title, description, status, vendor, product_type, tags, created_at)
 select
-  regexp_replace(regexp_replace(lower(btrim(g.name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
-                 '^-+|-+$', '', 'g') as handle,
+  coalesce(
+    nullif(regexp_replace(regexp_replace(lower(btrim(g.name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
+                          '^-+|-+$', '', 'g'), ''),
+    'product-' || substr(md5(btrim(g.name)), 1, 12)
+  ) as handle,
   g.name,
   f.description,
   case when g.any_active then 'active' else coalesce(f.status, 'active') end,
@@ -281,16 +312,28 @@ on conflict (product_id, position) do nothing;
 -- One product_images row per distinct URL per product. Its position is where
 -- the URL first appears across that product's variants, so the product
 -- gallery opens in a sensible order rather than an arbitrary one.
+--
+-- "First" means the earliest (variant created_at, position within that
+-- variant) pair, which is one ordering, not two independent minimums: the
+-- earliest variant's third picture comes before a later variant's first.
+-- DISTINCT ON takes the first row of each group in a given order, which is
+-- exactly that. (min() over a row value does not exist - there is no
+-- min(record) - which is how this reached production as a syntax that reads
+-- right and cannot run.)
 insert into public.product_images (product_id, url, position)
-select x.product_id, x.url, row_number() over (partition by x.product_id order by x.first_at, x.url)
+select x.product_id,
+       x.url,
+       row_number() over (partition by x.product_id order by x.created_at, x.ord, x.url)
 from (
-  select i.product_id,
+  select distinct on (i.product_id, v.url)
+         i.product_id,
          v.url,
-         min((i.created_at, v.ord)) as first_at
+         i.created_at,
+         v.ord
     from _variant_urls v
     join inventory_items i on i.id = v.item_id
    where i.product_id is not null
-   group by i.product_id, v.url
+   order by i.product_id, v.url, i.created_at, v.ord
 ) x
 on conflict (product_id, url) do nothing;
 
@@ -504,10 +547,17 @@ begin
     return new;
   end if;
 
+  if btrim(coalesce(new.product_name, '')) = '' then
+    return new;            -- nameless row: let the caller's own validation speak
+  end if;
+
   v_handle := regexp_replace(regexp_replace(lower(btrim(new.product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
                              '^-+|-+$', '', 'g');
+  -- A name with no letters or digits in it ("💄") has a name but no handle.
+  -- Same derivation as the backfill, so a row inserted after the migration
+  -- lands on the same address the migration would have given it.
   if v_handle = '' then
-    return new;            -- nameless row: let the caller's own validation speak
+    v_handle := 'product-' || substr(md5(btrim(new.product_name)), 1, 12);
   end if;
 
   select id into v_id from products where handle = v_handle;
@@ -696,6 +746,8 @@ begin
 
   raise notice '0073 self-test: renaming carries the variants and leaves a redirect, a renamed variant moves product, a colliding name is refused';
 end $$;
+
+drop function if exists public._bb_image_array(jsonb);
 
 notify pgrst, 'reload schema';
 
