@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { invalidateCatalog } from "@/lib/storefront-data";
+import { setVariantImages } from "../inventory/actions";
 import { rowsHaveMojibake, type ImportRow } from "@/lib/product-import";
 
 export type ActionResult<T = void> =
@@ -106,6 +107,11 @@ export async function importInventoryRows(
 
     // ---- Inserts -----------------------------------------------------------
     const quantityById = new Map<string, number>();
+    // The pictures each written row should show. Collected here and stored in
+    // one place afterwards, because a picture belongs to the product and the
+    // variants link to it: a sheet listing the same photo on all five shades
+    // of a lipstick stores it once.
+    const imagesById = new Map<string, string[]>();
     for (let i = 0; i < toInsert.length; i += CHUNK) {
       const slice = toInsert.slice(i, i + CHUNK);
       const { data, error } = await supabase
@@ -120,6 +126,8 @@ export async function importInventoryRows(
         summary.created++;
         const qty = slice[j]?.row.quantity ?? 0;
         if (qty > 0) quantityById.set(String(d.id), qty);
+        const urls = slice[j]?.row.images ?? [];
+        if (urls.length) imagesById.set(String(d.id), urls);
       });
     }
 
@@ -132,6 +140,7 @@ export async function importInventoryRows(
       }
       summary.updated++;
       if (row.quantity > 0) quantityById.set(id, row.quantity);
+      if (row.images.length) imagesById.set(id, row.images);
     }
 
     // ---- Stock -------------------------------------------------------------
@@ -146,6 +155,19 @@ export async function importInventoryRows(
           .eq("location_id", locationId);
         if (error) note(`stock for ${itemId}: ${error.message}`);
       }
+    }
+
+    // ---- Pictures ----------------------------------------------------------
+    // inventory_items.images and .image_url are a projection of these, kept
+    // true by a trigger, so this is what actually gives a variant its
+    // gallery. Writing those two columns and nothing else would leave them
+    // saying one thing and variant_images another, and the next edit to
+    // either would throw away whichever the trigger did not rebuild from.
+    if (imagesById.size) {
+      const linked = await setVariantImages(
+        [...imagesById].map(([itemId, urls]) => ({ itemId, urls })),
+      );
+      if (!linked.ok) note(`images: ${linked.error}`);
     }
 
     invalidateCatalog();
