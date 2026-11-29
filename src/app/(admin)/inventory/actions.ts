@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { invalidateCatalog } from "@/lib/storefront-data";
+import { invalidateCatalog, forgetProductDetail } from "@/lib/storefront-data";
+import { forgetProductRedirects } from "@/lib/product-redirects";
 import type {
   InventoryItem,
   Level,
@@ -76,6 +77,7 @@ function rowToItem(r: Row): InventoryItem {
   const imageUrl = str(r.image_url) ?? images[0] ?? null;
   return {
     id: String(r.id),
+    productId: str(r.product_id),
     productName: String(r.product_name ?? ""),
     description: str(r.description),
     imageUrl,
@@ -351,10 +353,10 @@ export async function createItem(
  */
 export async function createItems(
   items: InventoryItem[],
-): Promise<ActionResult<{ count: number }>> {
+): Promise<ActionResult<{ count: number; ids: string[] }>> {
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
-  if (items.length === 0) return { ok: true, data: { count: 0 } };
+  if (items.length === 0) return { ok: true, data: { count: 0, ids: [] } };
   try {
     const supabase = getServerSupabase();
     const { data, error } = await supabase
@@ -382,7 +384,9 @@ export async function createItems(
     }
     invalidateCatalog();
     revalidatePath("/inventory");
-    return { ok: true, data: { count: ids.length } };
+    // The ids come back in insert order, so the caller can give each variant
+    // the pictures it was ticked for.
+    return { ok: true, data: { count: ids.length, ids } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -424,8 +428,23 @@ export async function deleteItems(ids: string[]): Promise<ActionResult<number>> 
   if (!clean.length) return { ok: true, data: 0 };
   try {
     const supabase = getServerSupabase();
+
+    // Which products these variants belong to, read before they are gone.
+    const { data: owners } = await supabase
+      .from("inventory_items")
+      .select("product_id")
+      .in("id", clean);
+    const touched = [
+      ...new Set(
+        (owners ?? [])
+          .map((r) => (r.product_id == null ? "" : String(r.product_id)))
+          .filter(Boolean),
+      ),
+    ];
+
     const { error } = await supabase.from("inventory_items").delete().in("id", clean);
     if (error) return { ok: false, error: error.message };
+    await removeEmptyProducts(touched);
     invalidateCatalog();
     revalidatePath("/inventory");
     revalidatePath("/products");
@@ -465,8 +484,14 @@ export async function deleteItem(id: string): Promise<ActionResult> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
+    const { data: owner } = await supabase
+      .from("inventory_items")
+      .select("product_id")
+      .eq("id", id)
+      .maybeSingle();
     const { error } = await supabase.from("inventory_items").delete().eq("id", id);
     if (error) return { ok: false, error: error.message };
+    await removeEmptyProducts(owner?.product_id ? [String(owner.product_id)] : []);
     invalidateCatalog();
     revalidatePath("/inventory");
     return { ok: true, data: undefined };
@@ -506,6 +531,234 @@ export async function setLevel(
     invalidateCatalog();
     revalidatePath("/inventory");
     return { ok: true, data: undefined };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+// =============================================================================
+// Products
+// =============================================================================
+/**
+ * Delete the products among these that have no variants left.
+ *
+ * Deleting the last variant of a product has to take the product with it, or
+ * the catalogue fills up with products that have nothing to sell: invisible on
+ * the storefront, which builds itself from variants, but present in the
+ * products list, in the editor's pickers and - worse - still holding the
+ * handle, so a replacement product cannot be given the same address.
+ *
+ * The product row owns its pictures (product_images) and its old addresses
+ * (product_handle_redirects) by ON DELETE CASCADE, so this is what removes
+ * those too. Past orders are unaffected: store_order_items keeps its own copy
+ * of the name, sku, price and picture and its link is ON DELETE SET NULL, so a
+ * customer's order still reads exactly as it did.
+ */
+async function removeEmptyProducts(productIds: string[]): Promise<void> {
+  const ids = [...new Set(productIds.filter(Boolean))];
+  if (!ids.length) return;
+  const supabase = getServerSupabase();
+
+  // Ask which of them still have a variant, rather than deleting and relying
+  // on a foreign key to refuse: inventory_items.product_id is ON DELETE
+  // CASCADE, so a delete would take the remaining variants with it.
+  const { data: alive } = await supabase
+    .from("inventory_items")
+    .select("product_id")
+    .in("product_id", ids);
+  const keep = new Set((alive ?? []).map((r) => String(r.product_id)));
+  const gone = ids.filter((id) => !keep.has(id));
+  if (gone.length) await supabase.from("products").delete().in("id", gone);
+}
+
+/**
+ * Rename a product.
+ *
+ * The title and the address move together - a product called one thing and
+ * living at another is its own kind of confusion - and the database keeps the
+ * rest in step: a trigger renames the variants (so the orders list, the
+ * packing slip and every courier sheet show the new name) and another keeps
+ * the old handle working as a redirect, so links already shared on WhatsApp,
+ * printed in adverts or indexed by Google still resolve.
+ *
+ * The handle is checked here rather than left to the unique constraint so the
+ * merchant gets a sentence naming the product in the way, instead of a
+ * Postgres error. The database still refuses it if two renames race.
+ */
+export async function renameProduct(
+  productId: string,
+  title: string,
+): Promise<ActionResult<{ handle: string }>> {
+  forgetInventory();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  const name = String(title ?? "").trim();
+  if (!name) return { ok: false, error: "name_required" };
+
+  // The same handle the database's own trigger would compute, Arabic included.
+  const handle = name
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0600-\u06ff]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!handle) return { ok: false, error: "name_has_no_letters" };
+
+  try {
+    const supabase = getServerSupabase();
+
+    const { data: clash } = await supabase
+      .from("products")
+      .select("id, title")
+      .eq("handle", handle)
+      .neq("id", productId)
+      .maybeSingle();
+    if (clash) return { ok: false, error: `handle_taken:${String(clash.title ?? "")}` };
+
+    const { error } = await supabase
+      .from("products")
+      .update({ title: name, handle })
+      .eq("id", productId);
+    if (error) return { ok: false, error: error.message };
+
+    invalidateCatalog();
+    forgetProductDetail();
+    forgetProductRedirects();
+    revalidatePath("/inventory");
+    revalidatePath("/products");
+    return { ok: true, data: { handle } };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+// =============================================================================
+// Images
+// =============================================================================
+/**
+ * Which pictures a variant shows, and in what order.
+ *
+ * This is the only way the app writes images from 0073 onwards. A picture
+ * belongs to the PRODUCT (product_images, one row per distinct URL) and a
+ * variant links to the ones it shows (variant_images, with its own order), so
+ * a photo used by five shades of a lipstick is stored once and uploaded once.
+ *
+ * inventory_items.images and .image_url are no longer written by hand: a
+ * trigger rebuilds them from variant_images on every change. Every existing
+ * reader — the storefront's buildProduct, the catalogue feed, app-preview, the
+ * order editor's picker, the packing slip — keeps reading the same two columns
+ * it always did, and they cannot drift, because nothing else sets them.
+ *
+ * Writing them directly would be the bug this replaces: the columns would say
+ * one thing and variant_images another, and the next edit to either would
+ * silently throw away whichever the trigger did not rebuild from.
+ */
+export async function setVariantImages(
+  assignments: { itemId: string; urls: string[] }[],
+): Promise<ActionResult<number>> {
+  forgetInventory();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+
+  // Trim, drop blanks, drop a URL listed twice for the same variant: a variant
+  // cannot link to one picture twice (variant_images is keyed on the pair) and
+  // showing the same photo twice in a gallery is never what was meant.
+  const clean = assignments
+    .map((a) => ({
+      itemId: String(a.itemId ?? "").trim(),
+      urls: [...new Set((a.urls ?? []).map((u) => String(u ?? "").trim()).filter(Boolean))],
+    }))
+    .filter((a) => a.itemId);
+  if (!clean.length) return { ok: true, data: 0 };
+
+  try {
+    const supabase = getServerSupabase();
+    const ids = clean.map((a) => a.itemId);
+
+    // Which product each variant belongs to. A variant with no product_id
+    // cannot have product-level images, and after 0073 a trigger gives every
+    // row one, so this is a real error rather than something to paper over.
+    const { data: items, error: itemsErr } = await supabase
+      .from("inventory_items")
+      .select("id, product_id")
+      .in("id", ids);
+    if (itemsErr) return { ok: false, error: itemsErr.message };
+
+    const productOf = new Map<string, string>();
+    for (const r of items ?? []) {
+      if (r.product_id) productOf.set(String(r.id), String(r.product_id));
+    }
+    const orphan = ids.filter((id) => !productOf.has(id));
+    if (orphan.length) {
+      return { ok: false, error: `no_product_for_variant:${orphan[0]}` };
+    }
+
+    // ---- the pictures themselves ------------------------------------------
+    // One row per (product, url). Upsert, so a photo already on the product —
+    // the usual case when a second variant is ticked for it — is reused rather
+    // than stored again.
+    const wanted = new Map<string, Set<string>>();
+    for (const a of clean) {
+      const product = productOf.get(a.itemId)!;
+      if (!wanted.has(product)) wanted.set(product, new Set());
+      for (const u of a.urls) wanted.get(product)!.add(u);
+    }
+
+    const imageId = new Map<string, string>(); // `${product}\u0000${url}` → id
+    for (const [product, urls] of wanted) {
+      if (!urls.size) continue;
+      const list = [...urls];
+
+      // Position is the product's own gallery order, which is only used when a
+      // reader shows the product rather than a variant. Appending keeps the
+      // order a merchant already arranged.
+      const { data: have, error: haveErr } = await supabase
+        .from("product_images")
+        .select("id, url, position")
+        .eq("product_id", product);
+      if (haveErr) return { ok: false, error: haveErr.message };
+      let next = Math.max(0, ...(have ?? []).map((r) => Number(r.position) || 0)) + 1;
+      for (const r of have ?? []) imageId.set(`${product}\u0000${String(r.url)}`, String(r.id));
+
+      const missing = list.filter((u) => !imageId.has(`${product}\u0000${u}`));
+      if (missing.length) {
+        const { data: made, error: makeErr } = await supabase
+          .from("product_images")
+          .upsert(
+            missing.map((url) => ({ product_id: product, url, position: next++ })),
+            { onConflict: "product_id,url" },
+          )
+          .select("id, url");
+        if (makeErr) return { ok: false, error: makeErr.message };
+        for (const r of made ?? []) imageId.set(`${product}\u0000${String(r.url)}`, String(r.id));
+      }
+    }
+
+    // ---- which variant shows which ----------------------------------------
+    // Replaced, not merged: the editor sends the whole list for each variant
+    // it touched, so a picture un-ticked there has to lose its link. Deleting
+    // first also fixes the order in one step instead of reconciling it.
+    const { error: wipeErr } = await supabase.from("variant_images").delete().in("item_id", ids);
+    if (wipeErr) return { ok: false, error: wipeErr.message };
+
+    const links: { item_id: string; image_id: string; position: number }[] = [];
+    for (const a of clean) {
+      const product = productOf.get(a.itemId)!;
+      a.urls.forEach((url, i) => {
+        const id = imageId.get(`${product}\u0000${url}`);
+        if (id) links.push({ item_id: a.itemId, image_id: id, position: i + 1 });
+      });
+    }
+    if (links.length) {
+      const { error: linkErr } = await supabase.from("variant_images").insert(links);
+      if (linkErr) return { ok: false, error: linkErr.message };
+    }
+
+    // A picture no variant shows any more is left on the product on purpose:
+    // it stays in the gallery the merchant arranged, and un-ticking every
+    // variant should not throw an upload away.
+
+    invalidateCatalog();
+    forgetProductDetail();
+    revalidatePath("/inventory");
+    revalidatePath("/products");
+    return { ok: true, data: links.length };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

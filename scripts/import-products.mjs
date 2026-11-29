@@ -268,6 +268,8 @@ async function importToSupabase(items) {
   const BATCH = 100;
   let inserted = 0;
   let leveled = 0;
+  /** item id → the pictures it should show, for linkImages below. */
+  const pictures = new Map();
   for (let i = 0; i < items.length; i += BATCH) {
     const slice = items.slice(i, i + BATCH);
     const payload = slice.map(({ _qty, ...row }) => filterRow(row));
@@ -277,6 +279,10 @@ async function importToSupabase(items) {
       process.exit(1);
     }
     inserted += data.length;
+    for (let j = 0; j < data.length; j++) {
+      const urls = (slice[j].images ?? []).filter(Boolean);
+      if (urls.length) pictures.set(String(data[j].id), urls);
+    }
 
     // Set on_hand at the default location for this batch (trigger already seeded 0-rows).
     for (let j = 0; j < data.length; j++) {
@@ -292,7 +298,92 @@ async function importToSupabase(items) {
     }
     console.log(`  imported ${inserted}/${items.length}…`);
   }
-  console.log(`\n✅ Done. Inserted ${inserted} items; set stock on ${leveled} of them.`);
+  const linked = await linkImages(supabase, pictures);
+  console.log(`\n✅ Done. Inserted ${inserted} items; set stock on ${leveled} of them${linked === null ? "" : `; linked ${linked} picture(s)`}.`);
+}
+
+/**
+ * Store the pictures where the app stores them: once per product, linked to
+ * the variants that show them.
+ *
+ * inventory_items.images and .image_url are written above as well, but from
+ * 0073 they are a projection that a trigger rebuilds from variant_images. A
+ * row with pictures in those columns and nothing in variant_images would lose
+ * them the first time anybody edited it, because the trigger would rebuild
+ * the columns from an empty list.
+ *
+ * Does nothing on a database where 0073 has not been applied, so the script
+ * still works against an older one.
+ */
+async function linkImages(supabase, pictures) {
+  if (!pictures.size) return 0;
+
+  const ids = [...pictures.keys()];
+  const { data: owners, error: ownErr } = await supabase
+    .from("inventory_items")
+    .select("id, product_id")
+    .in("id", ids);
+  if (ownErr) {
+    // No product_id column means 0073 is not applied: the two columns written
+    // above are all there is, and they are correct on their own.
+    console.log(`  (skipping image links: ${ownErr.message})`);
+    return null;
+  }
+
+  const productOf = new Map();
+  for (const r of owners ?? []) if (r.product_id) productOf.set(String(r.id), String(r.product_id));
+  if (!productOf.size) {
+    console.log("  (skipping image links: no variant has a product yet)");
+    return null;
+  }
+
+  // One row per (product, url). The position is the product's gallery order,
+  // which is the order the pictures appeared in the sheet.
+  const wanted = new Map();
+  for (const [itemId, urls] of pictures) {
+    const product = productOf.get(itemId);
+    if (!product) continue;
+    if (!wanted.has(product)) wanted.set(product, []);
+    for (const u of urls) if (!wanted.get(product).includes(u)) wanted.get(product).push(u);
+  }
+
+  const imageId = new Map();
+  for (const [product, urls] of wanted) {
+    const rows = urls.map((url, i) => ({ product_id: product, url, position: i + 1 }));
+    const { data, error } = await supabase
+      .from("product_images")
+      .upsert(rows, { onConflict: "product_id,url" })
+      .select("id, url");
+    if (error) {
+      console.error("  image upsert failed:", error.message);
+      return null;
+    }
+    for (const r of data ?? []) imageId.set(product + "\u0000" + String(r.url), String(r.id));
+  }
+
+  const links = [];
+  for (const [itemId, urls] of pictures) {
+    const product = productOf.get(itemId);
+    if (!product) continue;
+    urls.forEach((url, i) => {
+      const id = imageId.get(product + "\u0000" + url);
+      if (id) links.push({ item_id: itemId, image_id: id, position: i + 1 });
+    });
+  }
+
+  const CHUNK = 500;
+  let done = 0;
+  for (let i = 0; i < links.length; i += CHUNK) {
+    const { error } = await supabase
+      .from("variant_images")
+      .upsert(links.slice(i, i + CHUNK), { onConflict: "item_id,image_id" });
+    if (error) {
+      console.error("  image link failed:", error.message);
+      return done;
+    }
+    done += Math.min(CHUNK, links.length - i);
+  }
+  return done;
 }
 
 // ---- Backfill rich fields (images, description, status, tags, …) by SKU ----

@@ -7,7 +7,7 @@ import {
   getStorefrontCatalog,
   type StorefrontResponse,
 } from "@/lib/theme-render-service";
-import { refreshProductStock } from "@/lib/storefront-data";
+import { refreshProductStock, loadVariantGalleries } from "@/lib/storefront-data";
 import {
   CART_COOKIE,
   CART_MAX_AGE,
@@ -29,6 +29,7 @@ import { recordNudgeEvent } from "@/lib/nudge-service";
 import { offerScript } from "@/lib/offer-script";
 import { analyticsScript } from "@/lib/analytics-script";
 import { readSeoSettings, type SeoSettings } from "@/lib/seo-settings";
+import { redirectedHandle } from "@/lib/product-redirects";
 
 const escHtml = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
@@ -467,6 +468,76 @@ function accountLinkScript(mount: string): string {
 })();</script>`;
 }
 
+// ---- Variant gallery (product pages only) -----------------------------------
+/**
+ * Client script: when the shopper picks a variant, show that variant's
+ * pictures.
+ *
+ * A variant owns its own images since 0073 — three shades of a lipstick are
+ * one product with a photo each — and the uploaded theme knows nothing about
+ * that. Rather than fight whichever gallery the theme ships (Slick, Swiper,
+ * a plain grid), this first tries the theme's own thumbnail: clicking it
+ * moves the slider, updates the zoom and highlights the right dot, all by
+ * the theme's own code. Only if no thumbnail matches does it set the main
+ * image directly.
+ *
+ * Returns "" for every page that is not a product page, so nothing is shipped
+ * where it has no work to do.
+ */
+async function variantGalleryScript(mount: string, path: string): Promise<string> {
+  const handle = productHandleIn(path);
+  if (handle === null) return "";
+  let byVariant: Record<string, string[]> = {};
+  try {
+    byVariant = await loadVariantGalleries(mount, handle);
+  } catch {
+    return "";
+  }
+  // One picture for every variant and nothing to choose between means there
+  // is nothing to switch.
+  const ids = Object.keys(byVariant);
+  if (ids.length < 2) return "";
+
+  // The same URLs the page itself will be rewritten to use, so a src set by
+  // this script matches what the theme already rendered and the browser has
+  // very likely cached.
+  const map: Record<string, string[]> = {};
+  for (const id of ids) map[id] = byVariant[id].map((s) => optimizeUrl(s));
+
+  const SWITCH = `(function(){
+if(window.__BB_VG__)return;window.__BB_VG__=1;
+var M=window.__BB_VIMG__||{};
+function base(u){if(!u)return'';try{var s=String(u);var i=s.indexOf('/_next/image?');if(i>=0){var q=s.slice(i).split('url=')[1]||'';q=decodeURIComponent(q.split('&')[0]);s=q;}s=s.split('?')[0];var p=s.split('/');return p[p.length-1]||'';}catch(e){return'';}}
+var ALL={};for(var k in M){for(var j=0;j<M[k].length;j++)ALL[base(M[k][j])]=1;}
+function imgs(){var out=[];var all=document.getElementsByTagName('img');for(var i=0;i<all.length;i++){if(ALL[base(all[i].currentSrc||all[i].src)])out.push(all[i]);}return out;}
+function main(){var best=null,area=0;var list=imgs();for(var i=0;i<list.length;i++){var r=list[i].getBoundingClientRect();var a=r.width*r.height;if(a>area){area=a;best=list[i];}}return best;}
+function current(){var el=document.querySelector('form[action*="/cart/add"] [name="id"],form[action*="/cart/add"] [name="id[]"]');if(el&&el.value)return String(el.value);try{var v=new URL(window.location.href).searchParams.get('variant');if(v)return String(v);}catch(e){}return '';}
+function thumbFor(want){var sel=document.querySelectorAll('[data-thumbnail-id],[data-media-id],.product__thumb,.product-single__thumbnail,[class*="thumbnail"] a,[class*="thumb"] button,[class*="thumb"] img');for(var i=0;i<sel.length;i++){var n=sel[i];var im=n.tagName==='IMG'?n:n.querySelector('img');var b=im?base(im.currentSrc||im.src):'';if(b&&b===want)return n;}return null;}
+function show(id){var want=M[id];if(!want||!want.length)return;var b=base(want[0]);var m=main();if(m&&base(m.currentSrc||m.src)===b)return;
+var t=thumbFor(b);
+if(t){var before=m?(m.currentSrc||m.src):'';try{t.click();}catch(e){}
+  setTimeout(function(){var after=main();if(after&&base(after.currentSrc||after.src)===b)return;paint(want);},180);return;}
+paint(want);}
+function paint(want){var m=main();if(!m)return;
+// srcset would win over src, and sizes without a srcset means nothing.
+m.removeAttribute('srcset');m.removeAttribute('data-srcset');
+var pic=m.parentNode&&m.parentNode.tagName==='PICTURE'?m.parentNode:null;
+if(pic){var ss=pic.getElementsByTagName('source');while(ss.length)pic.removeChild(ss[0]);}
+m.src=want[0];}
+var last='';
+function tick(){var id=current();if(id&&id!==last){last=id;show(id);}}
+document.addEventListener('change',function(){setTimeout(tick,0);},true);
+window.addEventListener('popstate',function(){setTimeout(tick,0);});
+// A theme that swaps the variant with its own JS fires no event we can see,
+// so the hidden input is read on a slow timer as well. Four reads a second
+// costs nothing and covers every theme.
+setInterval(tick,250);
+tick();
+})();`;
+
+  return `<script>window.__BB_VIMG__=${JSON.stringify(map)};${SWITCH}</script>`;
+}
+
 // ---- Quantity stepper stock guard (injected on every page) ------------------
 /** Client script: cap every quantity input to live stock and block the "+" at
  *  the ceiling. The server already refuses to oversell — this keeps the on-page
@@ -700,6 +771,33 @@ function redirect(to: string, cookie?: string): Response {
   const headers: Record<string, string> = { Location: to, "Cache-Control": "no-store" };
   if (cookie) headers["Set-Cookie"] = cookie;
   return new Response(null, { status: 303, headers });
+}
+
+/**
+ * A product that moved address.
+ *
+ * 301, not the 303 above: the old address is permanently gone, so a search
+ * engine should move the ranking to the new URL instead of keeping both, and
+ * browsers and Varnish should stop asking. The target is assembled here from
+ * a bare handle - redirectedHandle cannot return a path, a host or a scheme -
+ * so there is no way for this to send a shopper off-site.
+ */
+function movedPermanently(to: string): Response {
+  return new Response(null, {
+    status: 301,
+    headers: { Location: to, "Cache-Control": "public, max-age=3600" },
+  });
+}
+
+/** The handle in /products/<handle>, decoded, or null for any other path. */
+function productHandleIn(path: string): string | null {
+  const m = path.match(/^\/products\/([^/?#]+)\/?$/);
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return m[1];
+  }
 }
 
 function toResponse(res: StorefrontResponse): Response {
@@ -979,6 +1077,26 @@ export async function handleStorefrontGet(
 async function storefrontGet(req: Request, config: MountConfig): Promise<Response> {
   const { mount, themeId, shopName } = config;
   const { path, query } = pathAndQuery(req, mount);
+
+  // A product's address follows its title, so renaming one would break every
+  // link already shared on WhatsApp, printed in an advert or indexed by
+  // Google. The old handle is kept in product_handle_redirects and answered
+  // here with a 301.
+  //
+  // Only reached when the catalog does not know the handle, and the catalog is
+  // cached per mount and loaded anyway further down this same request - so a
+  // product page that exists pays a map lookup, not a query.
+  const asked = productHandleIn(path);
+  if (asked !== null) {
+    const known = await getStorefrontCatalog(mount);
+    if (!known.productByHandle.has(asked)) {
+      const to = await redirectedHandle(asked);
+      if (to) {
+        const search = new URL(req.url).search;
+        return movedPermanently(`${mount}/products/${encodeURIComponent(to)}${search}`);
+      }
+    }
+  }
   const lines = readCart(req);
   // Cache policy for catalog-derived, non-personalized responses. Off (no-store)
   // for the admin preview, which must always reflect unsaved edits.
@@ -1146,6 +1264,8 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // Inject the language toggle + Arabic translation, plus a stock guard that
   // caps every quantity stepper to live stock, on every page.
   const stockGuard = await stockGuardScript(mount, path, renderLines);
+  // Product pages only: swap the gallery when the shopper picks a variant.
+  const variantGallery = await variantGalleryScript(mount, path);
   // Catalogue pages are rendered cart-LESS so they can be shared-cached; re-sync
   // the cart badge from /cart.js so a returning shopper still sees their real
   // item count. Only on the public storefront (the admin preview isn't cached).
@@ -1164,7 +1284,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // browser once the page is open.
   const nudge = previewing ? "" : offerScript(mount);
   const counter = previewing ? "" : analyticsScript(mount);
-  const inject = `${mountPathScript(mount)}${stockGuard}${localizationScript(mount)}${cartSync}${accountLinkScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
+  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount)}${cartSync}${accountLinkScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
   const withLoc = res.html.includes("</body>")
     ? res.html.replace(/<\/body>/i, `${inject}</body>`)
     : res.html + inject;

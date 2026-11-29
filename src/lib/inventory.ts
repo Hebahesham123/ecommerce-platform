@@ -46,7 +46,13 @@ export function variantLabel(v: string | null | undefined): string {
 
 export type InventoryItem = {
   id: string;
-  productName: string; // acts as the product title
+  /**
+   * The product this variant belongs to (products.id), or null for a draft
+   * that has not been saved yet. Set by the database on insert, so the app
+   * never has to work it out: rows sharing a product share this.
+   */
+  productId: string | null;
+  productName: string; // the product's title, kept in step by the database
   description: string | null;
   imageUrl: string | null; // primary image (= images[0])
   images: string[]; // full media gallery
@@ -171,6 +177,7 @@ export function emptyItem(): InventoryItem {
   const now = new Date().toISOString();
   return {
     id: "",
+    productId: null,
     productName: "",
     description: "",
     imageUrl: "",

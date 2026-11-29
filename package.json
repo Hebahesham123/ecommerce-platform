@@ -24,8 +24,10 @@
     "check:refund": "node scripts/check-refund.mjs",
     "check:exchange": "node scripts/check-exchange.mjs",
     "check:migrations": "node scripts/check-migrations.mjs",
+    "test:migration": "node scripts/test-migration.mjs",
     "check:inline-edit": "node scripts/check-inline-edit.mjs",
-    "check:dedupe": "node scripts/check-dedupe.mjs"
+    "check:dedupe": "node scripts/check-dedupe.mjs",
+    "check:variants": "node scripts/check-variants-schema.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.48.1",

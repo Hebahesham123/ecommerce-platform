@@ -5,6 +5,7 @@ import { useI18n, num } from "@/lib/i18n";
 import {
   IMPORT_FIELDS,
   autoMap,
+  findMojibake,
   importStats,
   prepareRows,
   type ImportRow,
@@ -64,6 +65,21 @@ export function ProductImport({
       const head = (rows[0] ?? []).map((h) => String(h ?? ""));
       if (!head.length) throw new Error(ar ? "لا توجد عناوين أعمدة" : "No column headers found");
 
+      // A sheet saved as plain "CSV" instead of "CSV UTF-8" arrives with its
+      // Arabic and its curly quotes already destroyed — "منتج" as "Ù…Ù†ØªØ¬" —
+      // and nothing here can turn that back. Importing it would carry the
+      // damage into the catalogue, the storefront, search, invoices and every
+      // WhatsApp message the shop sends, so the file is refused at the door
+      // with the one instruction that fixes it.
+      const damaged = findMojibake(rows);
+      if (damaged) {
+        throw new Error(
+          ar
+            ? `النص في الملف تالف (صف ${damaged.row}، عمود ${damaged.column}: "${damaged.text}"). الملف محفوظ بترميز خاطئ — أعيدي حفظه بصيغة CSV UTF-8 أو صدّريه مرة أخرى كـ .xlsx ثم ارفعيه.`
+            : `The text in this file is damaged (row ${damaged.row}, column ${damaged.column}: "${damaged.text}"). It was saved in the wrong encoding — re-save it as CSV UTF-8, or export it again as .xlsx, then upload it.`,
+        );
+      }
+
       setFileName(file.name);
       setHeaders(head);
       setRaw(rows.slice(1));
@@ -98,7 +114,17 @@ export function ProductImport({
       setStep("done");
       onImported();
     } else {
-      setError(res.error === "not_configured" ? (ar ? "Supabase غير متصل" : "Supabase is not connected") : res.error);
+      setError(
+        res.error === "not_configured"
+          ? ar
+            ? "Supabase غير متصل"
+            : "Supabase is not connected"
+          : res.error === "mojibake"
+            ? ar
+              ? "النص في الملف تالف — أعيدي حفظه بصيغة CSV UTF-8 ثم ارفعيه."
+              : "The text in this file is damaged — re-save it as CSV UTF-8 and upload it again."
+            : res.error,
+      );
     }
   }
 
