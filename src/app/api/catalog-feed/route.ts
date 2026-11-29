@@ -20,6 +20,8 @@ function cell(v: unknown): string {
 type Item = {
   id: string;
   product_name: string | null;
+  /** Joined from products. The feed links by handle, not by name. */
+  products?: { handle?: string | null } | null;
   variant_title: string | null;
   sku: string | null;
   category: string | null;
@@ -37,7 +39,7 @@ export async function GET(req: Request) {
     for (let from = 0; ; from += 1000) {
       const { data, error } = await supabase
         .from("inventory_items")
-        .select("id,product_name,variant_title,sku,category,price,status,image_url")
+        .select("id,product_name,variant_title,sku,category,price,status,image_url,products(handle)")
         .range(from, from + 999);
       if (error) throw new Error(error.message);
       items.push(...((data ?? []) as Item[]));
@@ -65,7 +67,13 @@ export async function GET(req: Request) {
       const qty = stock.get(it.id) ?? 0;
       const title = [it.product_name, it.variant_title].filter(Boolean).join(" - ");
       const desc = `${it.product_name ?? ""}${it.category ? " — " + it.category : ""} من ${BRAND}`;
-      const link = `${site}/shop/products/${encodeURIComponent(handleize(it.product_name))}`;
+      // The stored handle, not one computed from the name. These links end
+      // up in Meta and Google and are kept for a long time; a product
+      // renamed afterwards would leave the advert pointing at an address
+      // that no longer resolves, where the real handle keeps working and
+      // the old one redirects.
+      const handle = it.products?.handle || handleize(it.product_name);
+      const link = `${site}/shop/products/${encodeURIComponent(handle)}`;
       rows.push(
         [
           it.sku, title, desc, qty > 0 ? "in stock" : "out of stock", "new",

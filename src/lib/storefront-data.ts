@@ -461,24 +461,25 @@ export function buildCatalog(
     else sellable.push(r);
   }
 
-  // Group variants by product name.
+  // Group variants by the product they belong to. The name is the fallback
+  // for a row written before products existed; after 0073 a trigger gives
+  // every new row a product_id, so that path should stay empty.
   const groups = new Map<string, Row[]>();
   for (const r of sellable) {
-    const k = (str(r.product_name) ?? String(r.id)).toLowerCase();
+    const k = str(r.product_id) ?? (str(r.product_name) ?? String(r.id)).toLowerCase();
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k)!.push(r);
   }
 
-  const usedHandles = new Set<string>();
   const products: ProductDrop[] = [];
   for (const group of groups.values()) {
-    let handle = handleize(group[0].product_name);
-    if (usedHandles.has(handle)) {
-      let i = 2;
-      while (usedHandles.has(`${handle}-${i}`)) i++;
-      handle = `${handle}-${i}`;
-    }
-    usedHandles.add(handle);
+    // products.handle is unique in the database and survives a rename, with
+    // the old handle kept as a redirect. Handleizing the name here instead
+    // moved a product's address every time its title changed, and when two
+    // names handleized alike the loser was renamed to "-2" — a different URL
+    // depending on which row happened to be read first.
+    const joined = group[0].products as { handle?: unknown } | null | undefined;
+    const handle = str(joined?.handle) ?? handleize(group[0].product_name);
     products.push(buildProduct(group, handle, mount));
   }
 
@@ -666,8 +667,9 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     // Listings need the primary image_url, which stays.
     const COLUMNS =
       "id,product_name,variant_title,sku,barcode,category,vendor,product_type," +
-      "tags,price,compare_at_price,status,tracked,image_url,created_at," +
-      "updated_at,inventory_levels(on_hand,committed,incoming)";
+      "tags,price,compare_at_price,status,tracked,image_url,images,created_at," +
+      "updated_at,product_id,products(handle,title)," +
+      "inventory_levels(on_hand,committed,incoming)";
 
     const { count } = await supabase
       .from("inventory_items")
