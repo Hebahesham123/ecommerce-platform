@@ -1,4 +1,20 @@
 -- =============================================================================
+-- ONE TRANSACTION. Everything in this file lands together or not at all.
+--
+-- psql runs a file statement by statement, each in its own transaction, so a
+-- self-test that fails at the end does NOT undo the functions created above
+-- it — which is exactly what happened on the first attempt at this migration:
+-- the functions were created, the self-test failed, and the file could not
+-- honestly be described as having left nothing behind.
+--
+-- BEGIN/COMMIT here rather than relying on `psql -1`, because the guarantee
+-- should belong to the file and not to whoever remembers the flag. Running
+-- it with -1 as well is harmless: psql warns "there is already a transaction
+-- in progress" and carries on.
+-- =============================================================================
+begin;
+
+-- =============================================================================
 -- An exchange happens inside the order it belongs to.
 --
 -- ⚠️ This changes the database. Take a backup first.
@@ -330,7 +346,13 @@ begin
       values ('__selftest_new__', true, 4000) returning id into v_new;
     -- Only the replacement needs stock; the returned one is already with the
     -- customer.
-    insert into inventory_levels (item_id, location_id, on_hand) values (v_new, v_loc, 10);
+    --
+    -- Upsert, not insert: inventory_items_seed_levels (0006) already created
+    -- a zero row at every location the moment the item was inserted, so a
+    -- plain insert collides with the row this test's own INSERT caused.
+    insert into inventory_levels (item_id, location_id, on_hand)
+    values (v_new, v_loc, 10)
+    on conflict (item_id, location_id) do update set on_hand = excluded.on_hand;
 
     insert into store_orders
       (order_number, customer_name, phone, subtotal, shipping, total, amount_paid,
@@ -409,3 +431,5 @@ begin
 end $$;
 
 notify pgrst, 'reload schema';
+
+commit;
