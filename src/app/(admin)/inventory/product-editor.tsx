@@ -220,8 +220,11 @@ export function ProductEditor({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40">
-      <div className="flex min-h-full justify-center p-3 sm:p-5">
-        <div className="w-full max-w-5xl rounded-2xl bg-surface-page shadow-xl">
+      {/* Thin margins: on a laptop the backdrop was taking room the form
+          needed. Still inset enough that the panel reads as a panel and the
+          backdrop stays clickable to dismiss. */}
+      <div className="flex min-h-full justify-center p-2 sm:p-4">
+        <div className="w-full max-w-5xl xl:max-w-7xl 2xl:max-w-[1600px] rounded-2xl bg-surface-page shadow-xl">
           {/* Sticky header */}
           <div className="sticky top-0 z-10 flex items-center justify-between gap-3 rounded-t-2xl border-b border-line bg-surface/95 px-5 py-3 backdrop-blur">
             <div className="flex items-center gap-3">
@@ -251,7 +254,9 @@ export function ProductEditor({
             </div>
           </div>
 
-          <div className="grid gap-4 p-4 lg:grid-cols-3">
+          {/* Wider screens get more gap and padding as well as more width:
+              a 1500px panel with 16px gutters reads as a spreadsheet. */}
+          <div className="grid gap-4 p-4 lg:grid-cols-3 xl:gap-6 xl:p-6">
             {/* ---- Main column ---- */}
             <div className="space-y-4 lg:col-span-2">
               {/* Details */}
@@ -313,7 +318,7 @@ export function ProductEditor({
 
               {/* Pricing */}
               <SectionCard title={t("sec_pricing")}>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 xl:gap-4">
                   <Field label={t("fld_price")}>
                     <input
                       type="number"
@@ -762,7 +767,7 @@ function MediaGallery({
   return (
     <div>
       {images.length > 0 && (
-        <div className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
+        <div className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
           {images.map((img, i) => (
             <div
               key={img}
