@@ -53,3 +53,4 @@ create table if not exists storage.objects (
 alter table storage.objects enable row level security;
 
 grant usage on schema auth, storage to anon, authenticated, service_role;
+create publication supabase_realtime;

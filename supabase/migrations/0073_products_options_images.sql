@@ -57,11 +57,20 @@ begin;
 -- =============================================================================
 
 -- ---- before: the facts the self-test will compare against -------------------
--- The empty handle is excluded from both. A product whose name has no
--- letters or digits in it - "💄", "★★★" - handleizes to nothing, and
--- /products/ has never resolved to a product. It is not a URL this migration
--- could break, and counting it would make the self-test demand a product at
--- an address that never worked.
+-- The two tables treat a name with nothing handleizable in it - "💄",
+-- "★★★" - differently, on purpose, because they answer different questions.
+--
+-- _before_handles is "which storefront URLs resolved before". Such a name
+-- handleizes to nothing and /products/ has never resolved to a product, so
+-- the empty handle is excluded: it is not a URL this migration could break,
+-- and counting it would make the self-test demand a product at an address
+-- that never worked.
+--
+-- _before_active is "how many products were active", counted the way the
+-- products table will count them. Those products DO exist and do get an
+-- address - the derived one below - so they are counted here with the same
+-- derivation. Excluding them instead made the self-test report "8 active
+-- before, 10 after" on a migration that had lost nothing.
 create temporary table _before_handles on commit drop as
 select distinct handle from (
   select regexp_replace(regexp_replace(lower(btrim(product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
@@ -71,13 +80,10 @@ select distinct handle from (
 where handle <> '';
 
 create temporary table _before_active on commit drop as
-select distinct handle from (
-  select regexp_replace(regexp_replace(lower(btrim(product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
-                        '^-+|-+$', '', 'g') as handle
-    from inventory_items
-   where coalesce(status, 'active') = 'active'
-) h
-where handle <> '';
+select distinct coalesce(nullif(regexp_replace(regexp_replace(lower(btrim(product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
+                        '^-+|-+$', '', 'g'), ''), 'product-' || substr(md5(btrim(product_name)), 1, 12)) as handle
+  from inventory_items
+ where coalesce(status, 'active') = 'active';
 
 -- Each variant's images, in order, exactly as they are now — and the same
 -- list normalised.
@@ -286,8 +292,8 @@ on conflict (handle) do nothing;
 update inventory_items i
    set product_id = p.id
   from products p
- where p.handle = regexp_replace(regexp_replace(lower(btrim(i.product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
-                                 '^-+|-+$', '', 'g')
+ where p.handle = coalesce(nullif(regexp_replace(regexp_replace(lower(btrim(i.product_name)), '[^a-z0-9؀-ۿ]+', '-', 'g'),
+                                 '^-+|-+$', '', 'g'), ''), 'product-' || substr(md5(btrim(i.product_name)), 1, 12))
    and i.product_id is distinct from p.id;
 
 -- ---- backfill: the one option that exists today -----------------------------

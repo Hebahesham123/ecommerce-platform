@@ -153,7 +153,7 @@ function binEngine(bin) {
       // server or answers anything outside this machine.
       r = run(exe("pg_ctl"), [
         "-D", data, "-l", path.join(base, "server.log"),
-        "-o", `-p ${port} -h 127.0.0.1 -c listen_addresses=127.0.0.1`,
+        "-o", `-p ${port} -h 127.0.0.1 -k ${base} -c listen_addresses=127.0.0.1`,
         "-w", "start",
       ]);
       if (r.status !== 0) {
@@ -245,11 +245,12 @@ try {
   if (r.status !== 0) die("bootstrap failed:\n" + r.out);
 
   // ---- the schema the migration will meet ----------------------------------
-  // One file at a time, ON_ERROR_STOP, exactly as they were applied for real.
-  // Not --single-transaction: some of these predate that rule, and the point
-  // is to reproduce the schema that exists, not a tidier one.
+  // One file at a time, each in a single transaction. -1 is not only the
+  // stricter choice: 0025 builds a temp table ON COMMIT DROP and then reads
+  // it, which needs the whole file inside one transaction or the table is
+  // gone by the next statement.
   for (const f of before) {
-    r = await engine.psql(path.join(MIGRATIONS, f));
+    r = await engine.psql(path.join(MIGRATIONS, f), ["-1"]);
     if (r.status !== 0) die(`${f} failed:\n` + r.out);
   }
   console.log(`  applied ${before.length} earlier migration(s) cleanly`);

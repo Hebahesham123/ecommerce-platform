@@ -19,12 +19,15 @@ declare
   v_desc   text;
 begin
   -- ---- 1. one product per distinct, trimmed name ---------------------------
-  -- Matte Lipstick, Cotton Tee, Single Thing, Spaced Name, the Arabic one,
-  -- Gone Product, Scalar Images, Object Images, and the two whose names have
-  -- nothing handleizable in them.
+  -- Ten from the fixture - Matte Lipstick, Cotton Tee, Single Thing, Spaced
+  -- Name, the Arabic one, Gone Product, Scalar Images, Object Images, and the
+  -- two whose names have nothing handleizable in them - plus the sample
+  -- product an earlier migration seeds (فستان كتان صيفي), which is exactly
+  -- the kind of thing a fixture is wrong to assume away.
   select count(*) into v_count from products;
-  if v_count <> 10 then
-    raise exception 'expected 10 products, found %', v_count;
+  if v_count <> 11 then
+    raise exception 'expected 11 products, found %: %',
+      v_count, (select string_agg(title || ' [' || handle || ']', ' ; ') from products);
   end if;
 
   -- ---- 2. the option is "Size" only when every value is numeric ------------
@@ -159,12 +162,12 @@ begin
 
   -- ---- 14. a non-array in images did not take the migration down ----------
   select images into v_urls from inventory_items where sku = 'SCAL-1';
-  if v_urls <> '[]'::jsonb then
-    raise exception 'Scalar Images: expected an empty gallery, found %', v_urls;
+  if v_urls <> '["https://img.test/s1.jpg"]'::jsonb then
+    raise exception 'Scalar Images: expected only its image_url, found %', v_urls;
   end if;
   select image_url into v_text from inventory_items where sku = 'SCAL-1';
-  if v_text is not null then
-    raise exception 'Scalar Images: image_url should be rebuilt as null, found %', v_text;
+  if v_text is distinct from 'https://img.test/s1.jpg' then
+    raise exception 'Scalar Images: image_url should be kept, found %', v_text;
   end if;
 
   -- ---- 15. a name with no letters or digits still gets its own address ----

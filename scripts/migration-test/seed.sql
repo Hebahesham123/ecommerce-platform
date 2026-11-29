@@ -10,11 +10,16 @@
 
 begin;
 
--- Two locations, so every variant has two inventory_levels rows. 0072 counted
--- variants through a join with this table and reported every deleted product
--- as having "2 variants"; a one-location fixture would never have shown it.
+-- More than one location, so every variant has several inventory_levels rows.
+-- 0072 counted variants through a join with this table and reported every
+-- deleted product as having "2 variants"; a one-location fixture would never
+-- have shown it.
+--
+-- Neither of these is the default: an earlier migration already created the
+-- shop's default location, and a trigger allows only one, so asking for a
+-- second default would either fail or silently demote the real one.
 insert into public.locations (id, name, code, is_default)
-values ('11111111-1111-1111-1111-111111111111', 'Main', 'MAIN', true),
+values ('11111111-1111-1111-1111-111111111111', 'Main', 'MAIN', false),
        ('22222222-2222-2222-2222-222222222222', 'Branch', 'BR', false)
 on conflict (id) do nothing;
 
