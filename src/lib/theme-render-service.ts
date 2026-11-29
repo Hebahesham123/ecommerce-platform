@@ -491,7 +491,32 @@ export async function renderStorefront(
     // ones belonging to this product.
     const detail = await loadProductDetail(product);
     const images = detail.images.length ? detail.images : (product.images as unknown[]);
-    const featured = (images as unknown[])[0] ?? product.featured_image;
+
+    // A variant owns its own pictures now, so the one the shopper picked
+    // decides the main image. Matching by src keeps every variant's image
+    // the same object as the one in the gallery, which is what a theme
+    // compares against to highlight the right thumbnail.
+    const bySrc = new Map(
+      (images as Record<string, unknown>[]).map((im) => [String(im?.src ?? ""), im]),
+    );
+    const galleryOf = (id: string): unknown[] =>
+      (detail.byVariant[id] ?? []).map((src) => bySrc.get(src)).filter(Boolean) as unknown[];
+    const variants = product.variants.map((v) => {
+      const own = galleryOf(String(v.id));
+      if (!own.length) return v;
+      return { ...v, featured_image: own[0], featured_media: own[0], image: own[0], images: own };
+    });
+
+    const chosen =
+      (variantId && variants.find((v) => v.id === variantId)) ||
+      variants.find((v) => v.id === (variant as { id?: string } | null)?.id) ||
+      null;
+    // The picture the page opens on: the chosen variant's first, falling back
+    // to the product's first for a variant with no pictures of its own.
+    const featured =
+      (chosen?.featured_image as unknown) ??
+      (images as unknown[])[0] ??
+      product.featured_image;
     return {
       type: "product",
       path: `/products/${handle}`,
@@ -503,12 +528,13 @@ export async function renderStorefront(
         content: detail.description,
         images,
         media: images,
+        variants,
         featured_image: featured,
         featured_media: featured,
-        selected_variant: variantId ? variant : null,
-        selected_or_first_available_variant: variant,
+        selected_variant: variantId ? (chosen ?? variant) : null,
+        selected_or_first_available_variant: chosen ?? variant,
       } as ProductDrop,
-      variant: variant as Record<string, unknown> | null,
+      variant: (chosen ?? variant) as Record<string, unknown> | null,
     };
   };
 

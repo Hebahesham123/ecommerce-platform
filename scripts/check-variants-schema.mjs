@@ -180,5 +180,76 @@ ok("the redirect table is in the RLS and revoke list",
 ok("a redirect cannot outlive its product",
    /product_handle_redirects[\s\S]{0,400}on delete cascade/.test(sql));
 
+// ---- the app half ----------------------------------------------------------
+// The migration and these changes are one deployment: a database where a
+// product's handle is a stored column, read by an app that still computes one
+// from the name, would serve a different address for the same product
+// depending on which code answered.
+const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
+const data = read("src/lib/storefront-data.ts");
+const handler = read("src/lib/storefront-handler.ts");
+const feed = read("src/app/api/catalog-feed/route.ts");
+const redirects = read("src/lib/product-redirects.ts");
+const render = read("src/lib/theme-render-service.ts");
+
+ok("the storefront asks for the handle column",
+   /products\(handle,title\)/.test(data));
+ok("variants are grouped by the product they belong to, not by their name",
+   /const k = str\(r\.product_id\) \?\?/.test(data));
+ok("the handle is the stored one",
+   /str\(joined\?\.handle\) \?\? handleize/.test(data));
+ok("no read-time \"-2\" suffix is invented for a clashing name",
+   !/usedHandles/.test(data));
+ok("the catalogue feed links by handle",
+   /it\.products\?\.handle \|\| handleize/.test(feed));
+
+// The product page reads its galleries by identity. By name it would show an
+// empty gallery for a product renamed since the catalogue was cached, and the
+// wrong one for two products that share a name.
+ok("the product page fetches its pictures by product_id",
+   /\.eq\("product_id", productId\)/.test(data));
+ok("a row written before 0073 still finds its pictures by name",
+   /\.eq\("product_name", String\(product\.title\)\)/.test(data));
+ok("each variant's own pictures are collected",
+   /byVariant\[String\(r\.id\)\] = own/.test(data));
+ok("the whole catalogue does not carry every image",
+   !/image_url,images,created_at/.test(data));
+ok("the chosen variant decides the main picture",
+   /chosen\?\.featured_image/.test(render));
+ok("a variant with no pictures of its own falls back to the product's",
+   /if \(!own\.length\) return v;/.test(render));
+
+// ---- an old link still works ----------------------------------------------
+ok("a renamed product's old address answers 301",
+   /status: 301/.test(handler));
+ok("it is a permanent redirect, cached",
+   /"Cache-Control": "public, max-age=3600"/.test(handler));
+ok("only a handle the catalogue does not know is looked up",
+   /if \(!known\.productByHandle\.has\(asked\)\)/.test(handler));
+ok("the query string survives the redirect",
+   /\$\{mount\}\/products\/\$\{encodeURIComponent\(to\)\}\$\{search\}/.test(handler));
+
+// The target is built from a bare handle, so there is no way to send a
+// shopper to another site - an open redirect on a storefront is a phishing
+// tool wearing the shop's own domain.
+ok("the lookup returns a handle, never a URL",
+   /Promise<string \| null>/.test(redirects));
+ok("anything with a slash, a backslash or a scheme is refused",
+   /\[\/\\\\:\]/.test(redirects));
+ok("a redirect to itself is ignored",
+   /from !== to/.test(redirects));
+ok("a missing table does not break the page",
+   /catch \{[\s\S]{0,200}return map;/.test(redirects));
+
+// ---- picking a variant shows its pictures ----------------------------------
+ok("the switcher is shipped only on a product page",
+   /if \(handle === null\) return "";/.test(handler));
+ok("nothing is shipped when there is nothing to switch",
+   /if \(ids\.length < 2\) return "";/.test(handler));
+ok("the theme's own thumbnail is clicked before the image is forced",
+   handler.indexOf("var t=thumbFor(b);") < handler.indexOf("paint(want)"));
+ok("srcset cannot override the picture we set",
+   /m\.removeAttribute\('srcset'\)/.test(handler));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

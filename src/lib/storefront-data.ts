@@ -243,6 +243,10 @@ function buildProduct(rows: Row[], handle: string, mount: string): ProductDrop {
 
   return {
     id: String(first.id),
+    // The row in products. product.id above is the first variant's id, kept
+    // as it was because themes use it only as an opaque key and changing it
+    // would change every cart line and wishlist already stored in a browser.
+    product_row_id: str(first.product_id),
     handle,
     title,
     url,
@@ -667,7 +671,7 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     // Listings need the primary image_url, which stays.
     const COLUMNS =
       "id,product_name,variant_title,sku,barcode,category,vendor,product_type," +
-      "tags,price,compare_at_price,status,tracked,image_url,images,created_at," +
+      "tags,price,compare_at_price,status,tracked,image_url,created_at," +
       "updated_at,product_id,products(handle,title)," +
       "inventory_levels(on_hand,committed,incoming)";
 
@@ -778,26 +782,87 @@ export async function refreshProductStock(mount: string, handle: string): Promis
  * nothing more than the primary `image_url`, which the catalog does carry, so
  * both are fetched here for the one product about to be rendered.
  */
-export async function loadProductDetail(
-  product: ProductDrop,
-): Promise<{ description: string; images: ImageDrop[] }> {
-  const empty = { description: "", images: [] as ImageDrop[] };
+export type ProductDetail = {
+  description: string;
+  images: ImageDrop[];
+  /** Variant id → that variant's own pictures, in the merchant's order. */
+  byVariant: Record<string, string[]>;
+};
+
+/**
+ * Two readers want this per request - the renderer, for the gallery, and the
+ * injected variant switcher - and a shopper flicking between variants asks
+ * again within seconds. One short-lived entry per product serves all of them.
+ */
+const detailCache = new Map<string, { at: number; value: ProductDetail }>();
+const DETAIL_CACHE_MS = 60_000;
+
+/** Called after an edit so the next shopper sees the new pictures. */
+export function forgetProductDetail(): void {
+  detailCache.clear();
+}
+
+export async function loadProductDetail(product: ProductDrop): Promise<ProductDetail> {
+  const key = str(product.product_row_id) ?? `name:${String(product.title)}`;
+  const hit = detailCache.get(key);
+  if (hit && Date.now() - hit.at < DETAIL_CACHE_MS) return hit.value;
+  const value = await fetchProductDetail(product);
+  detailCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+/**
+ * Which pictures each variant of this product owns.
+ *
+ * Shares the cache above, so asking for it while rendering the page and again
+ * to build the switcher is one query, not two.
+ */
+export async function loadVariantGalleries(
+  mount: string,
+  handle: string,
+): Promise<Record<string, string[]>> {
+  const product = (await getCatalog(mount.replace(/\/$/, ""))).productByHandle.get(handle);
+  if (!product) return {};
+  return (await loadProductDetail(product)).byVariant;
+}
+
+async function fetchProductDetail(product: ProductDrop): Promise<ProductDetail> {
+  const empty = { description: "", images: [] as ImageDrop[], byVariant: {} };
   if (!isSupabaseConfigured()) return empty;
   try {
     const supabase = getServerSupabase();
-    const { data } = await supabase
-      .from("inventory_items")
-      .select("description,images,image_url")
-      .eq("product_name", String(product.title));
+    // By product_id, not by name. Two products may legitimately share a name
+    // once handles are stored rather than computed, and a product renamed
+    // between the catalogue being cached and this query would match nothing
+    // and show an empty gallery. product_id is the identity.
+    //
+    // The name is kept as a fallback only for a row written before 0073 gave
+    // every variant a product_id; after the re-import there should be none.
+    const productId = str(product.product_row_id);
+    const q = supabase.from("inventory_items").select("id,description,images,image_url");
+    const { data } = productId
+      ? await q.eq("product_id", productId)
+      : await q.eq("product_name", String(product.title));
     const rows = (data ?? []) as Row[];
     if (!rows.length) return empty;
 
     const description = String(rows.find((r) => str(r.description))?.description ?? "");
     const gallery = imagesOf(rows);
     const title = String(product.title);
+
+    // Which pictures belong to which variant, in the merchant's order. The
+    // storefront swaps the gallery when a shopper picks a variant, so a
+    // shade of lipstick shows that shade, not the first one in the product.
+    const byVariant: Record<string, string[]> = {};
+    for (const r of rows) {
+      const own = imagesOf([r]);
+      if (own.length) byVariant[String(r.id)] = own;
+    }
+
     return {
       description,
       images: gallery.map((src, i) => imageDrop(src, title, i + 1)),
+      byVariant,
     };
   } catch {
     return empty;
