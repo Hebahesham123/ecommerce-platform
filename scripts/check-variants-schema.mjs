@@ -118,5 +118,29 @@ ok("the self-test checks that trigger exists",
 ok("the self-test checks the projection matches",
    sql.includes("do not match variant_images"));
 
+// ---- a colliding name is refused, not absorbed -----------------------------
+// Attaching a second title to an existing handle would recreate exactly the
+// mess 0072 spent a migration cleaning up, and would do it silently.
+ok("a handle already owned by a different title raises",
+   sql.includes("collides with the existing product"));
+ok("the message names both titles and the handle",
+   /raise exception[\s\S]{0,200}btrim\(new\.product_name\), \(select title from products/.test(sql));
+ok("it checks before creating anything",
+   sql.indexOf("collides with the existing product") < sql.indexOf("insert into products (handle, title"));
+
+// ---- deleting a product takes its variants -----------------------------------
+// The whole catalogue is about to be deleted and re-imported, so this is the
+// path that matters rather than an edge case.
+ok("product_id cascades on delete",
+   /product_id uuid references public\.products \(id\) on delete cascade/.test(sql));
+ok("it is not SET NULL, which would leave orphan variants",
+   !/product_id uuid references public\.products \(id\) on delete set null/.test(sql));
+ok("images cascade with the product", /product_id uuid not null references public\.products \(id\) on delete cascade/.test(sql));
+ok("variant links cascade with the variant",
+   /item_id  uuid not null references public\.inventory_items \(id\) on delete cascade/.test(sql));
+// History is kept by the order line's own snapshot, not by the link.
+ok("the file says why deleting is allowed here but was refused in 0072",
+   /0072 was de-duplicating a live catalogue/.test(raw));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

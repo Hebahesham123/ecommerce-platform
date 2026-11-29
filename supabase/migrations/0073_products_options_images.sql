@@ -160,8 +160,22 @@ create table if not exists public.variant_images (
 );
 create index if not exists variant_images_item_idx on public.variant_images (item_id, position);
 
+-- ON DELETE CASCADE, not SET NULL.
+--
+-- Deleting a product has to take its variants with it, or the catalogue
+-- fills with rows belonging to nothing — and the whole catalogue is about to
+-- be deleted and re-imported, so this is the path that matters, not an edge
+-- case. product_images and variant_images already cascade.
+--
+-- Order and return history survives it: store_order_items and
+-- return_request_items keep their own snapshot of the product name, variant,
+-- SKU and price, and their item_id is ON DELETE SET NULL. A past order still
+-- reads correctly after the product it referred to is gone; it simply stops
+-- linking to a catalogue entry that no longer exists. Deleting is therefore
+-- allowed where 0072 refused — 0072 was de-duplicating a live catalogue,
+-- where losing a link meant losing a product nobody meant to lose.
 alter table public.inventory_items
-  add column if not exists product_id uuid references public.products (id) on delete set null,
+  add column if not exists product_id uuid references public.products (id) on delete cascade,
   add column if not exists option1    text,
   add column if not exists option2    text,
   add column if not exists option3    text,
@@ -384,6 +398,19 @@ begin
   end if;
 
   select id into v_id from products where handle = v_handle;
+
+  -- A handle that already belongs to a different title is the collision
+  -- 0072 spent a migration cleaning up. Attaching silently would put two
+  -- products' variants under one product and make one of the names
+  -- unreachable again, so it stops here instead.
+  if v_id is not null
+     and btrim(new.product_name) is distinct from (select title from products where id = v_id) then
+    raise exception
+      'product name "%" collides with the existing product "%" (both are /%). Rename one of them.',
+      btrim(new.product_name), (select title from products where id = v_id), v_handle
+      using errcode = 'P0001';
+  end if;
+
   if v_id is null then
     insert into products (handle, title, description, status, vendor, product_type, tags)
     values (v_handle, btrim(new.product_name), new.description,
