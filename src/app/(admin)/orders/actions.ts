@@ -214,7 +214,7 @@ function mapRpcError(message: string): string {
 /** Record a payment against the order (partial allowed → partially_paid). */
 export async function collectPayment(
   orderNumber: string,
-  input: { amount: number; method: string; reference?: string; note?: string },
+  input: { amount: number; method: string; reference?: string; note?: string; token?: string },
 ): Promise<ActionResult<PaymentResult>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
@@ -226,6 +226,8 @@ export async function collectPayment(
       p_method: input.method || "cash",
       p_reference: input.reference || null,
       p_note: input.note || null,
+      p_token: input.token || null,
+      p_actor: await currentActor(),
     });
     if (error) return { ok: false, error: mapRpcError(error.message) };
     // Every payment is cash in — queue it for the accountant to confirm into the
@@ -238,9 +240,21 @@ export async function collectPayment(
 }
 
 /** Refund part or all of what's been paid. */
+/**
+ * Record money going back to the customer.
+ *
+ * Paymob is not integrated, so this records a refund paid by cash or
+ * transfer — it moves nothing by itself, which is exactly why it has to be
+ * hard to do twice. `token` is made once by the form; a repeat with the
+ * same one returns the first result instead of refunding again.
+ *
+ * The amount is capped against what was actually collected inside the
+ * database function, under a row lock, so two refunds arriving together
+ * cannot both pass the same balance check.
+ */
 export async function refundPayment(
   orderNumber: string,
-  input: { amount: number; method: string; note?: string },
+  input: { amount: number; method: string; note?: string; token?: string },
 ): Promise<ActionResult<PaymentResult>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
@@ -252,6 +266,8 @@ export async function refundPayment(
       p_method: input.method || "cash",
       p_reference: null,
       p_note: input.note || null,
+      p_token: input.token || null,
+      p_actor: await currentActor(),
     });
     if (error) return { ok: false, error: mapRpcError(error.message) };
     return { ok: true, data: { amountPaid: n((data as Row).amount_paid), balance: n((data as Row).balance), paymentStatus: s((data as Row).payment_status) } };
@@ -1164,7 +1180,14 @@ export async function markOrderPaid(orderNumber: string, method = "manual"): Pro
     if (!order) return { ok: false, error: "order_not_found" };
     const balance = Math.max(0, n(order.total) - n(order.amount_paid));
     if (balance <= 0) return { ok: false, error: "invalid_amount" };
-    return collectPayment(orderNumber, { amount: balance, method, note: "Marked as paid" });
+    return collectPayment(orderNumber, {
+      amount: balance,
+      method,
+      note: "Marked as paid",
+      // The balance itself is the intent: pressing twice means the same
+      // thing, and the second press finds the balance already settled.
+      token: `markpaid:${orderNumber}:${balance}`,
+    });
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

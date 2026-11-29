@@ -273,6 +273,23 @@ export function PaymentModal({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  /**
+   * One token per opened form, not per click.
+   *
+   * It identifies the intent, so a double click, an impatient second press
+   * after a slow response, or a browser retry all arrive as the same refund
+   * and only the first is recorded. Recording a genuinely separate one means
+   * opening the form again, which is what a person does anyway.
+   *
+   * The lazy initialiser matters: computing it inline would make a new token
+   * on every render and protect nothing.
+   */
+  const [token] = useState(() =>
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+
   async function submit() {
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) {
@@ -282,8 +299,8 @@ export function PaymentModal({
     setBusy(true);
     const res =
       kind === "payment"
-        ? await collectPayment(orderNumber, { amount: amt, method, reference, note })
-        : await refundPayment(orderNumber, { amount: amt, method, note });
+        ? await collectPayment(orderNumber, { amount: amt, method, reference, note, token })
+        : await refundPayment(orderNumber, { amount: amt, method, note, token });
     setBusy(false);
     if (res.ok) onDone();
     else setErr(orderErrorText(res.error, ar));

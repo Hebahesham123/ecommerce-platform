@@ -11,14 +11,14 @@ transaction as the change**, and personal data in it is masked.
 |---|---|---|---|---|
 | 1 | Edit an order's contents or discount | `editOrder` → `order_edit` | ✅ | ✅ in the function (0066) |
 | 2 | Edit a customer's details on an order | `updateOrderCustomer` | ✅ masked | ⚠️ after the change — moves no money |
-| 3 | Refund a payment | `refundPayment` | ❌ | — |
-| 4 | Record a payment | `collectPayment` | ❌ | — |
-| 5 | Mark an order paid | `markOrderPaid` | ❌ | — |
+| 3 | Refund a payment | `refundPayment` → `order_record_payment` | ✅ | ✅ in the function (0070) |
+| 4 | Record a payment | `collectPayment` → `order_record_payment` | ✅ | ✅ in the function (0070) |
+| 5 | Mark an order paid | `markOrderPaid` → `collectPayment` | ✅ | ✅ in the function (0070) |
 | 6 | Cancel an order | `cancelOrder` | ❌ | — |
 | 7 | Restock an order | `restockOrder` | ❌ | — |
 | 8 | Create or change a discount | `createDiscount` / `updateDiscount` | ❌ | — |
 | 9 | Issue or redeem a gift card | not built yet | ❌ | — |
-| 10 | Complete a return or exchange | `complete_return_request` | ❌ | — |
+| 10 | Complete a return or exchange | `complete_return_request` | ✅ | ✅ in the function (0069) |
 
 ## Why atomic matters
 
