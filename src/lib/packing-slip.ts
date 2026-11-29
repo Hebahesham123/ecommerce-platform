@@ -13,6 +13,11 @@
  * rather than left implied: a slip showing only a total invites a courier to
  * collect cash for an order that was already paid online. When nothing is
  * owed, it says so in as many words.
+ *
+ * It deliberately carries no note. The order's note field is the customer's
+ * delivery instruction often enough, but it is also where staff write "call
+ * before 6" and worse, and a sheet that only sometimes holds an internal
+ * aside is not one anyone can hand over without reading it first.
  */
 import { feesIn } from "@/lib/order-edit";
 
@@ -31,7 +36,6 @@ export type PackingSlipOrder = {
   address: string | null;
   city: string | null;
   governorate: string | null;
-  note: string | null;
   createdAt: string;
   subtotal: number;
   shipping: number;
@@ -193,8 +197,6 @@ export function packingSlipHtml(
       <div class="k">${settled ? (ar ? "مدفوع بالكامل" : "Paid in full") : ar ? "يُحصّل عند التسليم" : "Collect on delivery"}</div>
       <div class="v">${settled ? (ar ? "لا تُحصّل أي مبلغ" : "Collect nothing") : money(due)}</div>
     </div>
-
-    ${o.note ? `<div class="note" dir="auto"><span class="k">${ar ? "ملاحظة العميل" : "Customer note"}</span>${esc(o.note)}</div>` : ""}
 
     <div class="thanks">${ar ? "شكراً لتسوقك معنا!" : "Thank you for shopping with us!"}</div>
   </div>
