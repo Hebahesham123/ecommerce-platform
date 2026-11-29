@@ -89,5 +89,10 @@ for (const [label, needle] of [
   ok(`the self-test checks ${label}`, sql.includes(needle));
 }
 
+// amount_paid is derived from order_payments, so a fixture that sets the
+// number without the row is a fiction the exchange correctly erases.
+ok("the self-test pays with a payment row, not just a number",
+   sql.includes("insert into order_payments (order_id, order_number, kind, amount, method)"));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

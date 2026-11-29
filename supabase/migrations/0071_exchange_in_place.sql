@@ -360,6 +360,16 @@ begin
     values (v_num, '__selftest__', '+200000000000', 5000, 0, 5000, 5000, 'paid', 'fulfilled')
     returning id into v_order;
 
+    -- The payment itself, not just the summary of it.
+    --
+    -- amount_paid is derived: order_recompute_payment adds up order_payments
+    -- and writes the result. An order carrying amount_paid = 5000 with no
+    -- payment row is a fiction, and the exchange rightly reset it to zero the
+    -- moment it recomputed — which is what the first run of this self-test
+    -- actually caught. The fixture was wrong, not the exchange.
+    insert into order_payments (order_id, order_number, kind, amount, method)
+    values (v_order, v_num, 'payment', 5000, 'cash');
+
     insert into store_order_items
       (order_id, item_id, product_name, price, quantity, fulfilled_quantity)
     values (v_order, v_old, '__selftest_old__', 5000, 1, 1)
