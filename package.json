@@ -14,7 +14,9 @@
     "check:order-edit": "node scripts/check-order-edit.mjs",
     "check:slip": "node scripts/check-packing-slip.mjs",
     "check:audit": "node scripts/check-audit.mjs",
-    "check:mask": "node scripts/check-mask.mjs"
+    "check:mask": "node scripts/check-mask.mjs",
+    "check:filters": "node scripts/check-order-filters.mjs",
+    "check:print": "node scripts/check-print.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.48.1",

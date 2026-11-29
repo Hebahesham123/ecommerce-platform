@@ -147,8 +147,9 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             </p>
           )}
         </div>
+        {/* The action buttons do nothing on paper. */}
         {d && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="no-print flex flex-wrap items-center gap-2">
             {!cancelled && (
               <button onClick={() => setModal("return")} className="btn-outline h-9">
                 <IcRedo className="h-4 w-4" /> {ar ? "إرجاع/استبدال" : "Return or exchange"}
@@ -330,9 +331,10 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             )}
           </div>
 
-          {/* Courier / shipping */}
+          {/* Courier / shipping — fees, settlement and the courier's report:
+              operational, and none of it the customer's business. */}
           {d && (
-            <div className="rounded-2xl border border-line bg-surface">
+            <div className="no-print rounded-2xl border border-line bg-surface">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
                 <div className="flex items-center gap-2 text-sm font-semibold text-ink">
                   <IcCourier className="h-4 w-4 text-ink-soft" />
@@ -469,7 +471,7 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             </div>
           )}
 
-          {/* Returns & exchanges */}
+          {/* Returns & exchanges — internal workflow. */}
           {returns.length > 0 && (
             <div className="rounded-2xl border border-line bg-surface">
               <div className="flex items-center gap-2 border-b border-line px-4 py-3 text-sm font-semibold text-ink">
@@ -506,25 +508,29 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             </div>
           )}
 
-          {/* Timeline */}
-          <TimelineCard
-            orderNumber={orderNumber}
-            ar={ar}
-            entries={timeline}
-            onPosted={(e) => setTimeline((prev) => [e, ...prev])}
-            onChanged={(e) => setTimeline((prev) => prev.map((x) => (x.id === e.id ? e : x)))}
-            fmtTime={fmtTime}
-          />
+          {/* Timeline — staff comments: never printed. */}
+          <div className="no-print">
+            <TimelineCard
+              orderNumber={orderNumber}
+              ar={ar}
+              entries={timeline}
+              onPosted={(e) => setTimeline((prev) => [e, ...prev])}
+              onChanged={(e) => setTimeline((prev) => prev.map((x) => (x.id === e.id ? e : x)))}
+              fmtTime={fmtTime}
+            />
+          </div>
         </div>
 
         {/* Sidebar */}
         <div className="space-y-4">
-          <NotesCard
-            orderNumber={orderNumber}
-            ar={ar}
-            initial={d?.adminNote ?? ""}
-            onLogged={(e) => setTimeline((prev) => [e, ...prev])}
-          />
+          <div className="no-print">
+            <NotesCard
+              orderNumber={orderNumber}
+              ar={ar}
+              initial={d?.adminNote ?? ""}
+              onLogged={(e) => setTimeline((prev) => [e, ...prev])}
+            />
+          </div>
 
           <div className="rounded-2xl border border-line bg-surface px-4 py-3">
             <div className="mb-2 flex items-center justify-between">
@@ -570,9 +576,9 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             )}
           </div>
 
-          {/* Conversion summary */}
+          {/* Conversion summary — what this customer is worth: internal. */}
           {conv && (
-            <div className="rounded-2xl border border-line bg-surface px-4 py-3">
+            <div className="no-print rounded-2xl border border-line bg-surface px-4 py-3">
               <div className="mb-2 text-sm font-semibold text-ink">{ar ? "ملخّص التحويل" : "Conversion summary"}</div>
               <ul className="space-y-1.5 text-sm text-ink-muted">
                 <li>🛍️ {ar ? `هذا طلبهم رقم ${num(conv.orderIndex, lang)}` : `This is their ${ordinal(conv.orderIndex)} order`}</li>
@@ -583,17 +589,18 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             </div>
           )}
 
-          {/* Order risk */}
+          {/* Order risk — a judgement about the customer. Never printed:
+              handing someone a sheet that scores them is indefensible. */}
           {conv && (
-            <div className="rounded-2xl border border-line bg-surface px-4 py-3">
+            <div className="no-print rounded-2xl border border-line bg-surface px-4 py-3">
               <div className="mb-2 text-sm font-semibold text-ink">{ar ? "مخاطر الطلب" : "Order risk"}</div>
               <RiskBar risk={conv.risk} ar={ar} />
               <p className="mt-2 text-sm text-ink-muted">{conv.riskReason}</p>
             </div>
           )}
 
-          {/* Tags */}
-          {d && <TagsCard orderNumber={orderNumber} ar={ar} initial={d.tags} />}
+          {/* Tags — staff labels. */}
+          {d && <div className="no-print"><TagsCard orderNumber={orderNumber} ar={ar} initial={d.tags} /></div>}
         </div>
       </div>
 
@@ -724,7 +731,6 @@ function openPackingSlip(d: OrderDetail, ar: boolean) {
       address: d.address,
       city: d.city,
       governorate: d.governorate,
-      note: d.note,
       createdAt: d.createdAt,
       subtotal: d.subtotal,
       shipping: d.shipping,

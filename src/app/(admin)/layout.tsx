@@ -11,7 +11,9 @@ export default function AdminLayout({
   return (
     <CommandPaletteProvider>
       <div className="flex min-h-screen bg-surface-page">
-        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-e border-line bg-surface lg:block">
+        {/* no-print: a printed page should be the thing, not a picture of
+            the dashboard it was read in. */}
+        <aside className="no-print sticky top-0 hidden h-screen w-64 shrink-0 border-e border-line bg-surface lg:block">
           <Sidebar />
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">

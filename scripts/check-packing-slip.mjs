@@ -124,7 +124,12 @@ const base = {
   const html = packingSlipHtml(nasty, false, { paymentLabel: "Cash on delivery" });
   ok("a script tag cannot get in", !html.includes("<script>alert"));
   ok("ampersands are escaped", html.includes("A &amp; B"));
-  ok("the customer note is printed", html.includes("leave it with the doorman &amp; ring"));
+  // The note is deliberately absent from the slip. It is passed in anyway
+  // here, so this proves the field is ignored rather than merely absent from
+  // the fixture — the slip goes in the box, and the note field is also where
+  // staff write things not meant for the customer.
+  ok("a note is NOT printed, even when supplied", !html.includes("doorman"));
+  ok("nothing of the note leaks", !html.toLowerCase().includes("ring"));
   ok("no SKU prints as a dash", html.includes("—"));
 
   const opens = (html.match(/<tr[ >]/g) || []).length;
