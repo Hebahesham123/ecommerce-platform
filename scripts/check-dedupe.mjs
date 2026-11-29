@@ -28,15 +28,42 @@ const ok = (name, cond, extra = "") => {
 for (const [table, what] of [
   ["store_order_items", "an order"],
   ["return_request_items", "a return"],
-  ["collection_products", "a collection"],
   ["live_stream_products", "a live"],
 ]) {
   ok(`it refuses when ${what} points at a row it would delete`,
      new RegExp(`exists \\(select 1 from ${table}\\s+where item_id = r\\.id\\)`).test(sql),
      `no check for ${table}`);
 }
-ok("every refusal is an exception, not a skip",
-   (sql.match(/raise exception '0072: "%" is/g) || []).length === 4);
+// Each refusal named individually rather than counted: a count has to be
+// edited every time a case is added, and the edit is the moment someone
+// changes the number instead of reading why it moved.
+for (const msg of [
+  `"%" is on an order`,
+  `"%" is on a return`,
+  `"%" is in a live`,
+  `"%" is the only copy of this product in collection`,
+]) {
+  ok(`it raises for: ${msg}`, sql.includes(`raise exception '0072: ${msg}`));
+}
+
+// ---- collections are the exception, and conditionally -----------------------
+// collection_products is unique on (collection_id, product_name), so the two
+// spellings are two rows and the collection lists the product twice today.
+// Removing the losing entry is the point. Removing the ONLY entry would take
+// the product out of the collection, so that still refuses.
+ok("a duplicate collection link is deleted, not refused",
+   /delete from collection_products where id = r\.link_id/.test(sql));
+ok("it only deletes where the keeper is in that same collection",
+   /where x\.collection_id = r\.collection_id[\s\S]{0,200}btrim\(x\.product_name\) = r\.keeper_name/.test(sql));
+ok("it ignores the link it is about to remove when looking",
+   /x\.id <> r\.link_id/.test(sql));
+ok("it also matches the keeper through item_id, not only the stored name",
+   /btrim\(xi\.product_name\) = r\.keeper_name/.test(sql));
+ok("it refuses when the doomed row is the only copy in that collection",
+   /is the only copy of this product in collection/.test(sql));
+ok("every removed link is announced", /listed this product twice/.test(sql));
+ok("the summary counts the links as well as the rows",
+   /duplicate collection link\(s\) and % duplicate variant row\(s\)/.test(sql));
 
 // inventory_levels is the deliberate exception: ON DELETE CASCADE, so the
 // stock rows go with the variant. That is why the stock is announced.
