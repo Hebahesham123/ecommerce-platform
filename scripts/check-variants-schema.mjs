@@ -313,5 +313,63 @@ ok("the server action refuses it as well",
    /if \(rowsHaveMojibake\(rows\)\) return \{ ok: false, error: "mojibake" \};/
      .test(read("src/app/(admin)/products/import-actions.ts")));
 
+// ---- the editor ------------------------------------------------------------
+const actions = read("src/app/(admin)/inventory/actions.ts");
+const editor = read("src/app/(admin)/inventory/product-editor.tsx");
+const productsPage = read("src/app/(admin)/products/page.tsx");
+
+// Images are written one way only. Writing inventory_items.images directly
+// would leave the columns saying one thing and variant_images another, and the
+// next edit to either would throw away whichever the trigger did not rebuild.
+ok("images are written through variant_images",
+   /from\("variant_images"\)[\s\S]{0,200}\.insert\(links\)/.test(actions));
+ok("a picture is stored once per product, not once per variant",
+   /onConflict: "product_id,url"/.test(actions));
+ok("a variant's list is replaced, so un-ticking removes the link",
+   /from\("variant_images"\)\.delete\(\)\.in\("item_id", ids\)/.test(actions));
+ok("a variant with no product is an error, not something to paper over",
+   /no_product_for_variant/.test(actions));
+ok("an un-ticked upload is kept on the product rather than thrown away",
+   /left on the product on purpose/.test(actions));
+
+ok("the editor uploads a picture once and ticks the variants that use it",
+   /onToggleUse/.test(editor) && /setVariantImages/.test(editor));
+ok("a new picture starts on every variant",
+   /return assigned\[url\] \?\? targets\.map\(\(v\) => v\.key\)/.test(editor));
+ok("a picture no variant shows is called out",
+   /No variant shows this picture/.test(editor));
+ok("the gallery opens with every picture the product's variants show",
+   /for \(const u of s\.images \?\? \[\]\) if \(!all\.includes\(u\)\) all\.push\(u\)/.test(editor));
+ok("the products page hands the editor the product's variants",
+   /siblings=\{editFamily\}/.test(productsPage));
+ok("the inventory page, which edits one row, is left as it was",
+   !/siblings=/.test(read("src/app/(admin)/inventory/page.tsx")));
+ok("each created variant gets the pictures it was ticked for",
+   /res\.data\.ids\.map\(\(id, i\) =>/.test(editor));
+
+// ---- renaming from the editor ----------------------------------------------
+ok("the name is changed on the product, not on the one variant",
+   /renameProduct\(draft\.productId, newName\)/.test(editor));
+ok("the title and the address move together",
+   /\.update\(\{ title: name, handle \}\)/.test(actions));
+ok("a name that would take another product's address is refused by name",
+   /handle_taken:/.test(actions) && /handle_taken:/.test(editor));
+ok("the handle is built the same way the database builds it",
+   /\[\^a-z0-9\\u0600-\\u06ff\]\+/.test(actions));
+ok("the redirect cache is dropped after a rename",
+   /forgetProductRedirects\(\)/.test(actions));
+
+// ---- deleting ---------------------------------------------------------------
+// A product with no variants is invisible on the storefront but still holds
+// its handle, so a replacement could not be given the same address.
+ok("deleting the last variant deletes the product",
+   /async function removeEmptyProducts/.test(actions));
+ok("it is called from both delete paths",
+   (actions.match(/await removeEmptyProducts\(/g) ?? []).length === 2);
+ok("a product that still has variants is kept",
+   /const keep = new Set\(\(alive \?\? \[\]\)/.test(actions));
+ok("the product is read before its variants are gone",
+   actions.indexOf("read before they are gone") > 0);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

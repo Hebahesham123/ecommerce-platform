@@ -16,8 +16,16 @@ import {
   margin,
   levelAt,
 } from "@/lib/inventory";
-import { createItem, createItems, updateItem, setLevel } from "./actions";
-import { IcX, IcPlus, IcImage, IcTrash, IcLocation } from "@/components/icons";
+import {
+  createItem,
+  createItems,
+  updateItem,
+  setLevel,
+  setVariantImages,
+  renameProduct,
+} from "./actions";
+import { ImagePicker } from "@/components/image-picker";
+import { IcX, IcPlus, IcImage, IcTrash, IcLocation, IcUpload } from "@/components/icons";
 import { AiGenerateButton } from "@/components/ai-generate-button";
 import { aiCopy } from "@/app/(admin)/ai/actions";
 
@@ -54,20 +62,42 @@ export function ProductEditor({
   locations,
   onClose,
   onSaved,
+  siblings,
 }: {
   item: InventoryItem;
   locations: Location[];
   onClose: () => void;
   onSaved: () => void;
+  /**
+   * Every variant of this product, when the editor was opened from a product
+   * rather than from a single inventory row. The gallery is then the
+   * product's, and each picture carries tick-boxes for the variants that show
+   * it - a photo of one shade is uploaded once, not once per variant.
+   */
+  siblings?: InventoryItem[];
 }) {
   const { t, lang } = useI18n();
   const ar = lang === "ar";
   const isNew = !item.id;
-  const [draft, setDraft] = useState<InventoryItem>(item);
+  const family = useMemo(
+    () => (siblings ?? []).filter((s) => s.id),
+    [siblings],
+  );
+
+  // The gallery belongs to the product, so it opens with every picture any of
+  // its variants shows - the edited variant's own first, so the one the
+  // merchant came to see is where they expect it.
+  const [draft, setDraft] = useState<InventoryItem>(() => {
+    if (family.length < 2) return item;
+    const all: string[] = [...(item.images ?? [])];
+    for (const s of family) for (const u of s.images ?? []) if (!all.includes(u)) all.push(u);
+    return { ...item, images: all };
+  });
   const [options, setOptions] = useState<ProductOption[]>([]);
   const [overrides, setOverrides] = useState<Record<string, Override>>({});
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
 
   const defaultLoc = useMemo(
     () => locations.find((l) => l.isDefault) ?? locations[0],
@@ -84,6 +114,45 @@ export function ProductEditor({
 
   function set<K extends keyof InventoryItem>(k: K, v: InventoryItem[K]) {
     setDraft((d) => ({ ...d, [k]: v }));
+  }
+
+  // ---- which variants show which picture ------------------------------------
+  // Two shapes of the same question. A product being created has no variant
+  // ids yet, so its combinations stand in for them; an existing product has
+  // its variants. One variant means there is nothing to ask.
+  const targets: { key: string; label: string }[] =
+    isNew && combos.length > 1
+      ? combos.map((c) => ({ key: c.join(" / "), label: c.join(" / ") }))
+      : family.length > 1
+        ? family.map((s) => ({
+            key: s.id,
+            label: s.variantTitle?.trim() || (ar ? "افتراضي" : "Default"),
+          }))
+        : [];
+
+  const [assigned, setAssigned] = useState<Record<string, string[]>>(() => {
+    const out: Record<string, string[]> = {};
+    for (const s of family) for (const u of s.images ?? []) out[u] = [...(out[u] ?? []), s.id];
+    return out;
+  });
+
+  /** Everything a picture is ticked for. A new picture starts on all of them. */
+  function usedBy(url: string): string[] {
+    return assigned[url] ?? targets.map((v) => v.key);
+  }
+  function toggleUse(url: string, key: string) {
+    setAssigned((a) => {
+      const now = a[url] ?? targets.map((v) => v.key);
+      return {
+        ...a,
+        [url]: now.includes(key) ? now.filter((k) => k !== key) : [...now, key],
+      };
+    });
+  }
+  /** The gallery, in order, as one variant sees it. */
+  function imagesFor(key: string): string[] {
+    if (!targets.length) return draft.images;
+    return draft.images.filter((u) => usedBy(u).includes(key));
   }
   function ov(key: string): Override {
     return overrides[key] ?? { sku: "", price: "", qty: "" };
@@ -106,6 +175,11 @@ export function ProductEditor({
     setDraft((d) => {
       const images = d.images.filter((x) => x !== url);
       return { ...d, images, imageUrl: images[0] ?? "" };
+    });
+    setAssigned((a) => {
+      const next = { ...a };
+      delete next[url];
+      return next;
     });
   }
   function makePrimary(url: string) {
@@ -169,8 +243,11 @@ export function ProductEditor({
         const key = combo.join(" / ");
         const o = ov(key);
         const qty = Math.max(0, Math.round(Number(o.qty) || 0));
+        const own = imagesFor(key);
         return {
           ...withMedia,
+          images: own,
+          imageUrl: own[0] ?? "",
           variantTitle: key,
           sku: o.sku.trim() || (draft.sku?.trim() ? `${draft.sku.trim()}-${i + 1}` : null),
           price: o.price.trim() ? Number(o.price) : draft.price,
@@ -190,6 +267,13 @@ export function ProductEditor({
       });
       const res = await createItems(items);
       if (!res.ok) return fail(res.error);
+      // The pictures are stored on the product and linked to the variants
+      // that show them, which is also what makes images/image_url above the
+      // database's own projection rather than two copies that can disagree.
+      const linked = await setVariantImages(
+        res.data.ids.map((id, i) => ({ itemId: id, urls: imagesFor(combos[i].join(" / ")) })),
+      );
+      if (!linked.ok) return fail(linked.error);
     } else if (isNew) {
       const single =
         combos.length === 1
@@ -197,9 +281,51 @@ export function ProductEditor({
           : withMedia;
       const res = await createItem(single);
       if (!res.ok) return fail(res.error);
+      const linked = await setVariantImages([
+        { itemId: res.data.id, urls: single.images },
+      ]);
+      if (!linked.ok) return fail(linked.error);
     } else {
-      const res = await updateItem(draft.id, withMedia);
+      // The name belongs to the product, not to this variant. Renaming it
+      // here moves the title and the address together and the database keeps
+      // the rest in step: every variant takes the new name, and the old
+      // address keeps working as a redirect so links already shared on
+      // WhatsApp or indexed by Google still resolve.
+      //
+      // Writing the new name onto this one row instead - which is what used
+      // to happen - split it out of its product and left the others behind
+      // under the old name.
+      const newName = draft.productName.trim();
+      if (draft.productId && newName && newName !== item.productName.trim()) {
+        const named = await renameProduct(draft.productId, newName);
+        if (!named.ok) return fail(named.error);
+      }
+
+      const own = imagesFor(draft.id);
+      const res = await updateItem(draft.id, {
+        ...withMedia,
+        images: own,
+        imageUrl: own[0] ?? "",
+      });
       if (!res.ok) return fail(res.error);
+
+      // Every variant of the product, because a tick moved on this screen
+      // changes which pictures another variant shows. Only the ones that
+      // actually differ are sent.
+      const moved = (targets.length
+        ? targets.map((v) => ({ itemId: v.key, urls: imagesFor(v.key) }))
+        : [{ itemId: draft.id, urls: own }]
+      ).filter((a) => {
+        const before = family.find((s) => s.id === a.itemId)?.images ?? item.images ?? [];
+        return (
+          a.itemId === draft.id ||
+          before.length !== a.urls.length ||
+          before.some((u, i) => u !== a.urls[i])
+        );
+      });
+      const linked = await setVariantImages(moved);
+      if (!linked.ok) return fail(linked.error);
+
       for (const l of draft.levels) {
         const orig = item.levels.find((o) => o.locationId === l.locationId);
         if (!orig || orig.onHand !== l.onHand) {
@@ -215,11 +341,22 @@ export function ProductEditor({
     setSaving(false);
   }
 
+  const picker = picking ? (
+    <ImagePicker
+      value=""
+      ar={ar}
+      title={ar ? "أضيفي صورة" : "Add a picture"}
+      onChange={(url) => addImage(url)}
+      onClose={() => setPicking(false)}
+    />
+  ) : null;
+
   const prof = profit(draft.price, draft.cost);
   const marg = margin(draft.price, draft.cost);
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40">
+      {picker}
       {/* Thin margins: on a laptop the backdrop was taking room the form
           needed. Still inset enough that the panel reads as a panel and the
           backdrop stays clickable to dismiss. */}
@@ -312,6 +449,11 @@ export function ProductEditor({
                   onAdd={addImage}
                   onRemove={removeImage}
                   onPrimary={makePrimary}
+                  onUpload={() => setPicking(true)}
+                  variants={targets}
+                  usedBy={usedBy}
+                  onToggleUse={toggleUse}
+                  ar={ar}
                   t={t}
                 />
               </SectionCard>
@@ -675,9 +817,21 @@ export function ProductEditor({
                 ? ar
                   ? "اسم المنتج مطلوب"
                   : "Product name is required"
-                : err === "not_configured"
-                  ? t("supabase_missing")
-                  : err}
+                : err === "name_has_no_letters"
+                  ? ar
+                    ? "الاسم لا يحتوي على حروف أو أرقام يمكن استخدامها في العنوان"
+                    : "That name has no letters or numbers to build an address from"
+                  : err.startsWith("handle_taken:")
+                    ? ar
+                      ? `هذا الاسم يعطي نفس عنوان المنتج "${err.slice("handle_taken:".length)}". اختاري اسماً مختلفاً.`
+                      : `That name gives the same address as "${err.slice("handle_taken:".length)}". Choose a different name.`
+                    : err.startsWith("no_product_for_variant:")
+                      ? ar
+                        ? "هذه التنويعة غير مرتبطة بمنتج — احفظي المنتج أولاً"
+                        : "This variant is not attached to a product yet — save the product first"
+                      : err === "not_configured"
+                        ? t("supabase_missing")
+                        : err}
             </p>
           )}
         </div>
@@ -744,17 +898,35 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/**
+ * The product's pictures, and which variants show each one.
+ *
+ * A picture is uploaded once. Three shades of a lipstick that share a packshot
+ * and have one photo each are four pictures in total, not twelve, and the
+ * tick-boxes are how that is said. With one variant there is nothing to ask,
+ * so the tiles stay as they were.
+ */
 function MediaGallery({
   images,
   onAdd,
   onRemove,
   onPrimary,
+  onUpload,
+  variants = [],
+  usedBy,
+  onToggleUse,
+  ar = false,
   t,
 }: {
   images: string[];
   onAdd: (url: string) => void;
   onRemove: (url: string) => void;
   onPrimary: (url: string) => void;
+  onUpload?: () => void;
+  variants?: { key: string; label: string }[];
+  usedBy?: (url: string) => string[];
+  onToggleUse?: (url: string, key: string) => void;
+  ar?: boolean;
   t: TFn;
 }) {
   const [url, setUrl] = useState("");
@@ -764,6 +936,90 @@ function MediaGallery({
       setUrl("");
     }
   };
+  const ticking = variants.length > 1 && !!usedBy && !!onToggleUse;
+
+  // With variants to tick, each picture gets a row of its own: the labels are
+  // words ("Nude 04", "مقاس ٣٨"), and they do not fit under a thumbnail in a
+  // six-column grid.
+  if (ticking) {
+    return (
+      <div>
+        <div className="mb-3 space-y-2">
+          {images.map((img, i) => {
+            const on = usedBy!(img);
+            return (
+              <div
+                key={img}
+                className="flex items-start gap-3 rounded-xl border border-line bg-surface p-2"
+              >
+                <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-surface-page">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={img} alt="" className="h-full w-full object-cover" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="mb-1.5 flex items-center gap-2">
+                    <span className="text-xs font-semibold text-ink-soft">
+                      {i === 0
+                        ? t("media_primary")
+                        : ar
+                          ? `صورة ${i + 1}`
+                          : `Image ${i + 1}`}
+                    </span>
+                    {i !== 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onPrimary(img)}
+                        className="rounded-md border border-line px-1.5 py-0.5 text-[10px] font-medium text-ink-soft hover:text-ink"
+                      >
+                        {t("media_primary")}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRemove(img)}
+                      className="ms-auto rounded-md p-1 text-rose-600 hover:bg-rose-50"
+                      aria-label="remove image"
+                    >
+                      <IcTrash className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {variants.map((v) => {
+                      const used = on.includes(v.key);
+                      return (
+                        <button
+                          key={v.key}
+                          type="button"
+                          onClick={() => onToggleUse!(img, v.key)}
+                          aria-pressed={used}
+                          className={
+                            used
+                              ? "rounded-full bg-brand px-2 py-0.5 text-[11px] font-medium text-white"
+                              : "rounded-full border border-line px-2 py-0.5 text-[11px] text-ink-soft hover:text-ink"
+                          }
+                        >
+                          {v.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {on.length === 0 && (
+                    <p className="mt-1 text-[11px] text-amber-600">
+                      {ar
+                        ? "لا تظهر هذه الصورة في أي تنويعة"
+                        : "No variant shows this picture"}
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <AddImage onAdd={onAdd} onUpload={onUpload} t={t} />
+      </div>
+    );
+  }
+
   return (
     <div>
       {images.length > 0 && (
@@ -803,27 +1059,59 @@ function MediaGallery({
           ))}
         </div>
       )}
-      <div className="flex items-center gap-2">
+      <AddImage onAdd={onAdd} onUpload={onUpload} t={t} />
+    </div>
+  );
+}
+
+/** Upload one, pick one already uploaded, or paste a link. */
+function AddImage({
+  onAdd,
+  onUpload,
+  t,
+}: {
+  onAdd: (url: string) => void;
+  onUpload?: () => void;
+  t: TFn;
+}) {
+  const [url, setUrl] = useState("");
+  const commit = () => {
+    if (url.trim()) {
+      onAdd(url);
+      setUrl("");
+    }
+  };
+  return (
+    <div className="flex items-center gap-2">
+      {onUpload ? (
+        <button
+          type="button"
+          onClick={onUpload}
+          className="btn-outline h-10 shrink-0 gap-1.5 px-3"
+        >
+          <IcUpload className="h-4 w-4" />
+        </button>
+      ) : (
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-page text-ink-soft">
           <IcImage className="h-5 w-5" />
         </span>
-        <input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              commit();
-            }
-          }}
-          placeholder={t("media_add")}
-          className="inp"
-          dir="ltr"
-        />
-        <button type="button" onClick={commit} className="btn-outline h-10 shrink-0 px-3">
-          <IcPlus className="h-4 w-4" />
-        </button>
-      </div>
+      )}
+      <input
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          }
+        }}
+        placeholder={t("media_add")}
+        className="inp"
+        dir="ltr"
+      />
+      <button type="button" onClick={commit} className="btn-outline h-10 shrink-0 px-3">
+        <IcPlus className="h-4 w-4" />
+      </button>
     </div>
   );
 }

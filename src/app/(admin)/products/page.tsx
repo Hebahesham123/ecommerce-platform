@@ -117,6 +117,8 @@ export default function ProductsPage() {
   const [view, setView] = useState<View>("list");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editItem, setEditItem] = useState<InventoryItem | null>(null);
+  /** The product's other variants, so one upload can be ticked onto several. */
+  const [editFamily, setEditFamily] = useState<InventoryItem[]>([]);
   const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
@@ -133,8 +135,10 @@ export default function ProductsPage() {
 
   // Open the full product editor for a product (its representative variant).
   function openProduct(p: Product) {
-    if (p.items[0]) setEditItem(p.items[0]);
-    else router.push("/inventory");
+    if (p.items[0]) {
+      setEditItem(p.items[0]);
+      setEditFamily(p.items);
+    } else router.push("/inventory");
   }
 
   const allProducts = useMemo(
@@ -364,7 +368,10 @@ export default function ProductsPage() {
         }
         primary={{
           label: t("add_product"),
-          onClick: () => setEditItem(emptyItem()),
+          onClick: () => {
+            setEditItem(emptyItem());
+            setEditFamily([]);
+          },
           icon: <IcPlus className="h-4 w-4" />,
         }}
       />
@@ -564,6 +571,7 @@ export default function ProductsPage() {
       {editItem && (
         <ProductEditor
           item={editItem}
+          siblings={editFamily}
           locations={locations}
           onClose={() => setEditItem(null)}
           onSaved={() => {
