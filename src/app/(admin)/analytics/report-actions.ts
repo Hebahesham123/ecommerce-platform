@@ -27,6 +27,7 @@ import {
 } from "@/lib/analytics-reports";
 import { getCohorts, getSellThrough, type CohortRow, type SellThroughRow } from "@/lib/analytics-reports";
 import { phoneVariants } from "@/lib/phone";
+import { requireAdmin } from "@/lib/admin-guard";
 
 /** The Analytics overview page's reads. Periods arrive as ISO times; channel as all/web/app. */
 
@@ -37,18 +38,22 @@ const isoOf = (v: string) => {
 };
 
 export async function overviewAction(from: string, to: string, channel: string): Promise<Result<{ now: Overview; before: Overview }>> {
+  await requireAdmin();
   return getOverview(isoOf(from), isoOf(to), channelOf(channel));
 }
 
 export async function breakdownsAction(from: string, to: string, channel: string): Promise<Result<Breakdowns>> {
+  await requireAdmin();
   return getBreakdowns(isoOf(from), isoOf(to), channelOf(channel));
 }
 
 export async function productsAction(from: string, to: string, channel: string): Promise<Result<ProductRow[]>> {
+  await requireAdmin();
   return getTopProducts(isoOf(from), isoOf(to), channelOf(channel));
 }
 
 export async function liveAction(): Promise<Result<Live>> {
+  await requireAdmin();
   return getLive();
 }
 
@@ -63,6 +68,7 @@ export async function visitorsAction(input: {
   search: string;
   page: number;
 }): Promise<Result<{ total: number; rows: VisitorRow[] }>> {
+  await requireAdmin();
   const who = input.who === "known" || input.who === "anonymous" ? input.who : "all";
   const limit = 50;
   return getVisitorList({
@@ -77,31 +83,38 @@ export async function visitorsAction(input: {
 }
 
 export async function journeyAction(visitorId: string): Promise<Result<Journey>> {
+  await requireAdmin();
   return getJourney([visitorId]);
 }
 
 /** A customer's journey across every browser and phone she has been seen on. */
 export async function customerJourneyAction(phone: string): Promise<Result<Journey>> {
+  await requireAdmin();
   const ids = await visitorIdsForPhone(phoneVariants(phone));
   return getJourney(ids);
 }
 
 export async function searchesAction(from: string, to: string, channel: string): Promise<Result<SearchRow[]>> {
+  await requireAdmin();
   return getTopSearches(isoOf(from), isoOf(to), channelOf(channel));
 }
 
 export async function clicksAction(from: string, to: string, channel: string, importantOnly: boolean): Promise<Result<ClickRow[]>> {
+  await requireAdmin();
   return getTopClicks(isoOf(from), isoOf(to), channelOf(channel), importantOnly);
 }
 
 export async function pageTimeAction(from: string, to: string, channel: string): Promise<Result<PageTimeRow[]>> {
+  await requireAdmin();
   return getPageTime(isoOf(from), isoOf(to), channelOf(channel));
 }
 
 export async function cohortsAction(): Promise<Result<CohortRow[]>> {
+  await requireAdmin();
   return getCohorts(8);
 }
 
 export async function sellThroughAction(from: string, to: string, channel: string): Promise<Result<SellThroughRow[]>> {
+  await requireAdmin();
   return getSellThrough(isoOf(from), isoOf(to), channelOf(channel));
 }

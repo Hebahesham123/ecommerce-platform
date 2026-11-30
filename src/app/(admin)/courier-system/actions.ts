@@ -15,6 +15,7 @@ import type {
   StaffUser,
   StaffRole,
 } from "@/lib/courier-ops";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -96,6 +97,7 @@ function mapStaff(r: Row): StaffUser {
 // Requests
 // =============================================================================
 export async function listRequests(status?: RequestStatus): Promise<ActionResult<CourierRequest[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     let q = getServerSupabase().from("courier_requests").select("*").order("created_at", { ascending: false }).limit(1000);
@@ -116,6 +118,7 @@ export async function createRequest(input: {
   imageUrl?: string;
   videoUrl?: string;
 }): Promise<ActionResult<{ id: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const name = input.name.trim();
   if (!name) return { ok: false, error: "name_required" };
@@ -143,6 +146,7 @@ export async function createRequest(input: {
 }
 
 export async function updateRequestStatus(id: string, status: RequestStatus): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { error } = await getServerSupabase().from("courier_requests").update({ status }).eq("id", id);
@@ -155,6 +159,7 @@ export async function updateRequestStatus(id: string, status: RequestStatus): Pr
 }
 
 export async function setRequestAssignee(id: string, assignee: string | null): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const value = assignee?.trim() || null;
@@ -168,6 +173,7 @@ export async function setRequestAssignee(id: string, assignee: string | null): P
 }
 
 export async function listRequestNotes(requestId: string): Promise<ActionResult<RequestNote[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -183,6 +189,7 @@ export async function listRequestNotes(requestId: string): Promise<ActionResult<
 }
 
 export async function addRequestNote(requestId: string, note: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const text = note.trim();
   if (!text) return { ok: false, error: "note_required" };
@@ -201,6 +208,7 @@ export async function addRequestNote(requestId: string, note: string): Promise<A
 // Warehouse
 // =============================================================================
 export async function listWarehouse(filter?: { status?: WarehouseStatus; source?: WarehouseSource }): Promise<ActionResult<WarehouseItem[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     let q = getServerSupabase().from("warehouse_items").select("*").order("created_at", { ascending: false }).limit(1000);
@@ -223,6 +231,7 @@ export async function createWarehouseItem(input: {
   condition?: WarehouseCondition;
   note?: string;
 }): Promise<ActionResult<{ id: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const productName = input.productName.trim();
   if (!productName) return { ok: false, error: "product_required" };
@@ -253,6 +262,7 @@ export async function updateWarehouseItem(
   id: string,
   patch: { status?: WarehouseStatus; condition?: WarehouseCondition; note?: string | null },
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const update: Row = {};
@@ -273,6 +283,7 @@ export async function updateWarehouseItem(
 // Audit log
 // =============================================================================
 export async function listLogs(filter?: { action?: string; from?: string; to?: string }): Promise<ActionResult<CourierLog[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     let q = getServerSupabase().from("courier_logs").select("*").order("created_at", { ascending: false }).limit(1000);
@@ -291,6 +302,7 @@ export async function listLogs(filter?: { action?: string; from?: string; to?: s
 // Staff
 // =============================================================================
 export async function listStaff(): Promise<ActionResult<StaffUser[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase().from("staff_users").select("*").order("created_at", { ascending: false });
@@ -302,6 +314,7 @@ export async function listStaff(): Promise<ActionResult<StaffUser[]>> {
 }
 
 export async function createStaff(input: { name: string; phone?: string; role: StaffRole }): Promise<ActionResult<{ id: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const name = input.name.trim();
   if (!name) return { ok: false, error: "name_required" };
@@ -327,6 +340,7 @@ export async function updateStaff(
   id: string,
   patch: { name?: string; phone?: string | null; role?: StaffRole; active?: boolean },
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const update: Row = {};
@@ -647,6 +661,7 @@ export async function courierAccounting(input: {
   to?: string;
   includeHoldFees?: boolean;
 }): Promise<ActionResult<CourierAccounting>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const res = await fetchAccountingRows(input);
@@ -672,6 +687,7 @@ export async function courierAccountingList(input: {
   from?: string;
   to?: string;
 }): Promise<ActionResult<{ grand: CourierAccounting; couriers: CourierAccountingListItem[] }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -721,6 +737,7 @@ export async function ordersByMethod(input: {
   from?: string;
   to?: string;
 }): Promise<ActionResult<OrderLine[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const res = await fetchAccountingRows({ courierId: input.courierId, from: input.from, to: input.to });

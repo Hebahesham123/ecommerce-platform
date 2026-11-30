@@ -7,6 +7,7 @@ import {
   type Discount,
   type DiscountStatus,
 } from "@/lib/discounts";
+import { requireAdmin } from "@/lib/admin-guard";
 
 // ---- Row <-> domain mapping -------------------------------------------------
 type Row = Record<string, unknown>;
@@ -103,6 +104,7 @@ export type ActionResult<T = void> =
 
 // ---- Reads ------------------------------------------------------------------
 export async function listDiscounts(): Promise<ActionResult<Discount[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -118,6 +120,7 @@ export async function listDiscounts(): Promise<ActionResult<Discount[]>> {
 }
 
 export async function getDiscount(id: string): Promise<ActionResult<Discount>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -137,6 +140,7 @@ export async function getDiscount(id: string): Promise<ActionResult<Discount>> {
 export async function createDiscount(
   d: Discount,
 ): Promise<ActionResult<{ id: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -157,6 +161,7 @@ export async function updateDiscount(
   id: string,
   d: Discount,
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -174,6 +179,7 @@ export async function updateDiscount(
 }
 
 export async function deleteDiscount(id: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -190,6 +196,7 @@ export async function setDiscountStatus(
   id: string,
   status: DiscountStatus,
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

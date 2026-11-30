@@ -14,6 +14,7 @@ import {
 } from "@/lib/live-service";
 import { getCatalog } from "@/lib/storefront-data";
 import type { LiveStream } from "@/lib/live";
+import { requireAdmin } from "@/lib/admin-guard";
 
 /**
  * Reels as the dashboard manages them: every kept live and every uploaded
@@ -56,6 +57,7 @@ function imageOf(img: unknown): string | null {
 }
 
 export async function listReelsAction(): Promise<Result<ReelRow[]>> {
+  await requireAdmin();
   const res = await listLives();
   if (!res.ok) return res;
   return {
@@ -81,6 +83,7 @@ export async function listReelsAction(): Promise<Result<ReelRow[]>> {
 
 /** Every product variant in the shop, to attach to a reel. */
 export async function productOptionsAction(): Promise<ProductOption[]> {
+  await requireAdmin();
   try {
     const catalog = await getCatalog();
     return catalog.products.flatMap((p) =>
@@ -107,6 +110,7 @@ async function productsFor(itemIds: string[]) {
 
 /** A new reel, ready for its video: a finished "live" that never went on air. */
 export async function createReelAction(input: { title: string; itemIds: string[] }): Promise<Result<{ id: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const saved = await saveLive({ title: input.title, replayEnabled: true });
   if (!saved.ok) return saved;
@@ -129,11 +133,13 @@ export async function createReelAction(input: { title: string; itemIds: string[]
 
 /** Somewhere for the browser to upload the video straight to storage. */
 export async function reelUploadAction(id: string, extension: string) {
+  await requireAdmin();
   return createRecordingUpload(id, extension);
 }
 
 /** The video is uploaded: attach it, and start converting it for streaming. */
 export async function attachReelVideoAction(id: string, url: string): Promise<Result<void>> {
+  await requireAdmin();
   const res = await attachRecording(id, url);
   if (!res.ok) return res;
   revalidatePath("/app/reels");
@@ -141,17 +147,20 @@ export async function attachReelVideoAction(id: string, url: string): Promise<Re
 }
 
 export async function setReelVisibleAction(id: string, visible: boolean): Promise<Result<void>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const { error } = await getServerSupabase().from("live_streams").update({ replay_enabled: visible }).eq("id", id);
   return error ? { ok: false, error: error.message } : { ok: true, data: undefined };
 }
 
 export async function setReelProductsAction(id: string, itemIds: string[]): Promise<Result<void>> {
+  await requireAdmin();
   const res = await setLiveProducts(id, await productsFor(itemIds));
   return res.ok ? { ok: true, data: undefined } : res;
 }
 
 export async function renameReelAction(id: string, title: string): Promise<Result<void>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!title.trim()) return { ok: false, error: "missing_title" };
   const { error } = await getServerSupabase().from("live_streams").update({ title: title.trim() }).eq("id", id);
@@ -160,6 +169,7 @@ export async function renameReelAction(id: string, title: string): Promise<Resul
 
 /** Delete the reel and its video, from storage and from the streaming service. */
 export async function deleteReelAction(id: string): Promise<Result<void>> {
+  await requireAdmin();
   await deleteRecording(id);
   return deleteLive(id);
 }

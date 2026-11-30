@@ -6,6 +6,7 @@ import { invalidateNudge } from "@/lib/nudge-service";
 import { campaignToRow, mapCampaign, type NudgeCampaign } from "@/lib/nudge";
 import { getCatalog } from "@/lib/storefront-data";
 import type { ActionResult } from "../../store/actions";
+import { requireAdmin } from "@/lib/admin-guard";
 
 type Row = Record<string, unknown>;
 
@@ -75,6 +76,7 @@ async function targetOptions(): Promise<TargetOptions> {
  * no popup at all.
  */
 export async function loadNudge(): Promise<ActionResult<NudgeEditorData>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -129,6 +131,7 @@ export async function loadNudge(): Promise<ActionResult<NudgeEditorData>> {
 }
 
 export async function saveNudge(campaign: NudgeCampaign): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -149,6 +152,7 @@ export async function saveNudge(campaign: NudgeCampaign): Promise<ActionResult> 
 
 /** A new campaign, switched off, to set up from scratch. */
 export async function createNudge(): Promise<ActionResult<NudgeCampaign>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -165,6 +169,7 @@ export async function createNudge(): Promise<ActionResult<NudgeCampaign>> {
 
 /** Delete a campaign. Its results stay, filed under no campaign. */
 export async function deleteNudge(id: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { error } = await getServerSupabase().from("nudge_campaigns").delete().eq("id", id);
@@ -199,6 +204,7 @@ export type NudgeResults = {
 };
 
 export async function loadNudgeResults(days = 30): Promise<ActionResult<NudgeResults>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

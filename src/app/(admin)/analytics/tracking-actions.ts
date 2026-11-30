@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { invalidateTracking } from "@/lib/ga4";
 import { normalizeTracking, type Tracking } from "@/lib/tracking-types";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type TrackingResult<T = void> =
   | { ok: true; data: T }
@@ -11,6 +12,7 @@ export type TrackingResult<T = void> =
 
 /** Read the merchant's tracking config from `store_settings.data.tracking`. */
 export async function getTracking(): Promise<TrackingResult<Tracking>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -29,6 +31,7 @@ export async function getTracking(): Promise<TrackingResult<Tracking>> {
 
 /** Merge-upsert the tracking section into `store_settings.data`, like settings/updateSection. */
 export async function saveTracking(cfg: Tracking): Promise<TrackingResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

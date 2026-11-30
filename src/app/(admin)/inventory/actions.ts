@@ -10,6 +10,7 @@ import type {
   Location,
   ProductStatus,
 } from "@/lib/inventory";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -134,6 +135,7 @@ function itemToRow(i: InventoryItem): Row {
 // Locations
 // =============================================================================
 export async function listLocations(): Promise<ActionResult<Location[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -152,6 +154,7 @@ export async function listLocations(): Promise<ActionResult<Location[]>> {
 export async function createLocation(
   l: Location,
 ): Promise<ActionResult<{ id: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -174,6 +177,7 @@ export async function updateLocation(
   id: string,
   l: Location,
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -190,6 +194,7 @@ export async function updateLocation(
 }
 
 export async function deleteLocation(id: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -211,6 +216,7 @@ export async function deleteLocation(id: string): Promise<ActionResult> {
 
 /** Make one location the default; clears the flag on all others first. */
 export async function setDefaultLocation(id: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -236,6 +242,7 @@ export async function setLocationActive(
   id: string,
   active: boolean,
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -276,6 +283,7 @@ function forgetInventory() {
 }
 
 export async function listInventory(): Promise<ActionResult<InventoryItem[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (cached && Date.now() - cached.at < CACHE_MS) return { ok: true, data: cached.items };
   try {
@@ -314,6 +322,7 @@ export async function listInventory(): Promise<ActionResult<InventoryItem[]>> {
 export async function createItem(
   item: InventoryItem,
 ): Promise<ActionResult<{ id: string }>> {
+  await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
@@ -354,6 +363,7 @@ export async function createItem(
 export async function createItems(
   items: InventoryItem[],
 ): Promise<ActionResult<{ count: number; ids: string[] }>> {
+  await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (items.length === 0) return { ok: true, data: { count: 0, ids: [] } };
@@ -396,6 +406,7 @@ export async function updateItem(
   id: string,
   item: InventoryItem,
 ): Promise<ActionResult> {
+  await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
@@ -422,6 +433,7 @@ export async function updateItem(
  * rewriting what a customer was charged for — the order still reads the same.
  */
 export async function deleteItems(ids: string[]): Promise<ActionResult<number>> {
+  await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const clean = [...new Set(ids.filter(Boolean))];
@@ -459,6 +471,7 @@ export async function setItemsStatus(
   ids: string[],
   status: "active" | "draft" | "archived",
 ): Promise<ActionResult<number>> {
+  await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const clean = [...new Set(ids.filter(Boolean))];
@@ -480,6 +493,7 @@ export async function setItemsStatus(
 }
 
 export async function deleteItem(id: string): Promise<ActionResult> {
+  await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
@@ -510,6 +524,7 @@ export async function setLevel(
   locationId: string,
   fields: { onHand?: number; committed?: number; incoming?: number },
 ): Promise<ActionResult> {
+  await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
@@ -589,6 +604,7 @@ export async function renameProduct(
   productId: string,
   title: string,
 ): Promise<ActionResult<{ handle: string }>> {
+  await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const name = String(title ?? "").trim();
@@ -653,6 +669,7 @@ export async function renameProduct(
 export async function setVariantImages(
   assignments: { itemId: string; urls: string[] }[],
 ): Promise<ActionResult<number>> {
+  await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { headers } from "next/headers";
+import { adminUser } from "@/lib/admin-guard";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 
 /**
@@ -35,24 +35,22 @@ export type AuditEntry = {
 };
 
 /**
- * Who is doing this, as far as we can honestly tell.
+ * Who is doing this.
  *
- * Caddy sets X-Admin-User from the dashboard password, stripping anything the
- * client sent (security step 1.1). Until that is live the header can be
- * forged — but the dashboard has no login at all yet, so it grants nobody
- * anything they could not already do, and recording the claim is better than
- * recording nothing. Null means "we do not know", which is the truth today
- * and stays the truth for anything reached another way.
+ * The same source every admin action is authorised against, deliberately:
+ * adminUser() is the one place that reads it, so when 3.3 replaces the
+ * dashboard password with real staff logins, the audit log starts naming
+ * real people without this file changing.
+ *
+ * Step 1.1 is live, so the value is no longer a claim the client could have
+ * forged: Caddy sets the header on every request from the authenticated user
+ * and overwrites whatever arrived. Null still means "we do not know", which
+ * remains the truth for anything reached outside a request - a cron, a
+ * script, a module being evaluated.
  */
 export async function currentActor(): Promise<string | null> {
-  try {
-    const h = await headers();
-    const raw = (h.get("x-admin-user") ?? "").trim();
-    return raw ? raw.slice(0, 120) : null;
-  } catch {
-    // Outside a request (a cron, a script): there is no actor to name.
-    return null;
-  }
+  const who = await adminUser();
+  return who ? who.slice(0, 120) : null;
 }
 
 export async function writeAudit(entry: AuditEntry): Promise<void> {

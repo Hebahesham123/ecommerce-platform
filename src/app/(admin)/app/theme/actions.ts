@@ -8,6 +8,7 @@ import { generateApp, type GeneratedFile } from "@/lib/app-theme-codegen";
 import { headers } from "next/headers";
 import type { AppTheme } from "@/lib/app-theme";
 import type { ActionResult } from "@/lib/orders";
+import { requireAdmin } from "@/lib/admin-guard";
 
 const imageOf = (v: unknown): string | null => {
   if (!v) return null;
@@ -31,6 +32,7 @@ export type ThemeEditorData = {
 };
 
 export async function loadThemeEditor(): Promise<ActionResult<ThemeEditorData>> {
+  await requireAdmin();
   try {
     const [theme, catalog] = await Promise.all([getAppTheme(), getCatalog("")]);
     return {
@@ -56,6 +58,7 @@ export async function loadThemeEditor(): Promise<ActionResult<ThemeEditorData>> 
 }
 
 export async function saveTheme(theme: AppTheme): Promise<ActionResult> {
+  await requireAdmin();
   const res = await saveAppTheme(theme);
   if (!res.ok) return { ok: false, error: res.error };
   revalidatePath("/app/theme");
@@ -86,6 +89,7 @@ export async function saveTheme(theme: AppTheme): Promise<ActionResult> {
 export async function downloadApp(
   theme: AppTheme,
 ): Promise<ActionResult<{ name: string; base64: string }>> {
+  await requireAdmin();
   const made = await generatedFiles(theme);
   if (!made.ok) return made;
   try {
@@ -167,6 +171,7 @@ export async function downloadApp(
 }
 
 export async function generatedFiles(theme: AppTheme): Promise<ActionResult<GeneratedFile[]>> {
+  await requireAdmin();
   try {
     // The base URL is this deployment's, so the generated api.ts points at the
     // store the merchant is actually looking at rather than a placeholder.

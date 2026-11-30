@@ -4,6 +4,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { normalizePhone, phoneVariants } from "@/lib/phone";
 import { mintPersonalCode, offerLabel } from "@/lib/exclusive-offers";
 import type { ActionResult } from "../../store/actions";
+import { requireAdmin } from "@/lib/admin-guard";
 
 type Row = Record<string, unknown>;
 
@@ -39,6 +40,7 @@ export type NewOffer = {
 
 /** Make an offer for one customer: a code only her phone can use, optionally popped up for her. */
 export async function createCustomerOffer(input: NewOffer): Promise<ActionResult<CustomerOffer>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const phone = normalizePhone(input.phone);
@@ -98,6 +100,7 @@ function mapOffer(r: Row, used: boolean): CustomerOffer {
 }
 
 export async function listCustomerOffers(phone: string): Promise<ActionResult<CustomerOffer[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -123,6 +126,7 @@ export async function listCustomerOffers(phone: string): Promise<ActionResult<Cu
 
 /** Withdraw an offer: the code stops working and the popup stops showing. */
 export async function cancelCustomerOffer(id: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

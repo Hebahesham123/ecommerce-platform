@@ -2,6 +2,7 @@
 
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { AudienceCustomer } from "@/lib/segments";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -16,6 +17,7 @@ type Row = Record<string, unknown>;
  * show how many of a segment are actually reachable by email.
  */
 export async function listEmailAudience(): Promise<ActionResult<AudienceCustomer[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

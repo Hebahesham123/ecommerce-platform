@@ -5,6 +5,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { invalidateCatalog } from "@/lib/storefront-data";
 import { setVariantImages } from "../inventory/actions";
 import { rowsHaveMojibake, type ImportRow } from "@/lib/product-import";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -53,6 +54,7 @@ export async function importInventoryRows(
   rows: ImportRow[],
   opts: { locationId?: string | null; updateExisting?: boolean } = {},
 ): Promise<ActionResult<ImportSummary>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!rows.length) return { ok: true, data: { created: 0, updated: 0, failed: 0, errors: [] } };
 

@@ -5,6 +5,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import * as storage from "@/lib/storage";
 import { purgeThemeBundle } from "@/lib/theme-render-service";
 import { mimeForPath, isEditablePath } from "@/lib/themes";
+import { requireAdmin } from "@/lib/admin-guard";
 
 const BUCKET = "themes";
 
@@ -43,6 +44,7 @@ export async function readThemeFile(
   themeId: string,
   path: string,
 ): Promise<ActionResult<ThemeFileContent>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!isEditablePath(path))
     return { ok: true, data: { path, content: "", editable: false, modified: false } };
@@ -76,6 +78,7 @@ export async function readThemeFile(
 
 /** Paths edited since upload, so the file tree can flag them. */
 export async function listModifiedFiles(themeId: string): Promise<ActionResult<string[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -95,6 +98,7 @@ export async function saveThemeFile(
   path: string,
   content: string,
 ): Promise<ActionResult<{ modified: boolean }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!isEditablePath(path)) return { ok: false, error: "not_editable" };
 
@@ -154,6 +158,7 @@ export async function revertThemeFile(
   themeId: string,
   path: string,
 ): Promise<ActionResult<{ content: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

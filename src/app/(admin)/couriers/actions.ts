@@ -5,6 +5,7 @@ import { hashPin } from "@/lib/courier-session";
 import { queuePendingEntry } from "@/lib/accounting/post-order";
 import { logCourierAction } from "@/lib/courier-log";
 import { COLLECTED_STATUSES, type Courier, type Shipment, type ShipmentPayment, type ShipmentStatus } from "@/lib/courier";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -99,6 +100,7 @@ async function logOrderEvent(supabase: ReturnType<typeof getServerSupabase>, ord
 
 // ---- Couriers ---------------------------------------------------------------
 export async function listCouriers(): Promise<ActionResult<Courier[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase().from("couriers").select("*").order("created_at", { ascending: false });
@@ -110,6 +112,7 @@ export async function listCouriers(): Promise<ActionResult<Courier[]>> {
 }
 
 export async function createCourier(input: { name: string; phone: string; zone?: string; pin: string }): Promise<ActionResult<{ id: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const name = input.name.trim();
   const phone = input.phone.trim();
@@ -138,6 +141,7 @@ export async function updateCourier(
   id: string,
   input: { name?: string; zone?: string | null; active?: boolean; pin?: string },
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const patch: Row = {};
@@ -156,6 +160,7 @@ export async function updateCourier(
 
 // ---- Shipments (assignment + confirmation) ----------------------------------
 export async function listShipments(): Promise<ActionResult<Shipment[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -173,6 +178,7 @@ export async function listShipments(): Promise<ActionResult<Shipment[]>> {
 }
 
 export async function getShipmentForOrder(orderNumber: string): Promise<ActionResult<Shipment | null>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -191,6 +197,7 @@ export async function getShipmentForOrder(orderNumber: string): Promise<ActionRe
 
 /** Assign (or re-assign) an order to a courier with a per-assignment fee. */
 export async function assignOrderToCourier(orderNumber: string, courierId: string, fee: number): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -235,6 +242,7 @@ export async function updateShipmentFees(
   orderNumber: string,
   patch: { holdFee?: number; holdActive?: boolean; depositFee?: number; tags?: string[]; adminComment?: string | null },
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -280,6 +288,7 @@ export async function setShipmentPayments(
   orderNumber: string,
   input: { parts: { amount: number; method: string }[]; deposit?: number },
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -339,6 +348,7 @@ export type ConfirmResult = { status: ShipmentStatus; recorded: number; accounte
  * accounting (net of the courier's fee).
  */
 export async function confirmCourierReport(orderNumber: string): Promise<ActionResult<ConfirmResult>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -472,6 +482,7 @@ export type CourierCash = { courierId: string; name: string; zone: string | null
 
 /** Per-courier cash picture for the Couriers screen (collected vs not-yet-settled). */
 export async function courierCashSummary(): Promise<ActionResult<CourierCash[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -505,6 +516,7 @@ export async function courierCashSummary(): Promise<ActionResult<CourierCash[]>>
 
 /** Settle (hand-in) all of a courier's delivered-but-unsettled cash. */
 export async function settleCourier(courierId: string): Promise<ActionResult<{ settled: number }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

@@ -6,14 +6,17 @@ import {
   saveLoyaltyTheme as write,
 } from "@/lib/loyalty/theme-service";
 import { normalizeLoyaltyTheme, type LoyaltyTheme } from "@/lib/loyalty/theme";
+import { requireAdmin } from "@/lib/admin-guard";
 
 type Result<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
 
 export async function loadLoyaltyTheme(): Promise<Result<LoyaltyTheme>> {
+  await requireAdmin();
   return { ok: true, data: await read() };
 }
 
 export async function storeLoyaltyTheme(theme: LoyaltyTheme): Promise<Result> {
+  await requireAdmin();
   // Normalised here as well as in the service: this is a server action, so the
   // shape that arrives is whatever the network sent, not whatever the editor
   // meant to send.

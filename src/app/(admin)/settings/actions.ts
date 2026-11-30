@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { forgetPaymentMethods } from "@/lib/payments-server";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type SettingsResult<T = void> =
   | { ok: true; data: T }
@@ -11,6 +12,7 @@ export type SettingsResult<T = void> =
 type SettingsData = Record<string, Record<string, unknown>>;
 
 export async function getSettings(): Promise<SettingsResult<SettingsData>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -30,6 +32,7 @@ export async function updateSection(
   section: string,
   sectionData: Record<string, unknown>,
 ): Promise<SettingsResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

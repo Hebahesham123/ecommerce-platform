@@ -12,6 +12,7 @@ import {
   type Result,
 } from "@/lib/app-notifications";
 import { getCatalog } from "@/lib/storefront-data";
+import { requireAdmin } from "@/lib/admin-guard";
 
 /** Notifications as the dashboard writes and follows them. */
 
@@ -25,14 +26,17 @@ const audienceOf = (a: string): Audience => (AUDIENCES.includes(a as Audience) ?
 const phonesOf = (text: string) => text.split(/[\n\r,;]+/).map((s) => s.trim()).filter(Boolean);
 
 export async function listNotificationsAction(): Promise<Result<AppNotification[]>> {
+  await requireAdmin();
   return listNotifications();
 }
 
 export async function audienceSizeAction(audience: string, phones: string): Promise<Result<{ installs: number; popups: number }>> {
+  await requireAdmin();
   return audienceSize(audienceOf(audience), phonesOf(phones));
 }
 
 export async function collectionsAction(): Promise<CollectionOption[]> {
+  await requireAdmin();
   try {
     const catalog = await getCatalog();
     return catalog.collections.map((c) => ({ handle: c.handle, title: c.title, count: c.products_count ?? 0, image: null }));
@@ -49,6 +53,7 @@ export async function sendNotificationAction(input: {
   audience: string;
   phones: string;
 }): Promise<Result<AppNotification>> {
+  await requireAdmin();
   const res = await sendNotification({
     title: input.title,
     body: input.body,
@@ -62,6 +67,7 @@ export async function sendNotificationAction(input: {
 }
 
 export async function deleteNotificationAction(id: string): Promise<Result<{ deleted: true }>> {
+  await requireAdmin();
   const res = await deleteNotification(id);
   revalidatePath("/app/notifications");
   return res;

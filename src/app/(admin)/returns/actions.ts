@@ -4,9 +4,11 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { mapRequestRow, type ReturnRequest, type RequestStatus } from "@/lib/returns";
 import type { ActionResult } from "../../store/actions";
 import { currentActor } from "@/lib/audit";
+import { requireAdmin } from "@/lib/admin-guard";
 
 /** Every return and exchange request, newest first. */
 export async function listReturnRequests(): Promise<ActionResult<ReturnRequest[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -48,6 +50,7 @@ export async function setRequestStatus(
   status: RequestStatus,
   opts?: { restock?: boolean },
 ): Promise<ActionResult<ReturnRequest>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -90,6 +93,7 @@ export async function setRequestStatus(
 
 /** A private note on the request — why it was rejected, what was agreed. */
 export async function setRequestNote(id: string, note: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
