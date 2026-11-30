@@ -9,6 +9,7 @@ import {
   type DiscountLine,
 } from "@/lib/discount-engine";
 import { quoteShippingFor } from "@/lib/shipping-server";
+import type { ShippingQuote } from "@/lib/shipping";
 import { getSettingsSection } from "@/lib/settings-server";
 import { codFeeFor, taxFrom, taxOn } from "@/lib/order-charges";
 import { recordNudgeConversion } from "@/lib/nudge-service";
@@ -172,6 +173,48 @@ export type PlaceOrderOptions = {
    * the bb_vid cookie, read here rather than passed in.
    */
   visitorId?: string | null;
+  /**
+   * An order an admin is placing on a customer's behalf, by completing a draft.
+   *
+   * THE ACTOR MUST COME FROM requireAdmin(), never from anything a client
+   * sent. It is the only thing standing in for the verification check below:
+   * the shop takes orders over WhatsApp from numbers that were never verified,
+   * and without this they could not be placed at all. With it, the order
+   * records who vouched for it.
+   *
+   * It also means the DRAFT's numbers are authoritative rather than the
+   * catalogue's: a merchant overrides a price for a dented lid or waives the
+   * shipping, and completion must honour what she agreed with the customer.
+   *
+   * And it switches off every effect that reads the CURRENT REQUEST. On
+   * completion that request is the admin's browser, so the Meta purchase
+   * event, the GA4 event and the hesitation-popup conversion would attribute
+   * the sale to her - polluting the ad audiences the shop pays for and
+   * inventing a phantom GA4 user with one purchase and no session.
+   */
+  manual?: {
+    /** From requireAdmin(). */
+    actor: string;
+    /** The draft being completed, stamped on the order in the same transaction. */
+    draftOrderId: string;
+    /**
+     * What she agreed to charge for delivery - often nothing. Here rather
+     * than on the payload, so there is no field a client could set.
+     */
+    shipping: number;
+    /**
+     * The merchant's own reduction, with her reason. Not a coupon: a coupon
+     * has a code, a budget and a redemption count, and this is "20 off
+     * because the lid was dented". It is stamped on the order as
+     * discount_amount with no code, so the discounts report does not count it
+     * as a campaign redemption.
+     *
+     * The REASON is not here: 0076's audit row reads it off the draft itself,
+     * which is where it already is. Passing it through would be a second copy
+     * of a fact, travelling for no reason.
+     */
+    discount: number;
+  } | null;
 };
 
 export async function placeOrderCore(
@@ -193,12 +236,29 @@ export async function placeOrderCore(
       .select("phone")
       .eq("phone", ph)
       .maybeSingle();
-    if (!verified && opts.viewerPhone !== ph) return { ok: false, error: "not_verified" };
+    // An admin completing a draft vouches for the number. The shop takes
+    // orders over WhatsApp from people who have never been through the code
+    // screen, and without this they could not be placed at all. The actor
+    // comes from requireAdmin() in the completion action and from nowhere
+    // else - never from a payload - and it is recorded on the audit row, so
+    // every such order says who vouched for it.
+    //
+    // Deliberately NOT written into verified_phones: that would hand somebody
+    // a verified number they never proved, which would then work at web
+    // checkout.
+    if (!verified && opts.viewerPhone !== ph && !opts.manual) {
+      return { ok: false, error: "not_verified" };
+    }
 
     // Prices come from the database, never from the caller. The website's cart
     // lives in localStorage and the app's lives on a phone; both are editable
     // by whoever holds them, so neither gets to name a price.
-    const repriced = await repriceLines(payload.items);
+    // A manual order carries prices a human agreed with a customer. Repricing
+    // from the catalogue would quietly undo the discount she promised.
+    const repriced: { ok: true; lines: CartLine[] } | { ok: false; error: string } =
+      opts.manual
+        ? { ok: true, lines: payload.items }
+        : await repriceLines(payload.items);
     if (!repriced.ok) return { ok: false, error: repriced.error };
     const items = repriced.lines;
 
@@ -213,14 +273,24 @@ export async function placeOrderCore(
       price: i.price,
       quantity: i.quantity,
     }));
-    const verdict = await validateDiscount(payload.couponCode, {
-      subtotal,
-      items: lines,
-      phone: ph,
-      birthday: isBday,
-    });
-    const discount = verdict.ok ? verdict.amount : 0;
-    const discountCode = verdict.ok ? verdict.code : null;
+    // A manual order's reduction is the merchant's, not a campaign's: no code
+    // to validate, no budget to draw down, no redemption to count. A draft
+    // carrying a coupon CODE would still go through validateDiscount as
+    // normal - that path is untouched - but phase 1 drafts use this one.
+    const verdict = opts.manual
+      ? null
+      : await validateDiscount(payload.couponCode, {
+          subtotal,
+          items: lines,
+          phone: ph,
+          birthday: isBday,
+        });
+    const discount = opts.manual
+      ? Math.max(0, Math.min(Number(opts.manual.discount) || 0, subtotal))
+      : verdict?.ok
+        ? verdict.amount
+        : 0;
+    const discountCode = opts.manual ? null : verdict?.ok ? verdict.code : null;
 
     // Delivery, from the merchant's Shipping settings rather than the zero
     // that used to sit here — every order, on the website and in the app,
@@ -230,7 +300,18 @@ export async function placeOrderCore(
     // statement about what the shopper spends, not about what the basket
     // listed before their coupon. A store with no zones configured still
     // quotes 0, so nothing changes until the Shipping screen is filled in.
-    const delivery = await quoteShippingFor({
+    // A manual order's shipping is what she agreed on the phone - often
+    // nothing. The quote below is for shoppers who did not negotiate.
+    const delivery: ShippingQuote = opts.manual
+      ? {
+          cost: Math.max(0, Number(opts.manual.shipping) || 0),
+          zone: "manual",
+          rateName: "agreed with the customer",
+          waived: (Number(opts.manual.shipping) || 0) === 0,
+          configured: true,
+          unmatched: false,
+        }
+      : await quoteShippingFor({
       goods: Math.max(0, subtotal - discount),
       governorate: payload.governorate,
       city: payload.city,
@@ -311,6 +392,11 @@ export async function placeOrderCore(
       p_subtotal: subtotal,
       p_shipping: shipping,
       p_total: total,
+      // Written INSIDE the stock transaction, so a duplicate completion
+      // collides on the unique index and the deduction rolls back with it. A
+      // column stamped by a later UPDATE would leave the stock gone.
+      p_draft_order_id: opts.manual?.draftOrderId ?? null,
+      p_actor: opts.manual?.actor ?? null,
       p_items: items.map((i) => ({
         item_id: i.itemId,
         product_name: i.productName,
@@ -350,6 +436,13 @@ export async function placeOrderCore(
     if (discountCode && discount > 0) {
       patch.discount_code = discountCode;
       patch.discount_amount = discount;
+    } else if (opts.manual && discount > 0) {
+      // A manual reduction is stamped too, or the order's total would already
+      // reflect a discount its own discount_amount said was zero - and every
+      // report that subtracts one from the other would disagree with itself.
+      // No code: it is not a campaign, and the discounts report must not count
+      // it as a redemption.
+      patch.discount_amount = discount;
     }
     const { error: stampErr } = await supabase
       .from("store_orders")
@@ -364,7 +457,10 @@ export async function placeOrderCore(
           "Run supabase/migrations/0019 and 0022.",
       );
     }
-    if (discountCode && discount > 0 && verdict.ok && verdict.source === "table") {
+    // Redeeming draws down a campaign's budget, so it only applies to a
+    // campaign. A manual order has no verdict and no code, so this is skipped
+    // for it rather than being special-cased.
+    if (discountCode && discount > 0 && verdict?.ok && verdict.source === "table") {
       await redeemDiscount(discountCode);
       // A Society reward carries the same code as the discount it minted, and
       // the checkout now offers her rewards directly - so one that has been
@@ -410,6 +506,15 @@ export async function placeOrderCore(
       relayEmail = (prof?.email as string) ?? null;
     }
 
+    // ---- effects that read THIS request --------------------------------
+    // On a draft completion the current request is the ADMIN's: her IP, her
+    // user agent, her _fbp cookie, her bb_vid. Sending these would tell Meta
+    // and GA4 that she bought the order, which corrupts the audiences the shop
+    // pays to advertise to and attributes a customer's purchase to a member of
+    // staff. There is no honest way to rebuild them from a draft - the customer
+    // was never in a browser - so they are skipped, and the order is simply not
+    // an ad conversion.
+    if (!opts.manual) {
     // Tell Meta, using whichever dataset belongs to this channel.
     await sendOrderPurchase({
       orderNumber,
@@ -438,11 +543,13 @@ export async function placeOrderCore(
         quantity: i.quantity,
       })),
     }).catch(() => {});
+    }
+    // ---- end of the request-reading effects ------------------------------
 
     // Close the loop on the hesitation popup. Web only: the visitor cookie it
     // keys on is written by the storefront's own script.
-    let shopperVisitor = opts.visitorId ?? null;
-    if (opts.channel === "web") {
+    let shopperVisitor = opts.manual ? null : (opts.visitorId ?? null);
+    if (opts.channel === "web" && !opts.manual) {
       try {
         const visitorId = (await cookies()).get("bb_vid")?.value ?? null;
         shopperVisitor = shopperVisitor ?? visitorId;
@@ -452,7 +559,10 @@ export async function placeOrderCore(
       }
     }
 
-    // On her timeline, and every basket she had open closed.
+    // On her timeline, and every basket she had open closed. KEPT for a
+    // manual order, with no visitor id: recordShopperOrder reads no cookies
+    // and falls back to keying the event on the phone, so the order lands on
+    // the customer's timeline rather than on a browser's.
     await recordShopperOrder({
       visitorId: shopperVisitor,
       phone: ph,

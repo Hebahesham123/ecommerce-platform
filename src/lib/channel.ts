@@ -10,19 +10,35 @@
  * Stored as free text so a third surface (a kiosk, a WhatsApp catalogue) needs
  * no migration to start reporting.
  */
-export type Channel = "web" | "app";
+export type Channel =
+  | "web"
+  | "app"
+  // Where a draft order came from. The shop takes orders in all four of these
+  // places, and "manual" for all of them would answer the wrong question: the
+  // useful one is which conversation to put the next campaign into.
+  | "whatsapp"
+  | "instagram"
+  | "phone"
+  | "in_store";
 
-export const CHANNELS: Channel[] = ["web", "app"];
+export const CHANNELS: Channel[] = ["web", "app", "whatsapp", "instagram", "phone", "in_store"];
+
+/** The ones a merchant can pick on a draft. Web and app are earned, not chosen. */
+export const MANUAL_CHANNELS: Channel[] = ["whatsapp", "instagram", "phone", "in_store"];
 
 export const CHANNEL_LABELS: Record<Channel, { ar: string; en: string }> = {
   web: { ar: "الموقع", en: "Website" },
   app: { ar: "التطبيق", en: "App" },
+  whatsapp: { ar: "واتساب", en: "WhatsApp" },
+  instagram: { ar: "إنستغرام", en: "Instagram" },
+  phone: { ar: "تليفون", en: "Phone" },
+  in_store: { ar: "في المتجر", en: "In store" },
 };
 
 /** Anything unrecognised is the website — the surface that existed first. */
 export function normalizeChannel(v: unknown): Channel {
   const s = String(v ?? "").trim().toLowerCase();
-  return s === "app" ? "app" : "web";
+  return (CHANNELS as string[]).includes(s) ? (s as Channel) : "web";
 }
 
 /** Label for display, falling back to the raw value for a future channel. */
