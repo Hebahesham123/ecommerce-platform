@@ -65,8 +65,13 @@ ok("phone variants are honoured, for orders written before normalisation",
    /const owner = phoneVariants\(phone\);/.test(store));
 
 // ---- the grant is a grant, not a session -----------------------------------
+// The property, not the shape: the grant is given for the order that was just
+// created, and only when it was created.
 ok("placing an order grants reading that one order",
-   /if \(res\.ok\) await grantOrderView\(res\.data\.orderNumber\);/.test(store));
+   store.includes("await grantOrderView(res.data.orderNumber)"));
+ok("and only when the order was actually created",
+   store.indexOf("if (!res.ok) return res;") <
+     store.indexOf("await grantOrderView(res.data.orderNumber)"));
 ok("placing an order does NOT sign anybody in",
    !/placeOrder[\s\S]{0,400}setSession\(/.test(store));
 ok("the grant names one order and carries its own expiry",

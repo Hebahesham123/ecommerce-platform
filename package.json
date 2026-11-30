@@ -27,6 +27,7 @@
     "check:caddy": "node scripts/check-caddy-auth.mjs",
     "check:admin-guard": "node scripts/check-admin-guard.mjs",
     "check:store-actions": "node scripts/check-store-actions.mjs",
+    "check:gift-cards": "node scripts/check-gift-cards.mjs",
     "test:migration": "node scripts/test-migration.mjs",
     "check:inline-edit": "node scripts/check-inline-edit.mjs",
     "check:dedupe": "node scripts/check-dedupe.mjs",

@@ -3,6 +3,7 @@ import { placeOrderCore, type CartLine, type OrderPayload } from "@/lib/orders";
 import { priceCart, type CartRequestLine } from "@/lib/cart-pricing";
 import { bodyOf, channelOf, fail, fromResult, int, ok, str, viewerOf } from "@/lib/api/http";
 import { normalizePhone } from "@/lib/phone";
+import { redeemGiftCardForOrder } from "@/lib/gift-card-redeem";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -93,11 +94,28 @@ export async function POST(request: Request) {
   if (!payload.address) return fail("missing_address");
   if (normalizePhone(payload.phone) !== viewer) return fail("phone_not_yours", 403);
 
-  return fromResult(
-    await placeOrderCore(payload, {
-      channel: channelOf(request),
-      viewerPhone: viewer,
-      visitorId: str(request.headers.get("x-visitor"), 64) || null,
-    }),
-  );
+  const placed = await placeOrderCore(payload, {
+    channel: channelOf(request),
+    viewerPhone: viewer,
+    visitorId: str(request.headers.get("x-visitor"), 64) || null,
+  });
+  if (!placed.ok) return fromResult(placed);
+
+  // A gift card, if the app sent one. The same function the website calls, so
+  // the order lock, the cap at what the order needs, and the one-redemption-
+  // per-card-per-order rule are the same on both channels rather than
+  // reimplemented for this one.
+  //
+  // After the order, never before: a card must not be spent on an order that
+  // failed to be created. A card that will not redeem leaves the order unpaid
+  // and says why, rather than throwing the order away.
+  const code = str(body.giftCardCode, 32);
+  if (!code) return ok({ ...placed.data, giftCard: null });
+
+  const spent = await redeemGiftCardForOrder(placed.data.orderNumber, code);
+  return ok({
+    ...placed.data,
+    giftCard: spent.ok ? spent.data : null,
+    giftCardError: spent.ok ? null : spent.error,
+  });
 }

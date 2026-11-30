@@ -31,6 +31,19 @@ export function maskPhone(value: string | null | undefined): string {
   return digits ? tail(digits, 3) : "";
 }
 
+/**
+ * 4F2K9XRT7BCDMNPQ → "••••MNPQ"
+ *
+ * A gift card code is a bearer instrument: printing one in a log or an audit
+ * row hands the balance to whoever reads it. The last four are what the
+ * merchant needs to tell two cards apart, and they are all that is stored.
+ */
+export function maskGiftCode(value: string | null | undefined): string {
+  const v = String(value ?? "").replace(/[^A-Za-z0-9]+/g, "").toUpperCase();
+  if (!v) return "";
+  return "••••" + v.slice(-4);
+}
+
 /** heba.hassan@gmail.com → "h•••@gmail.com" */
 export function maskEmail(value: string | null | undefined): string {
   const v = String(value ?? "").trim();
