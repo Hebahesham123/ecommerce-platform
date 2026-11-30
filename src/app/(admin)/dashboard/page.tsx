@@ -11,7 +11,7 @@ import {
 } from "@/lib/inventory";
 import { listInventory } from "../inventory/actions";
 import { getLowStockThreshold } from "../settings/stock-actions";
-import { listStoreOrders, type PlacedOrder } from "../../store/actions";
+import { listStoreOrders, type PlacedOrder } from "../orders/actions";
 import { PageHeader } from "@/components/page-header";
 import { KpiCard, Panel, ChartFrame, chartAxis } from "@/components/analytics-ui";
 import { CHART, useIsDark, type ChartColor } from "@/lib/chart-theme";

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useI18n, egp, num } from "@/lib/i18n";
 import { labels, type PayMethod, type Lifecycle } from "@/lib/data";
-import { listStoreOrders } from "../../store/actions";
+import { listStoreOrders } from "../orders/actions";
 import { PageHeader } from "@/components/page-header";
 import { DataTable, type Column } from "@/components/data-table";
 import { LifecycleBadge } from "@/components/status";
