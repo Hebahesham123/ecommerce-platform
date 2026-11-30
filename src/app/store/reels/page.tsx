@@ -5,6 +5,8 @@ import { getPageCopy } from "@/lib/page-copy-server";
 import { PAGE_COPY, say } from "@/lib/page-copy";
 import { Reels } from "./reels";
 
+export const metadata = { title: "Reels" };
+
 // Stock and the list of replays both move while the page is open.
 export const dynamic = "force-dynamic";
 

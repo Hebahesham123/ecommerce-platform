@@ -11,6 +11,7 @@ import {
   newGiftCardCode,
   type GiftCardStatus,
 } from "@/lib/gift-cards";
+import { cairoTomorrow, isExpiryAllowed } from "@/lib/gift-card-dates";
 import { maskPhone } from "@/lib/mask";
 
 export type ActionResult<T = void> =
@@ -88,6 +89,14 @@ export async function issueGiftCard(input: {
   const amount = Number(input.amount);
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "amount_must_be_positive" };
 
+  // Checked here as well as in the form and in gift_card_issue. The form can
+  // be bypassed - a server action is a POST endpoint - and the database check
+  // is the one that cannot be, but a refusal here gives the merchant a
+  // sentence instead of a Postgres error.
+  if (!isExpiryAllowed(input.expiresAt)) {
+    return { ok: false, error: `expiry_must_be_after_today:${cairoTomorrow()}` };
+  }
+
   try {
     const supabase = getServerSupabase();
 
@@ -102,7 +111,7 @@ export async function issueGiftCard(input: {
         p_code_hash: giftCardCodeHash(code),
         p_code_last4: giftCardLast4(code),
         p_amount: amount,
-        p_expires_at: input.expiresAt || null,
+        p_expires_on: input.expiresAt || null,
         p_customer_phone: input.customerPhone || null,
         p_note: input.note || null,
         p_actor: actor,

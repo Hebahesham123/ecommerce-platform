@@ -167,5 +167,45 @@ ok("the card is spent after the order exists, never before",
 ok("the app's checkout uses the same path",
    /redeemGiftCardForOrder/.test(read("src/app/api/storefront/orders/route.ts")));
 
+// ---- an expiry is the END of a Cairo day -----------------------------------
+// A card was issued on 30 November expiring 3 November: nothing checked the
+// date, and a date input sends midnight UTC at the START of the day, so even a
+// correct date died a day early for the customer.
+const expiry = read("supabase/migrations/0075_gift_card_expiry_cairo.sql");
+const dates = read("src/lib/gift-card-dates.ts");
+
+ok("the function takes a DATE, not a timestamp the caller converted",
+   /p_expires_on     date default null/.test(expiry));
+ok("the old timestamptz signature is dropped, not left beside it",
+   /drop function if exists public\.gift_card_issue\(text, text, numeric, timestamptz, text, text, text\);/.test(expiry));
+ok("a date becomes the last second of that day in Cairo",
+   expiry.includes("((p_expires_on + 1)::timestamp - interval '1 second')")
+   && expiry.includes("at time zone 'Africa/Cairo'"));
+ok("today is measured in Cairo, not UTC",
+   expiry.includes("v_today := (now() at time zone 'Africa/Cairo')::date;"));
+ok("an expiry of today or earlier is refused",
+   /if p_expires_on <= v_today then/.test(expiry));
+ok("and the table refuses a card expiring before it was issued",
+   /check \(expires_at is null or expires_at > created_at\) not valid/.test(expiry));
+ok("existing bad rows are reported, not silently redated",
+   /expire before they were issued/.test(expiry));
+
+// Three layers, because the first two can be skipped. The form is a
+// suggestion, the action is a POST endpoint, and only the database is
+// unavoidable.
+ok("the form cannot offer a day that would be refused",
+   /min=\{cairoTomorrow\(\)\}/.test(read("src/app/(admin)/gift-cards/page.tsx")));
+ok("the action refuses it too",
+   /if \(!isExpiryAllowed\(input\.expiresAt\)\)/.test(admin));
+// The IMPORT, not the word: the file's own comment says why it is deliberately
+// not server-only, and a check that cannot tell those apart punishes writing
+// the reason down.
+ok("the date helpers are client-safe, and the code helpers are not",
+   !/^import "server-only"/m.test(dates) && /^import "server-only"/m.test(lib));
+ok("nothing reimplements the timezone conversion in JavaScript",
+   !/\+ 2|\+ 3|7200000|10800000/.test(dates));
+ok("the list shows the Cairo day, not a sliced ISO string",
+   /formatGiftCardExpiry\(c\.expiresAt/.test(read("src/app/(admin)/gift-cards/page.tsx")));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

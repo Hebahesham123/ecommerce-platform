@@ -3,6 +3,8 @@ import { getPublicLive } from "@/lib/live-service";
 import { watchable } from "@/lib/live";
 import { Watch } from "./watch";
 
+export const metadata = { title: "Live" };
+
 // Stock, the pinned product and the status all change while the page is open.
 export const dynamic = "force-dynamic";
 

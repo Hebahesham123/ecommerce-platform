@@ -25,6 +25,7 @@
     "check:exchange": "node scripts/check-exchange.mjs",
     "check:migrations": "node scripts/check-migrations.mjs",
     "check:caddy": "node scripts/check-caddy-auth.mjs",
+    "check:public-paths": "node scripts/check-public-paths.mjs",
     "check:admin-guard": "node scripts/check-admin-guard.mjs",
     "check:store-actions": "node scripts/check-store-actions.mjs",
     "check:gift-cards": "node scripts/check-gift-cards.mjs",

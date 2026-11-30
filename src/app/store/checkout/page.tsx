@@ -6,6 +6,8 @@ import { getCheckoutIdentity } from "../actions";
 import { getMyLoyalty } from "../loyalty-actions";
 import CheckoutClient from "./checkout-client";
 
+export const metadata = { title: "Checkout" };
+
 // The theme's cart lives in a cookie, so this page can never be static.
 export const dynamic = "force-dynamic";
 

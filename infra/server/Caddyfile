@@ -43,7 +43,8 @@
 		path /channels /channels/* /inbox /inbox/* /lives /lives/* /loyalty /loyalty/*
 		path /nudges /nudges/* /requests /requests/* /returns /returns/* /reviews /reviews/*
 		path /couriers /couriers/* /courier-system /courier-system/* /app /app/*
-		path /app-preview /app-preview/* /api/meta/connect /api/meta/callback
+		path /app-preview /app-preview/* /gift-cards /gift-cards/*
+		path /api/meta/connect /api/meta/callback
 	}
 	# Dashboard buttons are server actions (POST + Next-Action header). Customers' actions are
 	# posted only from /store/* and /courier, so an action posted anywhere else needs the password.

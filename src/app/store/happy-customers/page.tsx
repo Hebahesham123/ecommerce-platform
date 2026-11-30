@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 
+export const metadata = { title: "Happy customers" };
+
 // Reads whatever is featured right now, so a pick on the dashboard shows here
 // immediately rather than after a rebuild.
 export const dynamic = "force-dynamic";

@@ -4,6 +4,8 @@ import SocietyApp from "./society-app";
 import { getLoyaltyTheme } from "@/lib/loyalty/theme-service";
 import { loyaltyVars, type LoyaltyTheme } from "@/lib/loyalty/theme";
 
+export const metadata = { title: "Society" };
+
 // The session lives in a cookie, so this page can never be static.
 export const dynamic = "force-dynamic";
 
