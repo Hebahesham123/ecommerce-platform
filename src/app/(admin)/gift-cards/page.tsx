@@ -23,6 +23,7 @@ import {
   type GiftCard,
   type GiftCardMovement,
 } from "./actions";
+import { cairoTomorrow, formatGiftCardExpiry } from "@/lib/gift-card-dates";
 import type { GiftCardStatus } from "@/lib/gift-cards";
 
 const tone: Record<GiftCardStatus, PillTone> = {
@@ -93,7 +94,14 @@ export default function GiftCardsPage() {
       note: form.note || null,
     });
     if (!res.ok) {
-      setNote({ tone: "err", text: res.error });
+      setNote({
+        tone: "err",
+        text: res.error.startsWith("expiry_must_be_after_today")
+          ? ar
+            ? `تاريخ الانتهاء يجب أن يكون ${res.error.split(":")[1] ?? ""} أو بعده`
+            : `The expiry has to be ${res.error.split(":")[1] ?? "tomorrow"} or later`
+          : res.error,
+      });
       return;
     }
     setIssuing(false);
@@ -199,9 +207,16 @@ export default function GiftCardsPage() {
       key: "expires",
       header: ar ? "تنتهي" : "Expires",
       rank: "secondary",
+      // Formatted in Cairo, not sliced off the ISO string: an expiry stored
+      // as 21:59:59Z is the right date by luck in winter and the wrong one in
+      // summer, when Cairo is UTC+3.
       cell: (c) => (
         <span className="text-ink-muted">
-          {c.expiresAt ? c.expiresAt.slice(0, 10) : ar ? "لا تنتهي" : "never"}
+          {c.expiresAt
+            ? formatGiftCardExpiry(c.expiresAt, ar ? "ar" : "en")
+            : ar
+              ? "لا تنتهي"
+              : "never"}
         </span>
       ),
       hideBelow: "md",
@@ -319,14 +334,22 @@ function IssueDialog({
       </label>
       <label className="mt-3 block text-sm font-medium text-ink">
         {ar ? "تنتهي في (اختياري)" : "Expires on (optional)"}
+        {/* min is tomorrow in CAIRO, which is the day the merchant is looking
+            at. The same rule is checked again in the action and a third time
+            in gift_card_issue, because a date input is a suggestion: the
+            action is a POST endpoint and the database is the only place a
+            rule cannot be skipped. */}
         <input
           type="date"
+          min={cairoTomorrow()}
           value={expiresAt}
           onChange={(e) => setExpiresAt(e.target.value)}
           className="inp mt-1"
         />
         <span className="mt-1 block text-xs font-normal text-ink-soft">
-          {ar ? "اتركيه فارغاً فلا تنتهي" : "Leave it empty and it never expires"}
+          {ar
+            ? "تنتهي في آخر اليوم المختار بتوقيت القاهرة. اتركيه فارغاً فلا تنتهي."
+            : "Valid until the end of that day, Cairo time. Leave it empty and it never expires."}
         </span>
       </label>
       <label className="mt-3 block text-sm font-medium text-ink">
