@@ -69,14 +69,36 @@ ok("placing an order grants reading that one order",
    /if \(res\.ok\) await grantOrderView\(res\.data\.orderNumber\);/.test(store));
 ok("placing an order does NOT sign anybody in",
    !/placeOrder[\s\S]{0,400}setSession\(/.test(store));
-ok("the grant names one order and is signed",
-   /store\.set\(ORDER_COOKIE, `\$\{n\}\.\$\{sign\(n\)\}`/.test(session));
+ok("the grant names one order and carries its own expiry",
+   session.includes("store.set(ORDER_COOKIE, `${n}.${expiresAt}.${sign(ORDER_PAYLOAD(n, expiresAt))}`"));
 ok("it expires in hours, not the session's 30 days",
-   /const ORDER_MAX_AGE = 60 \* 60 \* 2;/.test(session));
+   session.includes("const ORDER_MAX_AGE = 60 * 60 * 2;"));
 ok("it only matches the order it names",
-   /if \(number !== want\) return false;/.test(session));
-ok("and only with a valid signature",
-   /return sigMatches\(sig, sign\(number\)\);/.test(session));
+   session.includes("if (number !== want) return false;"));
+
+// A cookie's max-age is a request to the browser, not a rule. The expiry has
+// to be inside what was signed and checked on every use, or a value copied
+// out of the cookie jar is a permanent key to that order.
+ok("the expiry is enforced on the server, not left to the browser",
+   session.includes("if (!Number.isFinite(until) || until <= Date.now()) return false;"));
+ok("the expiry is part of what is signed, so it cannot be moved",
+   session.includes("const ORDER_PAYLOAD = (orderNumber: string, expiresAt: string) =>")
+   && session.includes("`order:${orderNumber}:${expiresAt}`"));
+ok("the signature is checked against the exact string that was signed",
+   session.includes("return sigMatches(sig, sign(ORDER_PAYLOAD(number, expiresAt)));"));
+
+// ---- domain-separated signatures -------------------------------------------
+// A session and a grant are both an HMAC from the same key. Without a prefix
+// naming what each is for, the only thing keeping them apart is which cookie
+// they arrived in - the caller's choice, not a guarantee.
+ok("a session signature says it is a session",
+   session.includes("const SESSION_PAYLOAD = (phone: string) => `session:${phone}`;"));
+ok("the session cookie is signed with it",
+   session.includes("sign(SESSION_PAYLOAD(phone))"));
+ok("and verified against it",
+   session.includes("if (!sigMatches(sig, sign(SESSION_PAYLOAD(phone)))) return null;"));
+ok("nothing is signed over a bare value any more",
+   !/sign\((phone|n|number)\)/.test(session));
 
 // ---- a profile is for its owner --------------------------------------------
 // "Is this number known" is safe to answer: it tells a caller nothing they
@@ -87,6 +109,18 @@ ok("but the profile only goes to the session it belongs to",
    /profile: isOwner \? await readProfile\(ph\) : null/.test(store));
 ok("and ownership means the session, not the phone that was typed",
    /const isOwner = sessionPhone === ph;/.test(store));
+
+// ---- a birthday is written once by anyone, changed only by its owner -------
+// Filling in a blank is the checkout prompt, which can run before a shopper is
+// signed in. Rewriting a date that is already there is not.
+ok("setting a birthday still requires a verified number",
+   /if \(!v\) return \{ ok: false, error: "not_verified" \};/.test(store));
+ok("an existing birthday cannot be changed without the session",
+   store.includes('if (already && already !== String(birthday ?? "").trim() && sessionPhone !== ph)'));
+ok("the refusal is its own error, not a silent success",
+   /return \{ ok: false, error: "birthday_locked" \};/.test(store));
+ok("writing the same date again is not treated as a change",
+   store.includes('already !== String(birthday ?? "").trim()'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

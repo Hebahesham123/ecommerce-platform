@@ -370,6 +370,20 @@ export async function getCheckoutIdentity(): Promise<
 }
 
 /** Save/patch a customer's birthday (verified numbers only). */
+/**
+ * Set a customer's birthday.
+ *
+ * Birthdays drive offers, so writing one for somebody else is worth something
+ * to an attacker, and this was open to anyone: a verified number was the only
+ * requirement, and any number that has ever checked out is verified.
+ *
+ * Filling in a blank is allowed without a session, because that is the
+ * checkout prompt, which can run before a shopper is signed in. CHANGING one
+ * that is already there needs the session for that number. So the worst a
+ * stranger can do is write a birthday for a customer who has none, and the
+ * customer can correct it; nobody can quietly rewrite a date that was already
+ * set.
+ */
 export async function setCustomerBirthday(phone: string, birthday: string): Promise<ActionResult> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
@@ -381,6 +395,16 @@ export async function setCustomerBirthday(phone: string, birthday: string): Prom
       .eq("phone", ph)
       .maybeSingle();
     if (!v) return { ok: false, error: "not_verified" };
+
+    const [{ data: existing }, sessionPhone] = await Promise.all([
+      supabase.from("store_customers").select("birthday").eq("phone", ph).maybeSingle(),
+      getSessionPhone(),
+    ]);
+    const already = String(existing?.birthday ?? "").trim();
+    if (already && already !== String(birthday ?? "").trim() && sessionPhone !== ph) {
+      return { ok: false, error: "birthday_locked" };
+    }
+
     await supabase
       .from("store_customers")
       .upsert({ phone: ph, birthday, updated_at: new Date().toISOString() }, { onConflict: "phone" });
