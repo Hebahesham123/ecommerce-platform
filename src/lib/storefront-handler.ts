@@ -29,6 +29,7 @@ import { recordNudgeEvent } from "@/lib/nudge-service";
 import { offerScript } from "@/lib/offer-script";
 import { analyticsScript } from "@/lib/analytics-script";
 import { readSeoSettings, type SeoSettings } from "@/lib/seo-settings";
+import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
 
 const escHtml = (s: string) =>
@@ -171,12 +172,11 @@ try{document.dispatchEvent(new CustomEvent('cart:refresh',{bubbles:true,detail:{
 
 // ---- Custom storefront pages (Reviews / Requests) ---------------------------
 /** Self-contained customer widgets hosted at public/widgets/*.html, surfaced as
- *  real storefront pages (path → page title) inside the theme's header/footer. */
-const WIDGET_PAGES: Record<string, string> = {
-  "/reviews": "Reviews",
-  "/requests": "Requests",
-  "/happy-customers": "Happy customers",
-};
+ *  real storefront pages (path → page title) inside the theme's header/footer.
+ *
+ *  The list lives in storefront.ts because the renderer needs the same one to
+ *  put the mount on links pointing at them. */
+const WIDGET_PAGES: Record<string, string> = BUILTIN_PAGE_TITLES;
 
 /** Absolute origin of this request (correct behind Vercel's proxy and locally).
  *  Needed because the theme injects a <base href> at its asset host, so a

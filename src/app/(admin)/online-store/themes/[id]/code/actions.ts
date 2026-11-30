@@ -138,10 +138,15 @@ export async function saveThemeFile(
       modified = false;
     }
 
+    // Liquid and JSON are read by the RENDERER, never by a browser, and only
+    // once per bundle rebuild - so there is nothing to gain from a long cache
+    // header and an hour of stale theme to lose. Assets (css, js, images) keep
+    // the year: they are served to shoppers and already carry a version token.
+    const isSource = /\.(liquid|json)$/i.test(path);
     const { error } = await storage.upload(BUCKET, full, new TextEncoder().encode(content), {
       contentType: mimeForPath(path),
       upsert: true,
-      cacheControl: "31536000",
+      cacheControl: isSource ? "60" : "31536000",
     });
     if (error) return { ok: false, error };
 
