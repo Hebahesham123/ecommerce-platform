@@ -3,7 +3,14 @@
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { validateDiscount, type DiscountLine } from "@/lib/discount-engine";
 import { normalizePhone, phoneVariants } from "@/lib/phone";
-import { getSessionPhone, setSession } from "@/lib/store-session";
+import { headers } from "next/headers";
+import { phoneFromToken } from "@/lib/api/token";
+import {
+  getSessionPhone,
+  setSession,
+  grantOrderView,
+  mayViewOrder,
+} from "@/lib/store-session";
 import { clientIp, hit, LIMITS, reset } from "@/lib/rate-limit";
 import { normalizeChannel, type Channel } from "@/lib/channel";
 import { withDeliveryNote } from "@/lib/offers";
@@ -309,13 +316,17 @@ async function readProfile(ph: string): Promise<CustomerProfile | null> {
 }
 
 /**
- * Returns whether the phone is verified and, if so, its saved profile so the
- * checkout can autofill returning customers. A profile is ONLY revealed for
- * verified numbers — typing someone else's number leaks nothing.
+ * Whether this number is known, and - only to its owner - the profile.
  *
- * The signed-in number counts as verified even when `verified_phones` has no
- * row: the session cookie is HMAC-signed by us and is only ever issued to a
- * shopper we already recognised, so it is at least as strong a claim.
+ * Checkout asks this to decide whether to send a code. That question is safe
+ * to answer: "has this number been verified before" tells a caller nothing
+ * they could not learn by trying to place an order.
+ *
+ * The PROFILE is a different matter. It was returned for any number anybody
+ * typed, so knowing a phone number was enough to read that customer's name
+ * and address. Now it comes back only when the session is that number, which
+ * costs a returning shopper on a new device their prefilled address and is
+ * worth it.
  */
 export async function getCustomer(
   phone: string,
@@ -328,9 +339,13 @@ export async function getCustomer(
       supabase.from("verified_phones").select("phone").eq("phone", ph).maybeSingle(),
       getSessionPhone(),
     ]);
-    if (!v && sessionPhone !== ph) return { ok: true, data: { verified: false, profile: null } };
+    const isOwner = sessionPhone === ph;
+    if (!v && !isOwner) return { ok: true, data: { verified: false, profile: null } };
 
-    return { ok: true, data: { verified: true, profile: await readProfile(ph) } };
+    return {
+      ok: true,
+      data: { verified: true, profile: isOwner ? await readProfile(ph) : null },
+    };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -384,6 +399,22 @@ export async function setOrderExperience(
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
+
+    // Whose order is this? Without asking, anyone could set a delivery date on
+    // anybody's order by walking the numbers - and the slot is written into
+    // the order's note, which is what the merchant reads and what travels to
+    // the courier. Refused as "order_not_found", like the read, so the reply
+    // does not confirm which numbers exist.
+    const { data: own } = await supabase
+      .from("store_orders")
+      .select("phone")
+      .eq("order_number", orderNumber)
+      .maybeSingle();
+    if (!own) return { ok: false, error: "order_not_found" };
+    if (!(await ownsOrder(String(own.phone ?? ""), orderNumber))) {
+      return { ok: false, error: "order_not_found" };
+    }
+
     const update: Record<string, unknown> = {};
     if (patch.deliveryDate !== undefined) update.preferred_delivery_date = patch.deliveryDate;
     if (patch.deliverySlot !== undefined) update.preferred_delivery_slot = patch.deliverySlot;
@@ -414,23 +445,6 @@ export async function setOrderExperience(
     const { error } = await supabase.from("store_orders").update(update).eq("order_number", orderNumber);
     if (error) return { ok: false, error: error.message };
     return { ok: true, data: undefined };
-  } catch (e) {
-    return { ok: false, error: (e as Error).message };
-  }
-}
-
-/** Lightweight storefront counts for social-proof UI. */
-export async function getStoreStats(): Promise<ActionResult<{ orders: number; customers: number }>> {
-  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
-  try {
-    const supabase = getServerSupabase();
-    const { count: orders } = await supabase
-      .from("store_orders")
-      .select("*", { count: "exact", head: true });
-    const { count: customers } = await supabase
-      .from("store_customers")
-      .select("*", { count: "exact", head: true });
-    return { ok: true, data: { orders: orders ?? 0, customers: customers ?? 0 } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -496,79 +510,36 @@ export async function previewCoupon(
 export async function placeOrder(
   payload: OrderPayload,
 ): Promise<ActionResult<{ orderNumber: string }>> {
-  return placeOrderCore(payload, {
+  const res = await placeOrderCore(payload, {
     channel: "web",
     viewerPhone: await getSessionPhone(),
   });
+  // So the confirmation page can read this one order back even when checkout
+  // skipped the code and there is no session. One order, two hours, no
+  // identity - see grantOrderView.
+  if (res.ok) await grantOrderView(res.data.orderNumber);
+  return res;
 }
 
-export type PlacedOrder = {
-  id: string;
-  customer: string;
-  phone: string;
-  governorate: string;
-  total: number;
-  method: "cod";
-  lifecycle: "placed" | "confirmed" | "packed" | "shipped" | "completed" | "cancelled";
-  payment: "pending" | "authorized" | "paid" | "refunded";
-  fulfillment: "unfulfilled" | "assigned" | "out" | "delivered" | "returned";
-  date: string;
-  /**
-   * The full timestamp, where `date` is only the day. Two orders placed on the
-   * same day are indistinguishable by `date`, so anything that has to pick the
-   * latest one — the customers page reads the newest order's status — needs
-   * this rather than a tie it has to break by trusting the query's sort.
-   */
-  createdAt: string;
-  itemsCount: number;
-  /** Where it is going, for the list's destination column. */
-  city: string;
-  /** What came off the order, for the list's discount filter. */
-  discountAmount: number;
-  discountCode: string | null;
-  /** Which surface placed it. Every pre-channel order reads as the website. */
-  channel: Channel;
-  /** Free labels the merchant filed the order under. */
-  tags: string[];
-  /** Set when the order was archived (hidden from the default list). */
-  archivedAt: string | null;
-};
-
-export async function listStoreOrders(): Promise<ActionResult<PlacedOrder[]>> {
-  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
-  try {
-    const supabase = getServerSupabase();
-    const { data, error } = await supabase
-      .from("store_orders")
-      .select("*, store_order_items(id)")
-      .order("created_at", { ascending: false });
-    if (error) return { ok: false, error: error.message };
-    const rows = (data ?? []).map((r: Row): PlacedOrder => ({
-      id: String(r.order_number),
-      customer: String(r.customer_name ?? ""),
-      phone: String(r.phone ?? ""),
-      governorate: String(r.governorate ?? ""),
-      city: String(r.city ?? ""),
-      discountAmount: Number(r.discount_amount ?? 0),
-      discountCode: r.discount_code ? String(r.discount_code) : null,
-      total: Number(r.total ?? 0),
-      method: "cod",
-      lifecycle: (String(r.lifecycle ?? "placed") as PlacedOrder["lifecycle"]),
-      payment: (String(r.payment_status ?? "pending") as PlacedOrder["payment"]),
-      fulfillment: (String(r.fulfillment_status ?? "unfulfilled") as PlacedOrder["fulfillment"]),
-      date: String(r.created_at ?? "").slice(0, 10),
-      createdAt: String(r.created_at ?? ""),
-      itemsCount: Array.isArray(r.store_order_items) ? r.store_order_items.length : 0,
-      channel: normalizeChannel(r.channel),
-      tags: Array.isArray(r.tags) ? (r.tags as unknown[]).map(String).filter(Boolean) : [],
-      archivedAt: r.archived_at ? String(r.archived_at) : null,
-    }));
-    return { ok: true, data: rows };
-  } catch (e) {
-    return { ok: false, error: (e as Error).message };
-  }
-}
-
+/**
+ * One order, for the shopper it belongs to.
+ *
+ * Order numbers are short and sequential-looking, so this cannot be a lookup
+ * anyone can walk - and until now it was: the action took a number and
+ * returned the order, with its customer's name, phone and address. The
+ * storefront page did no check, and the mobile route's own check happened
+ * after this had already handed the row over.
+ *
+ * Three ways to be entitled to it, and they cover the three real callers:
+ *
+ *   the session cookie, for a signed-in shopper reading their own orders
+ *   a bearer token, for the mobile app (the route still checks too)
+ *   the one-order grant, for the confirmation page right after paying, when
+ *   checkout skipped the code and there is no session
+ *
+ * phoneVariants, because orders written before numbers were normalized are
+ * still the same shopper's.
+ */
 export async function getOrderByNumber(orderNumber: string): Promise<ActionResult<Row>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
@@ -580,8 +551,39 @@ export async function getOrderByNumber(orderNumber: string): Promise<ActionResul
       .maybeSingle();
     if (error) return { ok: false, error: error.message };
     if (!data) return { ok: false, error: "order_not_found" };
+
+    // Checked after the read because the entitlement depends on whose order it
+    // is, and refused with the same message as a missing order so the reply
+    // cannot be used to find out which order numbers exist.
+    if (!(await ownsOrder(String(data.phone ?? ""), orderNumber))) {
+      return { ok: false, error: "order_not_found" };
+    }
     return { ok: true, data };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
+}
+
+/** The mobile app's bearer token, which arrives as a header like any other. */
+function bearerTokenOf(h: Headers): string | null {
+  const m = /^Bearer\s+(.+)$/i.exec((h.get("authorization") ?? "").trim());
+  return m ? m[1].trim() : null;
+}
+
+/**
+ * Whether this request belongs to the shopper whose order this is.
+ *
+ * The same question for reading an order and for changing it: a delivery slot
+ * written here goes onto the order note the courier reads, so "who may write"
+ * cannot be a weaker rule than "who may look".
+ */
+async function ownsOrder(phone: string, orderNumber: string): Promise<boolean> {
+  const owner = phoneVariants(phone);
+  const session = await getSessionPhone();
+  if (session && owner.includes(session)) return true;
+
+  const bearer = phoneFromToken(bearerTokenOf(await headers()));
+  if (bearer && owner.includes(bearer)) return true;
+
+  return mayViewOrder(orderNumber);
 }

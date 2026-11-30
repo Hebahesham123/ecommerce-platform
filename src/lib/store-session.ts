@@ -67,3 +67,58 @@ export async function getSessionPhone(): Promise<string | null> {
 export async function clearSession(): Promise<void> {
   (await cookies()).set(COOKIE, "", { path: "/", maxAge: 0 });
 }
+
+// ---- Reading the order you just placed --------------------------------------
+/**
+ * Permission to read ONE order, for a short while.
+ *
+ * The confirmation page reads the order back by its number, and order numbers
+ * are short and sequential-looking, so that lookup cannot be open to everyone.
+ * Most shoppers have a session by then and are checked against the order's
+ * phone — but not all: checkout skips the code when the number has been
+ * verified before, which happens on a device that was never signed in. Those
+ * shoppers would be shown a failure on the page they land on after paying.
+ *
+ * So placing an order grants the right to read that one order. It is not a
+ * session and cannot become one: it names a single order number, it expires in
+ * two hours, and it says nothing about who the shopper is. Signed with the
+ * same key as the session cookie, because an unsigned value would let anyone
+ * name any order.
+ *
+ * Deliberately NOT setSession(): placing an order only requires a phone that
+ * somebody verified at some point, so a session here would turn "can order
+ * with a number that has been verified" into "is signed in as its owner".
+ */
+const ORDER_COOKIE = "bb_order";
+const ORDER_MAX_AGE = 60 * 60 * 2;
+
+export async function grantOrderView(orderNumber: string): Promise<void> {
+  const n = String(orderNumber ?? "").trim();
+  if (!n) return;
+  const store = await cookies();
+  store.set(ORDER_COOKIE, `${n}.${sign(n)}`, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: ORDER_MAX_AGE,
+  });
+}
+
+/** Was this exact order just placed by this browser? */
+export async function mayViewOrder(orderNumber: string): Promise<boolean> {
+  try {
+    const want = String(orderNumber ?? "").trim();
+    if (!want) return false;
+    const raw = (await cookies()).get(ORDER_COOKIE)?.value;
+    if (!raw) return false;
+    const at = raw.lastIndexOf(".");
+    if (at <= 0) return false;
+    const number = raw.slice(0, at);
+    const sig = raw.slice(at + 1);
+    if (number !== want) return false;
+    return sigMatches(sig, sign(number));
+  } catch {
+    return false;
+  }
+}
