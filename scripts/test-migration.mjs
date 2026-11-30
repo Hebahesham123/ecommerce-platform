@@ -255,10 +255,19 @@ try {
   }
   console.log(`  applied ${before.length} earlier migration(s) cleanly`);
 
-  // ---- the fixture ---------------------------------------------------------
-  r = await engine.psql(path.join(FIXTURES, "seed.sql"));
-  if (r.status !== 0) die("seed failed:\n" + r.out);
-  console.log("  seeded the fixture catalogue");
+  // ---- the fixture, if this migration has one -------------------------------
+  // Per migration, in migration-test/<nnnn>/. A seed written for 0073 is
+  // applied AFTER 0073 when the target is 0074, so 0073's backfill never sees
+  // it and its assertions fail against a migration they were never about.
+  const fixtures = path.join(FIXTURES, target.slice(0, 4));
+  const seed = path.join(fixtures, "seed.sql");
+  if (fs.existsSync(seed)) {
+    r = await engine.psql(seed);
+    if (r.status !== 0) die("seed failed:\n" + r.out);
+    console.log(`  seeded ${path.basename(fixtures)}/seed.sql`);
+  } else {
+    console.log("  no seed for this migration (its self-test builds its own data)");
+  }
 
   // ---- the migration under test --------------------------------------------
   console.log(`\n$ psql -1 -v ON_ERROR_STOP=1 -f ${target}\n`);
@@ -271,9 +280,9 @@ try {
     console.log("\nCOMMIT");
 
     // ---- what it did to the data -------------------------------------------
-    const after = path.join(FIXTURES, "after.sql");
+    const after = path.join(fixtures, "after.sql");
     if (fs.existsSync(after)) {
-      console.log(`\n$ psql -f after.sql\n`);
+      console.log(`\n$ psql -f ${path.basename(fixtures)}/after.sql\n`);
       const a = await engine.psql(after);
       console.log(a.out.trimEnd());
       if (a.status !== 0) {
@@ -282,9 +291,7 @@ try {
       }
     }
 
-    // ---- and that it can be read back ---------------------------------------
-    // A migration that leaves the schema unreadable by the app's own role is
-    // not a migration that worked.
+    // ---- and the checks that hold for every migration ------------------------
     const probe = path.join(FIXTURES, "probe.sql");
     if (!failed && fs.existsSync(probe)) {
       const p = await engine.psql(probe);

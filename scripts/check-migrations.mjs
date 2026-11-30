@@ -63,5 +63,33 @@ for (const f of recent) {
   }
 }
 
+// ---- the test harness's fixtures ------------------------------------------
+// probe.sql runs after EVERY migration, so anything in it that names a
+// particular table reports a failure against migrations it was never about.
+// That is not hypothetical: 0073's checks sat there and failed 0074.
+{
+  const probe = fs.readFileSync(path.join(ROOT, "scripts/migration-test/probe.sql"), "utf8");
+
+  // Every table any migration creates. The shared probe may name none of them.
+  const tables = new Set();
+  for (const f of files) {
+    const sql = fs.readFileSync(path.join(DIR, f), "utf8");
+    for (const m of sql.matchAll(/create table if not exists public\.([a-z0-9_]+)/g)) {
+      tables.add(m[1]);
+    }
+  }
+  const named = [...tables].filter((name) => new RegExp("\\b" + name + "\\b").test(probe));
+  ok("the shared probe names no particular table", named.length === 0,
+     named.slice(0, 5).join(", "));
+
+  const runner = fs.readFileSync(path.join(ROOT, "scripts/test-migration.mjs"), "utf8");
+  ok("the runner takes seed and after from the target's own folder",
+     runner.includes('const fixtures = path.join(FIXTURES, target.slice(0, 4));')
+     && runner.includes('const seed = path.join(fixtures, "seed.sql");')
+     && runner.includes('const after = path.join(fixtures, "after.sql");'));
+  ok("and the shared probe stays shared",
+     runner.includes('const probe = path.join(FIXTURES, "probe.sql");'));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
