@@ -15,6 +15,7 @@ import { appDataFrom } from "@/lib/meta-app-data";
 import { appCatalog, toProduct, type AppProduct } from "@/lib/api/catalog";
 import { invalidatePixelSnippet } from "@/lib/theme-render-service";
 import type { Channel } from "@/lib/channel";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type MetaResult<T = void> =
   | { ok: true; data: T }
@@ -56,6 +57,7 @@ async function loadRow() {
 }
 
 export async function getConnection(): Promise<MetaResult<MetaConnectionView>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const r = await loadRow();
@@ -114,6 +116,7 @@ export async function saveDirectSetup(input: {
   capiToken?: string | null;
   testEventCode?: string;
 }): Promise<MetaResult<{ pixelOn: boolean; capiOn: boolean }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 
   const isApp = input.channel === "app";
@@ -180,6 +183,7 @@ export async function updateSelection(patch: {
   capiEnabled?: boolean;
   testEventCode?: string;
 }): Promise<MetaResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -217,6 +221,7 @@ export async function updateSelection(patch: {
  * down the shared Facebook login as well.
  */
 export async function disconnect(channel?: Channel | "all"): Promise<MetaResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -297,6 +302,7 @@ function productToCatalogItem(p: AppProduct): CatalogItem | null {
 }
 
 export async function syncCatalog(): Promise<MetaResult<{ count: number }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -336,6 +342,7 @@ export async function sendTestEvent(
   eventName: string,
   channel: Channel = "web",
 ): Promise<MetaResult<{ eventsReceived: number; traceId: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -406,6 +413,7 @@ export type MetaEventLog = {
 };
 
 export async function listEvents(): Promise<MetaResult<MetaEventLog[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

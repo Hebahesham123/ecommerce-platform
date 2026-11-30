@@ -5,11 +5,13 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { aiEnabled, readAiConfig, invalidateAi } from "@/lib/ai";
 import { generateSeoMeta, generateCopy, type ContentKind } from "@/lib/ai-content";
 import { DEFAULT_AI, normalizeAi, type AiConfig, type AiProvider } from "@/lib/ai-types";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type AiActionResult = { ok: true } | { ok: false; error: string };
 
 /** Whether AI is usable, and for which provider — drives the Generate buttons. */
 export async function aiStatus(): Promise<{ enabled: boolean; provider: AiProvider }> {
+  await requireAdmin();
   try {
     const cfg = await readAiConfig();
     return { enabled: await aiEnabled(), provider: cfg.provider };
@@ -25,6 +27,7 @@ export async function aiSeoMeta(input: {
   context?: string;
   lang: "ar" | "en";
 }): Promise<{ title: string; description: string } | null> {
+  await requireAdmin();
   return generateSeoMeta(input);
 }
 
@@ -36,11 +39,13 @@ export async function aiCopy(input: {
   lang: "ar" | "en";
   instructions?: string;
 }): Promise<string | null> {
+  await requireAdmin();
   return generateCopy(input);
 }
 
 /** Read the stored AI config (provider + optional model). */
 export async function getAiSettings(): Promise<AiConfig> {
+  await requireAdmin();
   try {
     return await readAiConfig();
   } catch {
@@ -50,6 +55,7 @@ export async function getAiSettings(): Promise<AiConfig> {
 
 /** Merge-upsert the AI section into `store_settings.data.ai` (never stores keys). */
 export async function saveAiSettings(cfg: AiConfig): Promise<AiActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

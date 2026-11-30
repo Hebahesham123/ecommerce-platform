@@ -5,6 +5,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { phoneVariants } from "@/lib/phone";
 import { createPaymobIntention, getPaymobConfig } from "@/lib/paymob-server";
 import { paymobReady, type PaymobConfig } from "@/lib/paymob";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -13,6 +14,7 @@ const n = (v: unknown): number => (v == null ? 0 : Number(v) || 0);
 
 /** The Paymob keys for the settings form, plus whether they're complete. */
 export async function getPaymentIntegration(): Promise<ActionResult<{ config: PaymobConfig; ready: boolean }>> {
+  await requireAdmin();
   try {
     const config = await getPaymobConfig();
     return { ok: true, data: { config, ready: paymobReady(config) } };
@@ -23,6 +25,7 @@ export async function getPaymentIntegration(): Promise<ActionResult<{ config: Pa
 
 /** Save the Paymob keys into the shared settings row. */
 export async function savePaymentIntegration(config: PaymobConfig): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -53,6 +56,7 @@ export async function savePaymentIntegration(config: PaymobConfig): Promise<Acti
  * the webhook records the payment when it clears.
  */
 export async function createPaymobCheckout(orderNumber: string): Promise<ActionResult<{ url: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

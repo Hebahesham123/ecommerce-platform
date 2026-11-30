@@ -18,6 +18,7 @@ import {
 } from "@/lib/theme-schema";
 
 import type { LinkTargets } from "@/components/link-picker";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -39,6 +40,7 @@ function mapError(message: string): string {
 }
 
 export async function loadCustomizer(themeId: string): Promise<ActionResult<CustomizerData>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -81,6 +83,7 @@ export async function saveCustomization(
   themeId: string,
   customization: ThemeCustomization,
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -105,6 +108,7 @@ export async function saveCustomization(
 }
 
 export async function resetCustomization(themeId: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -130,6 +134,7 @@ export async function scanPageLinks(
   themeId: string,
   path: string,
 ): Promise<ActionResult<FoundLink[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     let found: FoundLink[] = [];

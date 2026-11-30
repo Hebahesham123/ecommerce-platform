@@ -2,6 +2,7 @@
 
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { ActionResult } from "@/lib/orders";
+import { requireAdmin } from "@/lib/admin-guard";
 
 /**
  * The numbers behind the App section.
@@ -45,6 +46,7 @@ const n = (v: unknown) => (v == null ? 0 : Number(v));
 const dayOf = (v: unknown) => String(v ?? "").slice(0, 10);
 
 export async function getAppOverview(): Promise<ActionResult<AppOverview>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 
   try {

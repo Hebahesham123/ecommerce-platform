@@ -8,6 +8,7 @@ import {
   type FileAsset,
   type FileKind,
 } from "@/lib/content";
+import { requireAdmin } from "@/lib/admin-guard";
 
 const BUCKET = "files";
 
@@ -53,6 +54,7 @@ function sanitize(name: string): string {
 
 // ---- Reads ------------------------------------------------------------------
 export async function listFiles(): Promise<FileResult<FileAsset[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -69,6 +71,7 @@ export async function listFiles(): Promise<FileResult<FileAsset[]>> {
 
 // ---- Upload (device / drag-drop) -------------------------------------------
 export async function uploadFile(form: FormData): Promise<FileResult<FileAsset>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const file = form.get("file");
@@ -126,6 +129,7 @@ export async function addFromUrl(
   rawUrl: string,
   customName?: string,
 ): Promise<FileResult<FileAsset>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const url = rawUrl.trim();
   if (!/^https?:\/\//i.test(url)) return { ok: false, error: "invalid_url" };
@@ -199,6 +203,7 @@ export async function updateFile(
   id: string,
   patch: { name?: string; alt?: string },
 ): Promise<FileResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -216,6 +221,7 @@ export async function updateFile(
 
 // ---- Delete ----------------------------------------------------------------
 export async function deleteFile(id: string): Promise<FileResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

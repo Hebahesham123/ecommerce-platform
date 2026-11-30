@@ -3,6 +3,7 @@
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { normalizePhone, phoneVariants } from "@/lib/phone";
 import type { ActionResult } from "../../store/actions";
+import { requireAdmin } from "@/lib/admin-guard";
 
 type Row = Record<string, unknown>;
 
@@ -71,6 +72,7 @@ function cartOf(r: Row): OpenCart {
 
 /** Everything the shop knows about one customer, newest first. */
 export async function getCustomerProfile(phoneIn: string): Promise<ActionResult<CustomerProfile>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -221,6 +223,7 @@ export type AbandonedCart = OpenCart & { phone: string | null; name: string | nu
  * someone who left.
  */
 export async function listAbandonedCarts(limit = 100): Promise<ActionResult<AbandonedCart[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -263,6 +266,7 @@ export type BrowsingNow = {
 
 /** Who is in the shop right now. */
 export async function getBrowsingNow(): Promise<ActionResult<BrowsingNow>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

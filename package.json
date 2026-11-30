@@ -25,6 +25,7 @@
     "check:exchange": "node scripts/check-exchange.mjs",
     "check:migrations": "node scripts/check-migrations.mjs",
     "check:caddy": "node scripts/check-caddy-auth.mjs",
+    "check:admin-guard": "node scripts/check-admin-guard.mjs",
     "test:migration": "node scripts/test-migration.mjs",
     "check:inline-edit": "node scripts/check-inline-edit.mjs",
     "check:dedupe": "node scripts/check-dedupe.mjs",

@@ -2,6 +2,7 @@
 
 import { getSettingsSection } from "@/lib/settings-server";
 import { LOW_STOCK_THRESHOLD } from "@/lib/inventory";
+import { requireAdmin } from "@/lib/admin-guard";
 
 /**
  * The merchant's own "running low" line, from Settings → Notifications.
@@ -15,6 +16,7 @@ import { LOW_STOCK_THRESHOLD } from "@/lib/inventory";
  * has never opened the Notifications screen sees exactly what it saw before.
  */
 export async function getLowStockThreshold(): Promise<number> {
+  await requireAdmin();
   try {
     const s = await getSettingsSection("notifications");
     const n = Number(s.low_stock_threshold);

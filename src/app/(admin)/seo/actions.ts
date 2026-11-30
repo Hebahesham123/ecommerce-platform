@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { normalizeSeo, invalidateSeoSettings, type SeoSettings } from "@/lib/seo-settings";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type SeoResult<T = void> =
   | { ok: true; data: T }
@@ -10,6 +11,7 @@ export type SeoResult<T = void> =
 
 /** Read the merchant's SEO settings from `store_settings.data.seo`. */
 export async function getSeoSettings(): Promise<SeoResult<SeoSettings>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -28,6 +30,7 @@ export async function getSeoSettings(): Promise<SeoResult<SeoSettings>> {
 
 /** Merge-upsert the SEO section into `store_settings.data`, like settings/updateSection. */
 export async function saveSeoSettings(cfg: SeoSettings): Promise<SeoResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

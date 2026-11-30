@@ -2,6 +2,7 @@
 
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { awardSignatures } from "@/lib/loyalty/service";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -40,6 +41,7 @@ export type LoyaltyOverview = {
 };
 
 export async function getLoyaltyOverview(): Promise<ActionResult<LoyaltyOverview>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -100,6 +102,7 @@ export type MemberRow = {
 };
 
 export async function listLoyaltyMembers(): Promise<ActionResult<MemberRow[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -136,6 +139,7 @@ export async function listLoyaltyMembers(): Promise<ActionResult<MemberRow[]>> {
 
 /** Toggle a reward on/off in the catalogue. */
 export async function setRewardActive(id: string, active: boolean): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -149,6 +153,7 @@ export async function setRewardActive(id: string, active: boolean): Promise<Acti
 
 /** Update a reward's signature cost. */
 export async function setRewardCost(id: string, cost: number): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -162,6 +167,7 @@ export async function setRewardCost(id: string, cost: number): Promise<ActionRes
 
 /** Change the lifetime threshold for a level. */
 export async function setLevelThreshold(key: string, threshold: number): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -182,6 +188,7 @@ export async function setLevelThreshold(key: string, threshold: number): Promise
  * rendering something broken.
  */
 export async function setLevelColor(key: string, color: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const hex = color.trim();
   const valid = /^#[0-9a-f]{6}$/i.test(hex);
@@ -204,6 +211,7 @@ export async function adjustMemberSignatures(
   amount: number,
   note: string,
 ): Promise<ActionResult<{ balance: number }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!phone || !Number.isFinite(amount) || amount === 0) return { ok: false, error: "invalid" };
   try {

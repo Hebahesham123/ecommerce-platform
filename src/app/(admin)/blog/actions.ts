@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -102,6 +103,7 @@ async function uniqueSlug(base: string, excludeId?: string): Promise<string> {
 }
 
 export async function listPosts(): Promise<ActionResult<BlogPost[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -117,6 +119,7 @@ export async function listPosts(): Promise<ActionResult<BlogPost[]>> {
 }
 
 export async function getPost(id: string): Promise<ActionResult<BlogPost | null>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase().from("blog_posts").select("*").eq("id", id).maybeSingle();
@@ -134,6 +137,7 @@ export async function getPost(id: string): Promise<ActionResult<BlogPost | null>
  * so the storefront can order the feed and show a real date.
  */
 export async function savePost(input: BlogPostInput): Promise<ActionResult<{ id: string }>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const title = (input.title || "").trim();
   if (!title) return { ok: false, error: "title_required" };
@@ -192,6 +196,7 @@ export async function savePost(input: BlogPostInput): Promise<ActionResult<{ id:
 }
 
 export async function deletePost(id: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { error } = await getServerSupabase().from("blog_posts").delete().eq("id", id);
@@ -206,6 +211,7 @@ export async function deletePost(id: string): Promise<ActionResult> {
 
 /** Flip a post between draft and published, stamping published_at on first publish. */
 export async function setPostStatus(id: string, status: BlogStatus): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

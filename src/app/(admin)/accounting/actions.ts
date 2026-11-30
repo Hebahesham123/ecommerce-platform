@@ -13,6 +13,7 @@ import type {
   Project,
   ReportCategory,
 } from "@/lib/accounting/types";
+import { requireAdmin } from "@/lib/admin-guard";
 
 // ---------------------------------------------------------------------------
 // Result shape — every action returns one of these. `code` carries the
@@ -131,6 +132,7 @@ async function fetchAllForEntity<T>(
 // ENTITIES
 // ===========================================================================
 export async function fetchEntities(): Promise<ActionResult<Entity[]>> {
+  await requireAdmin();
   try {
     const { data, error } = await getServerSupabase()
       .from("entities")
@@ -144,6 +146,7 @@ export async function fetchEntities(): Promise<ActionResult<Entity[]>> {
 }
 
 export async function createEntity(input: EntityInput): Promise<ActionResult<Entity>> {
+  await requireAdmin();
   try {
     const payload = {
       name: input.name.trim(),
@@ -161,6 +164,7 @@ export async function createEntity(input: EntityInput): Promise<ActionResult<Ent
 }
 
 export async function updateEntity(id: string, input: EntityInput): Promise<ActionResult<Entity>> {
+  await requireAdmin();
   try {
     const payload = {
       name: input.name.trim(),
@@ -183,6 +187,7 @@ export async function updateEntity(id: string, input: EntityInput): Promise<Acti
 }
 
 export async function deleteEntity(id: string): Promise<ActionResult> {
+  await requireAdmin();
   try {
     const { error } = await getServerSupabase().from("entities").delete().eq("id", id);
     if (error) return fail(error);
@@ -194,6 +199,7 @@ export async function deleteEntity(id: string): Promise<ActionResult> {
 
 /** Upload a data-URL image to the `entity-images` bucket; returns the public URL. */
 export async function uploadEntityImage(dataUrl: string, filename: string): Promise<ActionResult<string>> {
+  await requireAdmin();
   try {
     const m = /^data:([^;]+);base64,([\s\S]*)$/.exec(dataUrl);
     if (!m) return { ok: false, error: "صيغة الصورة غير صالحة" };
@@ -216,6 +222,7 @@ export async function uploadEntityImage(dataUrl: string, filename: string): Prom
 // ACCOUNTS
 // ===========================================================================
 export async function listAccounts(entityId: string): Promise<ActionResult<Account[]>> {
+  await requireAdmin();
   try {
     const rows = await fetchAllForEntity<Account>("accounts", entityId, { col: "code" });
     return { ok: true, data: rows };
@@ -225,6 +232,7 @@ export async function listAccounts(entityId: string): Promise<ActionResult<Accou
 }
 
 export async function createAccount(input: AccountInput): Promise<ActionResult<Account>> {
+  await requireAdmin();
   try {
     const { data, error } = await getServerSupabase()
       .from("accounts")
@@ -250,6 +258,7 @@ export async function createAccount(input: AccountInput): Promise<ActionResult<A
 }
 
 export async function updateAccount(id: string, input: AccountUpdate): Promise<ActionResult<Account>> {
+  await requireAdmin();
   try {
     const { data, error } = await getServerSupabase()
       .from("accounts")
@@ -271,6 +280,7 @@ export async function updateAccount(id: string, input: AccountUpdate): Promise<A
 }
 
 export async function deleteAccount(id: string): Promise<ActionResult> {
+  await requireAdmin();
   try {
     const { error } = await getServerSupabase().from("accounts").delete().eq("id", id);
     if (error) return fail(error); // 23503 (FK, used in entries) surfaced via code
@@ -284,6 +294,7 @@ export async function deleteAccount(id: string): Promise<ActionResult> {
 // PROJECTS
 // ===========================================================================
 export async function listProjects(entityId: string): Promise<ActionResult<Project[]>> {
+  await requireAdmin();
   try {
     const rows = await fetchAllForEntity<Project>("projects", entityId, { col: "name" });
     return { ok: true, data: rows };
@@ -293,6 +304,7 @@ export async function listProjects(entityId: string): Promise<ActionResult<Proje
 }
 
 export async function createProject(input: ProjectInput): Promise<ActionResult<Project>> {
+  await requireAdmin();
   try {
     const { data, error } = await getServerSupabase()
       .from("projects")
@@ -314,6 +326,7 @@ export async function createProject(input: ProjectInput): Promise<ActionResult<P
 }
 
 export async function updateProject(id: string, input: ProjectUpdate): Promise<ActionResult<Project>> {
+  await requireAdmin();
   try {
     const { data, error } = await getServerSupabase()
       .from("projects")
@@ -335,6 +348,7 @@ export async function updateProject(id: string, input: ProjectUpdate): Promise<A
 }
 
 export async function deleteProject(id: string): Promise<ActionResult> {
+  await requireAdmin();
   try {
     const { error } = await getServerSupabase().from("projects").delete().eq("id", id);
     if (error) return fail(error);
@@ -348,6 +362,7 @@ export async function deleteProject(id: string): Promise<ActionResult> {
 // JOURNAL ENTRIES
 // ===========================================================================
 export async function listEntries(entityId: string): Promise<ActionResult<JournalEntry[]>> {
+  await requireAdmin();
   try {
     const rows = await fetchAllForEntity<JournalEntry>("journal_entries", entityId, {
       col: "entry_no",
@@ -362,6 +377,7 @@ export async function listEntries(entityId: string): Promise<ActionResult<Journa
 export async function getEntry(
   id: string,
 ): Promise<ActionResult<{ entry: JournalEntry; lines: JournalLine[] }>> {
+  await requireAdmin();
   try {
     const sb = getServerSupabase();
     const { data: entry, error: entryErr } = await sb
@@ -383,6 +399,7 @@ export async function getEntry(
 }
 
 export async function saveEntry(payload: SaveEntryPayload): Promise<ActionResult<{ id: string }>> {
+  await requireAdmin();
   try {
     const lines = payload.lines ?? [];
     if (lines.length === 0) return { ok: false, error: "لا توجد سطور في القيد" };
@@ -456,6 +473,7 @@ export async function saveEntry(payload: SaveEntryPayload): Promise<ActionResult
 }
 
 export async function deleteEntry(id: string): Promise<ActionResult> {
+  await requireAdmin();
   try {
     const { error } = await getServerSupabase().from("journal_entries").delete().eq("id", id);
     if (error) return fail(error);
@@ -469,6 +487,7 @@ export async function deleteEntry(id: string): Promise<ActionResult> {
 // LEDGER (reporting view)
 // ===========================================================================
 export async function getLedger(entityId: string): Promise<ActionResult<LedgerRow[]>> {
+  await requireAdmin();
   try {
     const rows = await fetchAllForEntity<LedgerRow>("v_ledger", entityId);
     return { ok: true, data: rows };

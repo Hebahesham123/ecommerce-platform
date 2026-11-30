@@ -10,6 +10,7 @@ import {
   type CollectionMember,
   type CollectionRuleType,
 } from "@/lib/collections";
+import { requireAdmin } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -63,6 +64,7 @@ function mapError(message: string): string {
 
 // ---- Reads ------------------------------------------------------------------
 export async function listCollections(): Promise<ActionResult<Collection[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -116,6 +118,7 @@ async function uniqueHandle(
 export async function saveCollection(
   input: CollectionInput,
 ): Promise<ActionResult<Collection>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const title = input.title.trim();
   if (!title) return { ok: false, error: "title_required" };
@@ -195,6 +198,7 @@ export async function saveCollection(
 }
 
 export async function deleteCollection(id: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -212,6 +216,7 @@ export async function setCollectionPublished(
   id: string,
   isPublished: boolean,
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -230,6 +235,7 @@ export async function setCollectionPublished(
 
 /** Persist the drag-free ordering used by the list view. */
 export async function reorderCollections(ids: string[]): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

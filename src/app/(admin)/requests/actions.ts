@@ -3,6 +3,7 @@
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { ActionResult } from "../../store/actions";
 import { normalizeChannel, type Channel } from "@/lib/channel";
+import { requireAdmin } from "@/lib/admin-guard";
 
 /**
  * General customer requests — the "something else" branch of the storefront's
@@ -76,6 +77,7 @@ function mapError(message: string): string {
 export type ReturnsSummary = { waiting: number; total: number };
 
 export async function returnsSummary(): Promise<ActionResult<ReturnsSummary>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -94,6 +96,7 @@ export async function returnsSummary(): Promise<ActionResult<ReturnsSummary>> {
 }
 
 export async function listRequests(): Promise<ActionResult<StoreRequest[]>> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -113,6 +116,7 @@ export async function setRequestStatus(
   id: string,
   status: RequestStatus,
 ): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -126,6 +130,7 @@ export async function setRequestStatus(
 
 /** A private note — what was agreed, why it was closed. Never shown to the shopper. */
 export async function setRequestAdminNote(id: string, note: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -141,6 +146,7 @@ export async function setRequestAdminNote(id: string, note: string): Promise<Act
 }
 
 export async function deleteRequest(id: string): Promise<ActionResult> {
+  await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
