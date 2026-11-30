@@ -1,4 +1,6 @@
 import "server-only";
+
+import { signingSecret } from "@/lib/signing-secret";
 import { createHmac, timingSafeEqual, randomBytes, scryptSync } from "node:crypto";
 import { cookies } from "next/headers";
 
@@ -14,14 +16,8 @@ import { cookies } from "next/headers";
 const COOKIE = "bb_courier";
 const MAX_AGE = 60 * 60 * 24 * 14; // 14 days
 
-function secret(): string {
-  const s = process.env.STORE_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!s) throw new Error("Missing STORE_SESSION_SECRET (or SUPABASE_SERVICE_ROLE_KEY)");
-  return s;
-}
-
 function sign(id: string): string {
-  return createHmac("sha256", secret()).update(`courier:${id}`).digest("base64url");
+  return createHmac("sha256", signingSecret()).update(`courier:${id}`).digest("base64url");
 }
 
 function sigMatches(a: string, b: string): boolean {

@@ -110,17 +110,42 @@ ok("but the profile only goes to the session it belongs to",
 ok("and ownership means the session, not the phone that was typed",
    /const isOwner = sessionPhone === ph;/.test(store));
 
-// ---- a birthday is written once by anyone, changed only by its owner -------
-// Filling in a blank is the checkout prompt, which can run before a shopper is
-// signed in. Rewriting a date that is already there is not.
-ok("setting a birthday still requires a verified number",
-   /if \(!v\) return \{ ok: false, error: "not_verified" \};/.test(store));
-ok("an existing birthday cannot be changed without the session",
-   store.includes('if (already && already !== String(birthday ?? "").trim() && sessionPhone !== ph)'));
-ok("the refusal is its own error, not a silent success",
-   /return \{ ok: false, error: "birthday_locked" \};/.test(store));
-ok("writing the same date again is not treated as a change",
-   store.includes('already !== String(birthday ?? "").trim()'));
+// ---- the signing key ------------------------------------------------------
+// One key signs three identities: the shopper's cookie, the mobile app's
+// bearer token and the courier's cookie. It used to fall back to
+// SUPABASE_SERVICE_ROLE_KEY, so a copy of the database credential was a copy
+// of every customer's and every courier's login.
+const signing = read("src/lib/signing-secret.ts");
+const token = read("src/lib/api/token.ts");
+const courier = read("src/lib/courier-session.ts");
+
+ok("there is one reader for the signing key",
+   /export function signingSecret\(\): string/.test(signing));
+ok("it refuses to invent one",
+   /throw new Error\(\s*"Missing STORE_SESSION_SECRET/.test(signing));
+ok("there is no fallback to the database key",
+   !/process\.env\.SUPABASE_SERVICE_ROLE_KEY/.test(signing));
+
+for (const [name, src] of [
+  ["the shopper's session", session],
+  ["the mobile app's token", token],
+  ["the courier's session", courier],
+]) {
+  ok(`${name} signs with the shared reader`,
+     /signingSecret\(\)/.test(src) && !/function secret\(\): string/.test(src));
+  ok(`${name} has no fallback of its own`,
+     !/process\.env\.SUPABASE_SERVICE_ROLE_KEY/.test(src));
+}
+
+// ---- the dead action is gone ----------------------------------------------
+// It had no callers, and an exported server action with no callers is a public
+// endpoint maintained for nobody. It wrote a birthday for any verified phone.
+ok("setCustomerBirthday is deleted, not merely guarded",
+   !/setCustomerBirthday/.test(store));
+ok("and nothing still calls it",
+   !fs.readdirSync(path.join(ROOT, "src/app/store"), { recursive: true })
+     .filter((f) => typeof f === "string" && /\.(ts|tsx)$/.test(f))
+     .some((f) => fs.readFileSync(path.join(ROOT, "src/app/store", f), "utf8").includes("setCustomerBirthday")));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

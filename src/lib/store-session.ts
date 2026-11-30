@@ -1,4 +1,6 @@
 import "server-only";
+
+import { signingSecret } from "@/lib/signing-secret";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 
@@ -24,14 +26,6 @@ import { cookies } from "next/headers";
 const COOKIE = "bb_session";
 const MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 
-function secret(): string {
-  // A dedicated secret is preferred; fall back to the service-role key so the
-  // feature works without new env wiring. Both are server-only.
-  const s = process.env.STORE_SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!s) throw new Error("Missing STORE_SESSION_SECRET (or SUPABASE_SERVICE_ROLE_KEY)");
-  return s;
-}
-
 /**
  * Sign an exact payload.
  *
@@ -43,7 +37,7 @@ function secret(): string {
  * caller's choice and not a guarantee.
  */
 function sign(payload: string): string {
-  return createHmac("sha256", secret()).update(payload).digest("base64url");
+  return createHmac("sha256", signingSecret()).update(payload).digest("base64url");
 }
 
 const SESSION_PAYLOAD = (phone: string) => `session:${phone}`;
@@ -118,15 +112,23 @@ const ORDER_MAX_AGE = 60 * 60 * 2;
 export async function grantOrderView(orderNumber: string): Promise<void> {
   const n = String(orderNumber ?? "").trim();
   if (!n) return;
-  const expiresAt = String(Date.now() + ORDER_MAX_AGE * 1000);
-  const store = await cookies();
-  store.set(ORDER_COOKIE, `${n}.${expiresAt}.${sign(ORDER_PAYLOAD(n, expiresAt))}`, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: ORDER_MAX_AGE,
-  });
+  try {
+    const expiresAt = String(Date.now() + ORDER_MAX_AGE * 1000);
+    const store = await cookies();
+    store.set(ORDER_COOKIE, `${n}.${expiresAt}.${sign(ORDER_PAYLOAD(n, expiresAt))}`, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: ORDER_MAX_AGE,
+    });
+  } catch (e) {
+    // This runs after the order has been written. The shopper has paid and the
+    // order exists, so failing here would report a failure for something that
+    // succeeded - and all that is lost is the convenience of reading the
+    // confirmation without signing in. Never worth an order.
+    console.error("[store-session] could not grant order view", (e as Error).message);
+  }
 }
 
 /** Was this exact order just placed by this browser, recently enough? */
