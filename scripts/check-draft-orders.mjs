@@ -146,5 +146,57 @@ ok("every draft action requires an admin",
 ok("the tables are closed to anon and authenticated",
    /revoke all on table public\.%I from public, anon, authenticated/.test(sql));
 
+// ---- the screens -------------------------------------------------------------
+const list = read("src/app/(admin)/draft-orders/page.tsx");
+const editor = read("src/app/(admin)/draft-orders/[id]/page.tsx");
+const picker = read("src/components/variant-picker.tsx");
+
+// The picker is shared rather than built into this one screen: a return, the
+// order editor's "add a product" and a manual stock movement all want it.
+ok("the variant picker is a shared component",
+   /export function VariantPicker/.test(picker)
+   && /from "@\/components\/variant-picker"/.test(editor));
+ok("it shows live availability, not just existence",
+   /totalAvailable\(i\)/.test(picker) && /available/.test(picker));
+ok("it reads the catalogue through the cached action, with no new endpoint",
+   /listInventory\(\)/.test(picker) && !/\.rpc\(/.test(picker));
+ok("an untracked item is not shown as out of stock",
+   /!i\.tracked/.test(picker));
+
+// A line's two different price stories. Conflating them would tell the
+// merchant she changed a price when the catalogue moved under her.
+ok("the editor says when SHE overrode the price",
+   /const overridden =/.test(editor) && /price overridden \(catalogue/.test(editor));
+ok("and separately when the CATALOGUE moved since the line was added",
+   /const catalogueMoved =/.test(editor) && /catalogue price is now/.test(editor));
+ok("a line short of stock is called out before completion is attempted",
+   /const isShort = k\?\.tracked && k\.available < l\.quantity;/.test(editor)
+   && /Stock is only reserved when you complete/.test(editor));
+
+ok("the totals are shown as computed, not as an input",
+   /it cannot be typed/.test(editor)
+   && !/onBlur=\{\(e\) => void patch\(\{ total/.test(editor));
+ok("the discount asks for a reason beside the amount",
+   /discountReason/.test(editor) && /the lid was dented/.test(editor));
+ok("only the manual channels can be picked",
+   /MANUAL_CHANNELS\.map/.test(editor) && /MANUAL_CHANNELS\.map/.test(list));
+
+// A completed draft is a historical record: the order points at it.
+ok("a completed draft cannot be edited from the screen",
+   /disabled=\{completed\}/.test(editor) && /const completed = Boolean\(draft\?\.completedOrderNumber\)/.test(editor));
+ok("and cannot be deleted from it either",
+   /\{!completed && \(\n              <button className="btn-outline text-rose-600"/.test(editor));
+ok("completion warns about short stock before asking",
+   /Warning: \$\{short\.length\} line\(s\) do not have enough stock/.test(editor));
+ok("a refused completion says no order was created",
+   /no order was created/.test(editor));
+
+// Both screens are pages, so Caddy must guard them - check:public-paths holds
+// that, and this is the reminder of why it matters here.
+ok("the route is behind the dashboard password",
+   /path \/draft-orders \/draft-orders\/\*/.test(read("infra/server/Caddyfile")));
+ok("and it is reachable from the sidebar",
+   /"\/draft-orders"/.test(read("src/components/sidebar.tsx")));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -157,6 +157,7 @@ const dict = {
   // ---- Discounts ----
   nav_discounts: { ar: "الخصومات", en: "Discounts" },
   nav_gift_cards: { ar: "بطاقات الهدايا", en: "Gift cards" },
+  nav_draft_orders: { ar: "مسودات الطلبات", en: "Draft orders" },
   discounts_subtitle: { ar: "أكواد الخصم والعروض التلقائية", en: "Discount codes & automatic offers" },
   create_discount: { ar: "إنشاء خصم", en: "Create discount" },
   edit_discount: { ar: "تعديل الخصم", en: "Edit discount" },
