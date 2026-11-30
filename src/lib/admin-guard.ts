@@ -23,6 +23,11 @@ import { headers } from "next/headers";
  * does not pass through Caddy first. An empty value therefore means "nobody
  * authenticated", never "the header got lost".
  *
+ * That is true of the server and only of the server. The Vercel copies have no
+ * Caddy, so there the header means whatever a client typed — and they read the
+ * same production database. requireAdmin refuses there outright rather than
+ * reading it.
+ *
  * It also survives Next's own action forwarding. An action id posted to a path
  * whose bundle does not contain it is forwarded by Next to the page that does
  * (`selectWorkerForForwarding`), and the forwarded request carries the
@@ -64,6 +69,21 @@ export async function adminUser(): Promise<string> {
  * already use for "not_configured". Either way the work does not happen.
  */
 export async function requireAdmin(): Promise<string> {
+  // Nothing on Vercel, whatever the header says.
+  //
+  // Everything above rests on Caddy overwriting X-Admin-User. The Vercel
+  // copies have no Caddy, so there the header is simply whatever the client
+  // typed — and they read the same production database. The middleware
+  // refuses POSTs on *.vercel.app, but its matcher skips /api/*, /_next/* and
+  // anything that looks like a file, and a server action can be posted to any
+  // path at all, which is the whole lesson of this PR.
+  //
+  // So the dashboard does not run there. It was never meant to: those URLs
+  // only redirect to the real site. This is first, before the header is even
+  // read, because a refusal that depends on reading the right thing is a
+  // refusal with a way around it.
+  if (process.env.VERCEL) throw new Error("not_authorised");
+
   const who = await adminUser();
   if (who) return who;
 

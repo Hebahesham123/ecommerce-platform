@@ -146,6 +146,18 @@ ok("the local bypass is keyed on NODE_ENV === development",
 ok("and on nothing else that could be set on the server",
    !/ADMIN_GUARD|SKIP_AUTH|DISABLE_AUTH|AUTH_ENABLED/.test(guard));
 
+// Everything above rests on Caddy overwriting the header, which is a fact
+// about the server and not about everywhere this code can run. The Vercel
+// copies have no Caddy and read the same production database, so there the
+// header is whatever a client typed. The dashboard is not meant to run there
+// at all, so the guard refuses before it reads anything.
+ok("the guard refuses outright on Vercel",
+   guard.includes('if (process.env.VERCEL) throw new Error("not_authorised");'));
+ok("it refuses there before reading the header",
+   guard.indexOf("process.env.VERCEL") < guard.indexOf("await adminUser()"));
+ok("and before the development bypass",
+   guard.indexOf("process.env.VERCEL") < guard.indexOf('process.env.NODE_ENV === "development"'));
+
 // ---- 3.3 ---------------------------------------------------------------------
 // The point of a function call in 235 places rather than a matcher in the
 // Caddyfile: when real staff logins land, this module changes and nothing else
