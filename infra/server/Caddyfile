@@ -44,6 +44,7 @@
 		path /nudges /nudges/* /requests /requests/* /returns /returns/* /reviews /reviews/*
 		path /couriers /couriers/* /courier-system /courier-system/* /app /app/*
 		path /app-preview /app-preview/* /gift-cards /gift-cards/*
+		path /draft-orders /draft-orders/*
 		path /api/meta/connect /api/meta/callback
 	}
 	# Dashboard buttons are server actions (POST + Next-Action header). Customers' actions are
