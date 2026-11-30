@@ -1,4 +1,6 @@
 import "server-only";
+
+import { signingSecret } from "@/lib/signing-secret";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
@@ -18,18 +20,11 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 const VERSION = "v1";
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days, same as the web session
 
-function secret(): string {
-  // Its own secret only: never the database key, so a leak of one is not a leak of both.
-  const s = process.env.STORE_SESSION_SECRET;
-  if (!s || s.length < 32) throw new Error("STORE_SESSION_SECRET must be set (at least 32 characters)");
-  return s;
-}
-
 const b64 = (v: string) => Buffer.from(v, "utf8").toString("base64url");
 const unb64 = (v: string) => Buffer.from(v, "base64url").toString("utf8");
 
 function sign(body: string): string {
-  return createHmac("sha256", secret()).update(body).digest("base64url");
+  return createHmac("sha256", signingSecret()).update(body).digest("base64url");
 }
 
 /** Constant-time compare, so a signature can't be guessed byte by byte. */

@@ -1,4 +1,6 @@
 import "server-only";
+
+import { signingSecret } from "@/lib/signing-secret";
 import { createHmac, timingSafeEqual, randomBytes, scryptSync } from "node:crypto";
 import { cookies } from "next/headers";
 
@@ -14,15 +16,8 @@ import { cookies } from "next/headers";
 const COOKIE = "bb_courier";
 const MAX_AGE = 60 * 60 * 24 * 14; // 14 days
 
-function secret(): string {
-  // Its own secret only: never the database key, so a leak of one is not a leak of both.
-  const s = process.env.STORE_SESSION_SECRET;
-  if (!s || s.length < 32) throw new Error("STORE_SESSION_SECRET must be set (at least 32 characters)");
-  return s;
-}
-
 function sign(id: string): string {
-  return createHmac("sha256", secret()).update(`courier:${id}`).digest("base64url");
+  return createHmac("sha256", signingSecret()).update(`courier:${id}`).digest("base64url");
 }
 
 function sigMatches(a: string, b: string): boolean {
