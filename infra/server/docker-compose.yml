@@ -82,6 +82,8 @@ services:
       # Temporary dashboard password (security step 1.1). Both must be set, or Caddy will not start.
       ADMIN_GATE_USER: ${ADMIN_GATE_USER:?set ADMIN_GATE_USER in .env}
       ADMIN_GATE_HASH: ${ADMIN_GATE_HASH:?set ADMIN_GATE_HASH in .env}
+      # Database API gate (security step 1.11). Same value as DATABASE_GATE in web.env and Vercel.
+      DATABASE_GATE: ${DATABASE_GATE:?set DATABASE_GATE in .env}
     # Published only in direct mode (no own domain yet). In tunnel mode these can be removed.
     ports:
       - "80:80"
