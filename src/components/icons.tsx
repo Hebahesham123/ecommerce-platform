@@ -46,6 +46,13 @@ export const IcDiscount = (p: P) => (
     <path d="M13 13 9 17" />
   </svg>
 );
+export const IcGift = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3.5 11h17v8.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5Z" />
+    <path d="M2.5 7.5h19V11h-19zM12 7.5V21" />
+    <path d="M12 7.5S10.8 3 8.4 3a2.2 2.2 0 0 0 0 4.5ZM12 7.5S13.2 3 15.6 3a2.2 2.2 0 0 1 0 4.5Z" />
+  </svg>
+);
 export const IcCourier = (p: P) => (
   <svg {...base(p)}>
     <path d="M3 6h10v9H3zM13 9h4l3 3v3h-7" />

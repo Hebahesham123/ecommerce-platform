@@ -5,6 +5,7 @@ import { validateDiscount, type DiscountLine } from "@/lib/discount-engine";
 import { normalizePhone, phoneVariants } from "@/lib/phone";
 import { headers } from "next/headers";
 import { phoneFromToken } from "@/lib/api/token";
+import { redeemGiftCardForOrder } from "@/lib/gift-card-redeem";
 import {
   getSessionPhone,
   setSession,
@@ -531,9 +532,30 @@ export async function previewCoupon(
  * attribution are in lib/orders.ts, shared with the mobile API so the two
  * surfaces can never drift apart on any of it.
  */
+/**
+ * Place the order, and spend a gift card on it if one was offered.
+ *
+ * The card is redeemed here rather than by the client after the fact, so there
+ * is no moment where a shopper's browser decides whether the card gets used,
+ * and no order that quietly went unpaid because a second request never
+ * arrived. It happens AFTER the order exists, because a card must never be
+ * spent against an order that failed to be created.
+ *
+ * If the redemption fails - an empty card, a disabled one, a typo - the order
+ * still exists and is simply unpaid, and the shopper is told which. That is
+ * the same thing Shopify does, and it is better than throwing away an order
+ * that is otherwise fine.
+ */
 export async function placeOrder(
   payload: OrderPayload,
-): Promise<ActionResult<{ orderNumber: string }>> {
+  opts: { giftCardCode?: string | null } = {},
+): Promise<
+  ActionResult<{
+    orderNumber: string;
+    giftCard?: { last4: string; taken: number; remaining: number } | null;
+    giftCardError?: string | null;
+  }>
+> {
   const res = await placeOrderCore(payload, {
     channel: "web",
     viewerPhone: await getSessionPhone(),
@@ -541,8 +563,21 @@ export async function placeOrder(
   // So the confirmation page can read this one order back even when checkout
   // skipped the code and there is no session. One order, two hours, no
   // identity - see grantOrderView.
-  if (res.ok) await grantOrderView(res.data.orderNumber);
-  return res;
+  if (!res.ok) return res;
+  await grantOrderView(res.data.orderNumber);
+
+  const code = String(opts.giftCardCode ?? "").trim();
+  if (!code) return { ok: true, data: { orderNumber: res.data.orderNumber, giftCard: null } };
+
+  const spent = await redeemGiftCardForOrder(res.data.orderNumber, code);
+  return {
+    ok: true,
+    data: {
+      orderNumber: res.data.orderNumber,
+      giftCard: spent.ok ? spent.data : null,
+      giftCardError: spent.ok ? null : spent.error,
+    },
+  };
 }
 
 /**

@@ -30,6 +30,34 @@ export async function hit(key: string, max: number, windowSeconds: number): Prom
   }
 }
 
+/**
+ * Like `hit`, but fails CLOSED.
+ *
+ * The limiter above is deliberately generous with failure: if the database
+ * call breaks, the request is allowed, because a broken limiter must never
+ * stop a real customer checking out or logging in.
+ *
+ * That reasoning does not carry to a gift card code. Looking up a balance is
+ * not checkout — nobody is blocked from buying anything by being told to try
+ * again later — and the limit is the only thing standing between an attacker
+ * and unlimited guesses at a code that is worth money. So when the limiter
+ * cannot answer, the answer is no.
+ */
+export async function hitStrict(key: string, max: number, windowSeconds: number): Promise<boolean> {
+  try {
+    const { data, error } = await getServerSupabase().rpc("rate_limit_hit", {
+      p_key: key,
+      p_max: max,
+      p_window_seconds: windowSeconds,
+    });
+    if (error) throw error;
+    return data !== false;
+  } catch (e) {
+    console.error("[rate-limit] refusing a gift card lookup: the limiter is unavailable:", (e as Error).message);
+    return false;
+  }
+}
+
 /** Forget `key`, e.g. after a correct code. */
 export async function reset(key: string): Promise<void> {
   try {
@@ -73,4 +101,14 @@ export const LIMITS = {
   otpVerifyPerPhoneDaily: { max: 20, windowSeconds: 24 * 60 * 60 },
   /** Phone-only logins from one IP (slows down checking which numbers are customers). */
   phoneLoginPerIp: { max: 30, windowSeconds: 60 * 60 },
+
+  // Gift cards. Tighter than the OTP limits and enforced strictly, because a
+  // code is worth money and a wrong guess costs an attacker nothing. ~78 bits
+  // of entropy is the real defence; these keep anyone from trying at speed.
+  /** Balance lookups from one IP. */
+  giftCardCheckPerIp: { max: 10, windowSeconds: 10 * 60 },
+  /** Balance lookups store-wide: a ceiling on a distributed attempt. */
+  giftCardCheckGlobal: { max: 300, windowSeconds: 60 * 60 },
+  /** Codes offered at checkout from one IP. Each one is also a guess. */
+  giftCardRedeemPerIp: { max: 10, windowSeconds: 10 * 60 },
 } as const;

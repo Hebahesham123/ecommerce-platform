@@ -9,6 +9,7 @@ import {
   type CustomerProfile, type CouponPreview,
 } from "../actions";
 import { getMyLoyalty, redeemMyReward } from "../loyalty-actions";
+import { giftCardBalance } from "../gift-card-actions";
 import { checkoutRewards, nextReward, type CheckoutReward } from "@/lib/loyalty/checkout";
 import type { LoyaltySummary } from "@/lib/loyalty/types";
 import { say, type Copy } from "@/lib/page-copy";
@@ -274,6 +275,13 @@ export default function CheckoutClient({
 
   const [couponInput, setCouponInput] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  /**
+   * A gift card is NOT a discount: it does not change what the order costs,
+   * it pays part of it. So it is kept apart from the coupon and shown under
+   * the total as money already covered, which is also how it is recorded —
+   * as a payment, not a price change.
+   */
+  const [giftCard, setGiftCard] = useState<{ code: string; last4: string; remaining: number } | null>(null);
   const [couponErr, setCouponErr] = useState<string | null>(null);
   // What the server said this code is worth. Pricing lives there because it
   // reads the merchant's discounts table, so the amount is fetched, not derived.
@@ -294,6 +302,14 @@ export default function CheckoutClient({
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const discount = appliedCoupon ? Math.min(couponAmount, subtotal) : 0;
   const total = Math.max(0, subtotal - discount + shipping);
+
+  // What the card will cover, and what is left to pay. The card is a payment,
+  // so the total is untouched: showing it as a discount would misstate what
+  // the order cost, on the invoice and in every report. The real amount is
+  // decided again on the server under a lock - this is what to expect, not
+  // what will happen.
+  const giftCardCovers = giftCard ? Math.min(giftCard.remaining, total) : 0;
+  const dueNow = Math.max(0, total - giftCardCovers);
   const itemCount = items.reduce((s, i) => s + i.quantity, 0);
 
   // The gifts she can spend on this order. A reward she already redeemed only
@@ -414,11 +430,40 @@ export default function CheckoutClient({
   async function applyCode(c: string): Promise<string | null> {
     setCouponBusy(true);
     const res = await previewCoupon(c, items, phone);
-    setCouponBusy(false);
+
+    // The field says "discount code or gift card", so it has to mean it. A
+    // code that is not a discount is tried as a card before the shopper is
+    // told it is wrong — one extra request, and only when the first answer
+    // was no.
     if (!res.ok) {
+      const card = await giftCardBalance(c);
+      setCouponBusy(false);
+      if (card.ok && card.data.status === "active") {
+        clearCoupon();
+        setGiftCard({ code: c, last4: card.data.last4, remaining: card.data.remaining });
+        setCouponInput("");
+        setCouponErr(null);
+        return null;
+      }
+      if (card.ok) {
+        // A real card with nothing usable on it. Say which, rather than
+        // "invalid code", because the shopper is holding something real.
+        clearCoupon();
+        return card.data.status === "spent"
+          ? ar ? "بطاقة الهدايا هذه مستهلكة" : "This gift card has no balance left"
+          : card.data.status === "expired"
+            ? ar ? "انتهت صلاحية بطاقة الهدايا" : "This gift card has expired"
+            : ar ? "بطاقة الهدايا هذه موقوفة" : "This gift card is no longer usable";
+      }
+      if (card.error === "too_many_attempts") {
+        clearCoupon();
+        return ar ? "محاولات كثيرة. انتظري دقيقة." : "Too many attempts — wait a minute.";
+      }
       clearCoupon();
       return couponMessage(res);
     }
+
+    setCouponBusy(false);
     setAppliedCoupon(res.code);
     setCouponInput(res.code);
     setCouponAmount(res.amount);
@@ -567,7 +612,18 @@ export default function CheckoutClient({
         itemId: i.itemId, productName: i.productName, variantTitle: i.variantTitle,
         sku: i.sku, imageUrl: i.imageUrl, price: i.price, quantity: i.quantity,
       })),
-    });
+    }, { giftCardCode: giftCard?.code ?? null });
+
+    // The order exists either way. If the card would not go through, the
+    // shopper is told here rather than discovering an unpaid order later.
+    if (res.ok && res.data.giftCardError) {
+      setGiftCard(null);
+      setErr(
+        ar
+          ? "تم تسجيل الطلب، لكن بطاقة الهدايا لم تُخصم. تواصلي معنا لإتمام الدفع."
+          : "Your order was placed, but the gift card could not be used. Please contact us to settle it.",
+      );
+    }
     if (!res.ok) {
       setPlacing(false);
       // Server says this number isn't verified (e.g. a fresh device/DB) — fall
@@ -653,6 +709,20 @@ export default function CheckoutClient({
           </>
         )}
       </div>
+      {giftCard && (
+        <div className="mt-2 flex items-center justify-between rounded-[8px] border border-[var(--co-line)] bg-white px-3 py-2.5">
+          <span className="flex items-center gap-2 text-[14px] font-medium text-[var(--co-text)]">
+            <IcGift className="h-4 w-4 text-[var(--co-muted)]" />
+            {ar ? "بطاقة هدايا" : "Gift card"} ••••{giftCard.last4}
+            <span className="text-[13px] font-normal text-[var(--co-muted)]">
+              {ar ? "متاح" : "available"} {money(giftCard.remaining, ar)}
+            </span>
+          </span>
+          <button type="button" onClick={() => setGiftCard(null)} className="co-link text-[13px]">
+            {ar ? "إزالة" : "Remove"}
+          </button>
+        </div>
+      )}
       {couponErr && <p className="mt-1.5 text-[13px] text-[#d72c0d]">{couponErr}</p>}
 
       {/* Her gifts. Hidden once something is applied, because only one code
@@ -738,6 +808,26 @@ export default function CheckoutClient({
           <span className="text-[21px] font-semibold text-[var(--co-text)]">{money(total, ar)}</span>
         </span>
       </div>
+      {giftCardCovers > 0 && (
+        <>
+          <div className="flex items-center justify-between text-[14px]">
+            <span className="flex items-center gap-1.5 text-[var(--co-text)]">
+              <IcGift className="h-3.5 w-3.5 text-[var(--co-muted)]" />
+              {ar ? "بطاقة هدايا" : "Gift card"} ••••{giftCard?.last4}
+            </span>
+            <span className="font-medium text-[var(--co-text)]">−{money(giftCardCovers, ar)}</span>
+          </div>
+          <div className="flex items-center justify-between border-t border-[var(--co-line-soft)] pt-3">
+            <span className="text-[15px] font-semibold text-[var(--co-text)]">
+              {ar ? "المطلوب الآن" : "Due now"}
+            </span>
+            <span className="flex items-baseline gap-2">
+              <span className="text-[13px] text-[var(--co-muted)]">EGP</span>
+              <span className="text-[19px] font-semibold text-[var(--co-text)]">{money(dueNow, ar)}</span>
+            </span>
+          </div>
+        </>
+      )}
     </div>
   );
 
