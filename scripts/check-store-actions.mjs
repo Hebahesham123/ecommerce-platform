@@ -115,17 +115,60 @@ ok("but the profile only goes to the session it belongs to",
 ok("and ownership means the session, not the phone that was typed",
    /const isOwner = sessionPhone === ph;/.test(store));
 
-// ---- a birthday is written once by anyone, changed only by its owner -------
-// Filling in a blank is the checkout prompt, which can run before a shopper is
-// signed in. Rewriting a date that is already there is not.
-ok("setting a birthday still requires a verified number",
-   /if \(!v\) return \{ ok: false, error: "not_verified" \};/.test(store));
-ok("an existing birthday cannot be changed without the session",
-   store.includes('if (already && already !== String(birthday ?? "").trim() && sessionPhone !== ph)'));
-ok("the refusal is its own error, not a silent success",
-   /return \{ ok: false, error: "birthday_locked" \};/.test(store));
-ok("writing the same date again is not treated as a change",
-   store.includes('already !== String(birthday ?? "").trim()'));
+// ---- one place reads the signing key ---------------------------------------
+// Three identities are signed with STORE_SESSION_SECRET - the shopper's
+// cookie, the app's bearer token, the courier's cookie - and the rule for it
+// was written out once per module. Three copies of a security decision is
+// three chances to get the next change to it wrong.
+{
+  const signing = read("src/lib/signing-secret.ts");
+  const token = read("src/lib/api/token.ts");
+  const courier = read("src/lib/courier-session.ts");
+
+  ok("there is one reader for the signing key",
+     signing.includes("export function signingSecret(): string"));
+  ok("it keeps the rule 1.7 set: present, and at least 32 characters",
+     signing.includes("if (!s || s.length < 32)")
+     && signing.includes('throw new Error("STORE_SESSION_SECRET must be set (at least 32 characters)")'));
+  // The CODE, not the prose: signing-secret.ts names the old fallback in a
+  // comment explaining why it is gone, and a check that cannot tell those
+  // apart is a check that punishes writing down the reason.
+  ok("no signing path reads the database key",
+     ![signing, session, token, courier].some((s) =>
+       s.includes("process.env.SUPABASE_SERVICE_ROLE_KEY")));
+  for (const [name, src] of [
+    ["the shopper's session", session],
+    ["the mobile app's token", token],
+    ["the courier's session", courier],
+  ]) {
+    ok(`${name} reads it through the shared reader`,
+       src.includes("signingSecret()") && !src.includes("function secret(): string"));
+  }
+  // The read paths catch, so without this a missing secret is silent: the site
+  // looks healthy while nobody can sign in and nothing says why.
+  ok("a missing secret says so in the log, once",
+     signing.includes("let announced = false;") && signing.includes("[signing]"));
+}
+
+// ---- an order is never lost over a cookie ----------------------------------
+// grantOrderView is awaited AFTER the order has been written, so anything that
+// throws there reports a failure for an order that exists and was paid for.
+{
+  const grant = session.slice(session.indexOf("export async function grantOrderView"));
+  const body = grant.slice(0, grant.indexOf("\n}"));
+  ok("granting the order view cannot fail the order", body.includes("} catch (e) {"));
+  ok("and it says so rather than failing silently", body.includes("[store-session]"));
+}
+
+// ---- the dead action is gone -----------------------------------------------
+// It had no callers, and an exported server action with no callers is a public
+// endpoint maintained for nobody; it wrote a birthday for any verified phone.
+ok("setCustomerBirthday is deleted, not merely guarded",
+   !/setCustomerBirthday/.test(store));
+ok("and nothing still calls it",
+   !fs.readdirSync(path.join(ROOT, "src/app/store"), { recursive: true })
+     .filter((f) => typeof f === "string" && /\.(ts|tsx)$/.test(f))
+     .some((f) => fs.readFileSync(path.join(ROOT, "src/app/store", f), "utf8").includes("setCustomerBirthday")));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
