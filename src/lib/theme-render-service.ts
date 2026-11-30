@@ -147,6 +147,28 @@ async function listAll(prefix: string): Promise<StoredFile[]> {
   }));
 }
 
+/**
+ * The URL to read one file's CURRENT bytes.
+ *
+ * purgeThemeBundle already drops the assembled bundle, so a code-editor save
+ * made the renderer rebuild from storage immediately - and it still served the
+ * old theme for the best part of an hour. The reason is one layer further
+ * down: files are uploaded with `cacheControl: 31536000` and fetched by their
+ * public URL, and `cache: "no-store"` governs Next's own cache, not the CDN in
+ * front of storage. The rebuild was fetching a year-old promise.
+ *
+ * A per-file token derived from its mtime makes the URL change whenever the
+ * file does, so the fetch cannot be answered from the edge with the previous
+ * bytes - and files that have NOT changed are still cached, which is the
+ * reason the long header is there.
+ */
+function versionedFileUrl(f: StoredFile): string {
+  const t = f.mtime ? Date.parse(f.mtime) : NaN;
+  if (!Number.isFinite(t)) return f.url;
+  const token = Math.floor(t / 1000).toString(36);
+  return f.url + (f.url.includes("?") ? "&" : "?") + "v=" + token;
+}
+
 /** A short cache-busting token for a theme's assets: the newest file mtime.
  *  Changes whenever any file is (re)uploaded or edited in place, so a 1-year
  *  immutable asset cache never serves a stale file after an edit. */
@@ -223,7 +245,7 @@ async function loadBundle(
     const entries = await Promise.all(
       textFiles.map(async (f) => {
         try {
-          const r = await fetch(f.url, { cache: "no-store" });
+          const r = await fetch(versionedFileUrl(f), { cache: "no-store" });
           return [rel(f.path), r.ok ? await r.text() : ""] as const;
         } catch {
           return [rel(f.path), ""] as const;

@@ -629,7 +629,12 @@ async function loadMenus(): Promise<MenuDef[]> {
         title: String(m.title ?? ""),
         items: toTree(rowsByMenu.get(String(m.id)) ?? [], null),
       }))
-      .filter((m) => m.handle && m.items.length > 0);
+      // An EMPTY menu is still a menu. Dropping it here made it an unknown
+      // handle downstream, and linklists then fell back to the main menu - so
+      // a footer with nothing in it rendered all 54 top-level links.
+      // linklists[handle].links.size == 0 is the correct answer to "what is in
+      // this empty menu".
+      .filter((m) => m.handle);
   } catch {
     return [];
   }

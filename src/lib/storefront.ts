@@ -10,3 +10,9 @@
  * the one that still said /store, and the shopper is the one who finds out.
  */
 export const STOREFRONT_HOME = "/shop";
+
+// The built-in page list lives in theme-links.ts, which imports nothing and
+// can therefore be unit-tested directly. Re-exported here so the places that
+// already say "@/lib/storefront" keep working.
+export { BUILTIN_PAGE_TITLES, BUILTIN_PAGE_PATHS } from "@/lib/theme-links";
+

@@ -1,6 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
 import { Liquid } from "liquidjs";
+import {
+  fromShopifyUri,
+  handleOf,
+  isBuiltinPagePath,
+  menuFor as pickMenu,
+} from "@/lib/theme-links";
 import type { Catalog, CollectionDrop, ProductDrop } from "@/lib/storefront-data";
 import {
   applyLinkOverrides,
@@ -104,6 +110,8 @@ const THEME_ASSET_RE = /^\/(assets|cdn|files|media|fonts|images|img|css|js|stati
 const STOREFRONT_RE =
   /^\/(collections|products|cart|search|checkout|account|pages|blogs|policies|apps|recommendations)(?:[/?#]|$)/i;
 
+
+
 /**
  * Make a theme-emitted URL work under our mount:
  *  - relative paths + /assets/… resolve against the theme's storage root
@@ -119,14 +127,19 @@ function withVersion(url: string, version: string): string {
 
 function makeUrlResolver(assetBase: string, mount: string, version = "") {
   return (raw: string): string => {
-    const u = raw.trim();
-    if (!u || EXTERNAL_RE.test(u)) return raw;
+    let u = raw.trim();
+    // A shopify:// pointer is ours to resolve, not an external URL.
+    const fromUri = fromShopifyUri(u);
+    if (fromUri) u = fromUri;
+    else if (!u || EXTERNAL_RE.test(u)) return raw;
     if (u.startsWith("/")) {
       if (THEME_ASSET_RE.test(u)) return withVersion(assetBase + u.slice(1), version);
-      if (mount && u.startsWith(`${mount}/`)) return raw;
-      if (u === "/") return mount ? `${mount}/` : raw;
+      if (mount && u.startsWith(`${mount}/`)) return u;
+      if (u === "/") return mount ? `${mount}/` : u;
       if (mount && STOREFRONT_RE.test(u)) return mount + u;
-      return raw;
+      // The platform's own pages, which a collection link already got right.
+      if (mount && isBuiltinPagePath(u)) return mount + u;
+      return fromUri ?? raw;
     }
     return withVersion(assetBase + u.replace(/^\.\//, ""), version);
   };
@@ -698,33 +711,52 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
 
   const menusByHandle: Record<string, unknown> = {};
   for (const def of catalog.menus ?? []) menusByHandle[def.handle] = toMenu(def);
+
+  // Only when a theme asks for it by name, or when there are no menus at all.
   const defaultMenu =
     menusByHandle["main-menu"] ?? Object.values(menusByHandle)[0] ?? fallbackMenu;
+  if (!menusByHandle["main-menu"]) menusByHandle["main-menu"] = defaultMenu;
 
-  // A theme may ask for any handle (`linklists[settings.menu]`); an unknown one
-  // resolves to the main menu rather than rendering nothing.
-  //
+  /**
+   * An empty menu, for a handle no menu has.
+   *
+   * This used to be the MAIN MENU, which is how a footer block asking for
+   * "footer" rendered all 54 top-level links. A fallback is the right instinct
+   * for a theme whose navigation would otherwise be blank on a fresh shop, and
+   * exactly the wrong one here: it turns "this menu does not exist" into "here
+   * is a different menu", and a theme that has its own fallback - as this one
+   * does - never gets the chance to use it.
+   */
+  const emptyMenu = toMenu({ handle: "", title: "", items: [] });
+
   // liquidjs reads properties with `ownPropertyOnly: true`, so it calls
   // hasOwnProperty BEFORE the `get` trap — without a matching
   // getOwnPropertyDescriptor trap the lookup returns undefined and the trap
   // never runs.
   const RESERVED = new Set(["toLiquid", "then", "toJSON", "toString"]);
+
   const linklists = new Proxy(menusByHandle, {
     get(target, prop: string | symbol) {
       if (typeof prop !== "string") return (target as any)[prop];
       if (prop in target) return (target as any)[prop];
       if (RESERVED.has(prop)) return undefined;
-      return defaultMenu;
+      // A key that stringified from a resolved menu object still finds it.
+      const h = handleOf(prop);
+      if (h && h in target) return (target as any)[h];
+      return emptyMenu;
     },
     has() {
       return true;
     },
     getOwnPropertyDescriptor(target, prop) {
       if (typeof prop === "string" && !(prop in target) && !RESERVED.has(prop))
-        return { configurable: true, enumerable: false, value: defaultMenu, writable: false };
+        return { configurable: true, enumerable: false, value: emptyMenu, writable: false };
       return Reflect.getOwnPropertyDescriptor(target, prop);
     },
   });
+
+  /** linklists[x] where x is a handle OR an already-resolved menu object. */
+  const menuFor = (key: unknown): unknown => pickMenu(menusByHandle, key, emptyMenu);
 
   /**
    * Shopify hands themes an OBJECT for `collection`, `product` and `link_list`
@@ -738,11 +770,17 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   ): Record<string, unknown> {
     // Printing a resolved object directly ({{ settings.x }}) must show its title
     // like Shopify — not the raw "[object Object]".
-    const labelObj = (o: unknown): void => {
+    const labelObj = (o: unknown, preferHandle = false): void => {
       if (o && typeof o === "object" && !Array.isArray(o)) {
         const r = o as Record<string, unknown>;
         if (!Object.prototype.hasOwnProperty.call(r, "toString")) {
-          const label = String(r.title ?? r.name ?? r.handle ?? "");
+          // A MENU stringifies to its handle, everything else to its title.
+          // The only place a menu setting is ever printed is as a
+          // linklists[...] key, and stringifying it to the title made that
+          // lookup miss - which is what rendered the main menu in the footer.
+          const label = preferHandle
+            ? String(r.handle ?? r.title ?? "")
+            : String(r.title ?? r.name ?? r.handle ?? "");
           Object.defineProperty(r, "toString", { value: () => label, enumerable: false, configurable: true });
         }
       }
@@ -758,7 +796,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       let resolved: unknown;
       if (type === "collection") resolved = collectionsByHandle[String(raw)] ?? null;
       else if (type === "product") resolved = allProducts[String(raw)] ?? null;
-      else if (type === "link_list") resolved = (linklists as any)[String(raw)] ?? null;
+      else if (type === "link_list") resolved = menuFor(raw);
       else if (type === "collection_list")
         resolved = (Array.isArray(raw) ? raw : [raw])
           .map((h) => collectionsByHandle[String(h)])
@@ -769,8 +807,8 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
           .filter(Boolean);
 
       if (resolved == null) continue;
-      if (Array.isArray(resolved)) resolved.forEach(labelObj);
-      else labelObj(resolved);
+      if (Array.isArray(resolved)) resolved.forEach((o) => labelObj(o));
+      else labelObj(resolved, type === "link_list");
       out = out ?? { ...values };
       out[id] = resolved;
     }

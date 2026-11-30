@@ -30,6 +30,8 @@
     "check:store-actions": "node scripts/check-store-actions.mjs",
     "check:gift-cards": "node scripts/check-gift-cards.mjs",
     "check:draft-orders": "node scripts/check-draft-orders.mjs",
+    "check:storefront-links": "node scripts/check-storefront-links.mjs",
+    "test:theme-links": "node scripts/test-theme-links.mjs",
     "test:migration": "node scripts/test-migration.mjs",
     "check:inline-edit": "node scripts/check-inline-edit.mjs",
     "check:dedupe": "node scripts/check-dedupe.mjs",
