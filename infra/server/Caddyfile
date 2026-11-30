@@ -19,7 +19,8 @@
 			fields {
 				request>headers>Apikey delete
 				request>headers>Authorization delete
-				request>headers>X-Store-Gate delete
+				# hash = first 4 bytes of SHA-256 only, to see who sends the gate (step 1.11), never the value
+				request>headers>X-Store-Gate hash
 				request>headers>Cookie delete
 			}
 		}

@@ -38,9 +38,12 @@ export function getServerSupabase(): SupabaseClient {
   }
 
   // DATABASE_GATE: a second secret the server's front door (Caddy) checks on /rest/v1, so the
-  // database API refuses anyone who has only the key. Sent only to the self-hosted database,
-  // and only when set; until Caddy checks it, sending it changes nothing.
-  const gate = process.env.DATABASE_API_URL ? process.env.DATABASE_GATE : undefined;
+  // database API refuses anyone who has only the key. Sent only when set, and never to a
+  // Supabase cloud address (the secret is for our own server). The Vercel copy reaches our server
+  // through NEXT_PUBLIC_SUPABASE_URL, so this must not depend on DATABASE_API_URL.
+  const host = new URL(url).hostname.toLowerCase();
+  const isSupabaseCloud = host.endsWith(".supabase.co") || host.endsWith(".supabase.in");
+  const gate = process.env.DATABASE_GATE && !isSupabaseCloud ? process.env.DATABASE_GATE : undefined;
   cached = createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
     ...(gate ? { global: { headers: { "X-Store-Gate": gate } } } : {}),
