@@ -12,6 +12,7 @@ import type { ReturnRequest } from "@/lib/returns";
 import { sendOrderInvoiceEmail } from "@/lib/order-invoice";
 import { isMailerReady } from "@/lib/mailer";
 import { phoneVariants } from "@/lib/phone";
+import { normalizeChannel, type Channel } from "@/lib/channel";
 import { queuePendingEntry } from "@/lib/accounting/post-order";
 import { isEditableEntry, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
 import { writeAudit, currentActor } from "@/lib/audit";
@@ -1310,6 +1311,101 @@ export async function sendOrderInvoice(orderNumber: string): Promise<ActionResul
       });
     }
     return { ok: true, data: { to: res.to } };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+// =============================================================================
+// Placed orders, read for the dashboard
+// =============================================================================
+export type PlacedOrder = {
+  id: string;
+  customer: string;
+  phone: string;
+  governorate: string;
+  total: number;
+  method: "cod";
+  lifecycle: "placed" | "confirmed" | "packed" | "shipped" | "completed" | "cancelled";
+  payment: "pending" | "authorized" | "paid" | "refunded";
+  fulfillment: "unfulfilled" | "assigned" | "out" | "delivered" | "returned";
+  date: string;
+  /**
+   * The full timestamp, where `date` is only the day. Two orders placed on the
+   * same day are indistinguishable by `date`, so anything that has to pick the
+   * latest one — the customers page reads the newest order's status — needs
+   * this rather than a tie it has to break by trusting the query's sort.
+   */
+  createdAt: string;
+  itemsCount: number;
+  /** Where it is going, for the list's destination column. */
+  city: string;
+  /** What came off the order, for the list's discount filter. */
+  discountAmount: number;
+  discountCode: string | null;
+  /** Which surface placed it. Every pre-channel order reads as the website. */
+  channel: Channel;
+  /** Free labels the merchant filed the order under. */
+  tags: string[];
+  /** Set when the order was archived (hidden from the default list). */
+  archivedAt: string | null;
+};
+
+// These two used to live in src/app/store/actions.ts, which put them in a
+// /store page's bundle - and Caddy exempts Next-Action posts to /store/* from
+// the dashboard password. listStoreOrders takes no arguments and returns every
+// order with its customer's name, phone and address, so it was a one-request
+// dump of the whole customer list to anyone who read the page bundle for its
+// action id. Nothing customer-facing ever called either of them.
+export async function listStoreOrders(): Promise<ActionResult<PlacedOrder[]>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const supabase = getServerSupabase();
+    const { data, error } = await supabase
+      .from("store_orders")
+      .select("*, store_order_items(id)")
+      .order("created_at", { ascending: false });
+    if (error) return { ok: false, error: error.message };
+    const rows = (data ?? []).map((r: Row): PlacedOrder => ({
+      id: String(r.order_number),
+      customer: String(r.customer_name ?? ""),
+      phone: String(r.phone ?? ""),
+      governorate: String(r.governorate ?? ""),
+      city: String(r.city ?? ""),
+      discountAmount: Number(r.discount_amount ?? 0),
+      discountCode: r.discount_code ? String(r.discount_code) : null,
+      total: Number(r.total ?? 0),
+      method: "cod",
+      lifecycle: (String(r.lifecycle ?? "placed") as PlacedOrder["lifecycle"]),
+      payment: (String(r.payment_status ?? "pending") as PlacedOrder["payment"]),
+      fulfillment: (String(r.fulfillment_status ?? "unfulfilled") as PlacedOrder["fulfillment"]),
+      date: String(r.created_at ?? "").slice(0, 10),
+      createdAt: String(r.created_at ?? ""),
+      itemsCount: Array.isArray(r.store_order_items) ? r.store_order_items.length : 0,
+      channel: normalizeChannel(r.channel),
+      tags: Array.isArray(r.tags) ? (r.tags as unknown[]).map(String).filter(Boolean) : [],
+      archivedAt: r.archived_at ? String(r.archived_at) : null,
+    }));
+    return { ok: true, data: rows };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** Lightweight storefront counts for social-proof UI. */
+export async function getStoreStats(): Promise<ActionResult<{ orders: number; customers: number }>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const supabase = getServerSupabase();
+    const { count: orders } = await supabase
+      .from("store_orders")
+      .select("*", { count: "exact", head: true });
+    const { count: customers } = await supabase
+      .from("store_customers")
+      .select("*", { count: "exact", head: true });
+    return { ok: true, data: { orders: orders ?? 0, customers: customers ?? 0 } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

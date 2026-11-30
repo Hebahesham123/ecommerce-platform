@@ -8,7 +8,7 @@ import {
   type Order,
   type PayMethod,
 } from "@/lib/data";
-import { listStoreOrders } from "../../store/actions";
+import { listStoreOrders } from "./actions";
 import {
   getOrderDetail,
   getOrderTimeline,
