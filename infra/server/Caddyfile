@@ -65,6 +65,15 @@
 
 	# supabase-js calls <url>/rest/v1/<table>; PostgREST expects /<table>.
 	handle_path /rest/v1/* {
+		# Security step 1.11: from the internet, the database API answers only callers that send
+		# the gate secret (the Vercel copy, via src/lib/supabase/server.ts) or the n8n server
+		# (srv1155688: its Supabase credential can't send custom headers). The server's own website
+		# uses http://caddy:8080 below and is not affected. Undo: delete the matcher and respond.
+		@no_gate_from_outside {
+			not header X-Store-Gate {$DATABASE_GATE}
+			not remote_ip 148.230.117.48
+		}
+		respond @no_gate_from_outside "Unauthorized" 401
 		reverse_proxy postgrest:3000
 	}
 
