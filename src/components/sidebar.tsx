@@ -16,6 +16,7 @@ import {
   IcSettings,
   IcDiscount,
   IcGift,
+  IcDraft,
   IcFile,
   IcTheme,
   IcChevron,
@@ -57,6 +58,7 @@ const groups: Group[] = [
     items: [
       { href: "/dashboard", key: "nav_overview", icon: IcOverview },
       { href: "/orders", key: "nav_orders", icon: IcOrders },
+      { href: "/draft-orders", key: "nav_draft_orders", icon: IcDraft },
       { href: "/returns", key: "nav_returns", icon: IcRefresh },
       { href: "/products", key: "nav_products", icon: IcProducts },
       { href: "/collections", key: "nav_collections", icon: IcCollection },
