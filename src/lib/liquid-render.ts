@@ -12,6 +12,7 @@ import {
   applyLinkOverrides,
   parseSectionSchema,
   scanLinks,
+  sectionHidden,
   sectionKey,
   themeSettingsData,
   globalSettingTypes,
@@ -1294,13 +1295,17 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     instance: any,
     scope = "layout",
   ): Promise<string> {
-    if (instance?.disabled) return "";
     const src = files[`sections/${type}.liquid`];
     if (!src) return `<!-- section "${type}" not found -->`;
     const sc = parseSectionSchema(src);
     const id = instance?.id || type;
     // Merchant overrides for this exact instance (see theme-schema.ts).
     const override = customization.sections[sectionKey(scope, String(id))] ?? {};
+    // Hidden or binned in the customizer, or shipped off by the theme author.
+    // Nothing is emitted at all - not an empty wrapper - because a theme's own
+    // CSS gives `.shopify-section` padding and borders, and an invisible
+    // section that still takes up a gap is not hidden, it is broken.
+    if (sectionHidden(override, instance?.disabled)) return "";
     const savedOrder: string[] =
       instance?.block_order ?? Object.keys(instance?.blocks ?? {});
     let blocks = savedOrder.map((bid) => {

@@ -9,7 +9,12 @@ import type {
   SettingDef,
   ThemeCustomization,
 } from "@/lib/theme-schema";
-import { EMPTY_CUSTOMIZATION, sectionKey } from "@/lib/theme-schema";
+import {
+  EMPTY_CUSTOMIZATION,
+  sectionHidden,
+  sectionKey,
+  sectionRemoved,
+} from "@/lib/theme-schema";
 import {
   loadCustomizer,
   saveCustomization,
@@ -26,10 +31,14 @@ import {
   IcChevron,
   IcCode,
   IcDesktop,
+  IcEye,
+  IcEyeOff,
   IcLink,
   IcMobile,
   IcRefresh,
   IcTheme,
+  IcTrash,
+  IcUndo,
 } from "@/components/icons";
 
 const ROUTES = [
@@ -191,6 +200,30 @@ export function Customizer({ themeId }: { themeId: string }) {
     });
     setDirty(true);
   }
+  /**
+   * The eye. Writes an explicit true/false rather than deleting the key,
+   * because "not set" means "whatever the theme said" — and a merchant who
+   * switches ON a section the theme ships disabled has made a decision that
+   * has to outlive a reload.
+   */
+  function setHidden(key: string, hidden: boolean) {
+    setDraft((d) => ({
+      ...d,
+      sections: { ...d.sections, [key]: { ...d.sections[key], hidden } },
+    }));
+    setDirty(true);
+  }
+  /**
+   * The bin. Everything the section had is kept beside the flag, so putting it
+   * back restores the settings she wrote, not the theme's defaults.
+   */
+  function setRemoved(key: string, removed: boolean) {
+    setDraft((d) => ({
+      ...d,
+      sections: { ...d.sections, [key]: { ...d.sections[key], removed } },
+    }));
+    setDirty(true);
+  }
   /** Overrides are identified by href + anchor text, matching the scan rows. */
   function setLinkOverride(from: string, to: string, label?: string) {
     setDraft((d) => {
@@ -229,22 +262,48 @@ export function Customizer({ themeId }: { themeId: string }) {
     return draft.sections[sec.key]?.settings?.[id] ?? sec.values[id];
   }
 
-  const editable = useMemo(
+  const isHidden = useCallback(
+    (sec: SectionDef) => sectionHidden(draft.sections[sec.key], sec.disabled),
+    [draft],
+  );
+  const isRemoved = useCallback(
+    (sec: SectionDef) => sectionRemoved(draft.sections[sec.key]),
+    [draft],
+  );
+
+  /**
+   * Every section on the page, not only the ones with settings to edit.
+   *
+   * The list used to hide a section that exposed nothing configurable, which
+   * was reasonable when the panel's only job was re-pointing links. It is not
+   * reasonable now: a section you cannot see in the list is a section you
+   * cannot hide or remove, and those are exactly the sections — a spacer, a
+   * ticker, a hardcoded banner — a merchant most often wants gone.
+   */
+  const live = useMemo(
+    () => (data?.map.sections ?? []).filter((s) => !isRemoved(s)),
+    [data, isRemoved],
+  );
+  const removed = useMemo(
+    () => (data?.map.sections ?? []).filter((s) => isRemoved(s)),
+    [data, isRemoved],
+  );
+
+  /** Only for the "this theme exposes nothing to point" notice at the bottom. */
+  const anyEditable = useMemo(
     () =>
-      (data?.map.sections ?? []).filter(
-        (s) => s.settings.length > 0 || s.blocks.some((b) => b.settings.length > 0),
-      ),
-    [data],
+      live.some((s) => s.settings.length > 0 || s.blocks.some((b) => b.settings.length > 0)),
+    [live],
   );
 
   const grouped = useMemo(() => {
     const m = new Map<string, SectionDef[]>();
-    for (const s of editable) {
+    for (const s of live) {
       if (!m.has(s.scope)) m.set(s.scope, []);
       m.get(s.scope)!.push(s);
     }
     return [...m.entries()];
-  }, [editable]);
+  }, [live]);
 
   if (error === "migration_missing")
     return (
@@ -372,10 +431,55 @@ export function Customizer({ themeId }: { themeId: string }) {
                           panelKey={sec.key}
                           highlighted={hovered === sec.key}
                           onHover={highlightInPreview}
+                          dimmed={isHidden(sec)}
                           codeHref={`/online-store/themes/${themeId}/code?path=${encodeURIComponent(
                             `sections/${sec.type}.liquid`,
                           )}`}
+                          actions={
+                            <>
+                              <IconButton
+                                onClick={() => setHidden(sec.key, !isHidden(sec))}
+                                title={
+                                  isHidden(sec)
+                                    ? ar
+                                      ? "إظهار القسم"
+                                      : "Show this section"
+                                    : ar
+                                      ? "إخفاء القسم"
+                                      : "Hide this section"
+                                }
+                              >
+                                {isHidden(sec) ? (
+                                  <IcEyeOff className="h-3.5 w-3.5" />
+                                ) : (
+                                  <IcEye className="h-3.5 w-3.5" />
+                                )}
+                              </IconButton>
+                              <IconButton
+                                danger
+                                onClick={() => setRemoved(sec.key, true)}
+                                title={ar ? "حذف القسم" : "Remove this section"}
+                              >
+                                <IcTrash className="h-3.5 w-3.5" />
+                              </IconButton>
+                            </>
+                          }
                         >
+                          {isHidden(sec) && (
+                            <p className="pt-2 text-xs text-ink-soft">
+                              {ar
+                                ? "مخفي — لا يظهر في المتجر."
+                                : "Hidden — shoppers do not see this section."}
+                            </p>
+                          )}
+                          {sec.settings.length === 0 &&
+                            !sec.blocks.some((b) => b.settings.length > 0) && (
+                              <p className="pt-2 text-xs text-ink-soft">
+                                {ar
+                                  ? "لا توجد إعدادات لهذا القسم. يمكن إخفاؤه أو حذفه أو تعديل كوده."
+                                  : "This section has no settings. You can hide it, remove it, or edit its code."}
+                              </p>
+                            )}
                           {sec.settings.map((s) => (
                             <FieldRow key={s.id} def={s} ar={ar}>
                               <Control
@@ -419,6 +523,41 @@ export function Customizer({ themeId }: { themeId: string }) {
                     </div>
                   </div>
                 ))}
+
+                {/*
+                  The bin. It exists because nothing here edits theme files:
+                  a removal is an override, so it stays undoable for as long
+                  as the merchant wants it to be — days after saving, not
+                  until the next click.
+                */}
+                {removed.length > 0 && (
+                  <div>
+                    <div className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-ink-soft">
+                      {ar ? `أقسام محذوفة (${removed.length})` : `Removed sections (${removed.length})`}
+                    </div>
+                    <div className="space-y-1.5">
+                      {removed.map((sec) => (
+                        <div
+                          key={sec.key}
+                          className="flex items-center gap-2 rounded-xl border border-dashed border-line px-3 py-2"
+                        >
+                          <span className="min-w-0 flex-1 truncate text-sm text-ink-muted line-through">
+                            {sec.name}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-ink-soft">
+                            {scopeLabel(sec.scope, ar)}
+                          </span>
+                          <IconButton
+                            onClick={() => setRemoved(sec.key, false)}
+                            title={ar ? "إرجاع القسم" : "Put this section back"}
+                          >
+                            <IcUndo className="h-3.5 w-3.5" />
+                          </IconButton>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Hardcoded links found on the previewed page */}
                 <div>
@@ -481,7 +620,7 @@ export function Customizer({ themeId }: { themeId: string }) {
                   </Group>
                 </div>
 
-                {editable.length === 0 && (
+                {!anyEditable && (
                   <div className="rounded-xl border border-line bg-surface-page p-3 text-xs text-ink-soft">
                     <IcTheme className="mb-1 h-4 w-4" />
                     {ar
@@ -722,6 +861,8 @@ function Group({
   highlighted,
   onHover,
   codeHref,
+  actions,
+  dimmed,
   children,
 }: {
   id: string;
@@ -736,6 +877,10 @@ function Group({
   onHover?: (key: string | null) => void;
   /** Opens this section's Liquid source in the code editor. */
   codeHref?: string;
+  /** Row controls that are not the disclosure: the eye, the bin. */
+  actions?: React.ReactNode;
+  /** Hidden from the storefront — the row says so without hiding itself. */
+  dimmed?: boolean;
   children: React.ReactNode;
 }) {
   const expanded = openState[id] ?? Boolean(defaultOpen);
@@ -758,11 +903,18 @@ function Group({
               expanded ? "rotate-90" : ""
             } rtl:-scale-x-100`}
           />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{title}</span>
+          <span
+            className={`min-w-0 flex-1 truncate text-sm font-medium ${
+              dimmed ? "text-ink-soft" : "text-ink"
+            }`}
+          >
+            {title}
+          </span>
           {subtitle && (
             <span className="shrink-0 font-mono text-[10px] text-ink-soft">{subtitle}</span>
           )}
         </button>
+        {actions}
         {codeHref && (
           <a
             href={codeHref}
@@ -775,6 +927,38 @@ function Group({
       </div>
       {expanded && <div className="border-t border-line px-3 pb-2">{children}</div>}
     </div>
+  );
+}
+
+/**
+ * A square control in a section's header row.
+ *
+ * Always drawn, never revealed on hover: this panel is used on a tablet beside
+ * the shop counter, where there is no hover to reveal anything with.
+ */
+function IconButton({
+  onClick,
+  title,
+  danger,
+  children,
+}: {
+  onClick: () => void;
+  title: string;
+  danger?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-label={title}
+      className={`shrink-0 rounded-lg px-1.5 py-1 text-ink-soft hover:bg-surface-hover ${
+        danger ? "hover:text-rose-600" : "hover:text-ink"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 

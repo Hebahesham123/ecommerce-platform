@@ -247,6 +247,13 @@ export const IcEye = (p: P) => (
     <circle cx="12" cy="12" r="3" />
   </svg>
 );
+export const IcEyeOff = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M10.6 6.2A9.9 9.9 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.9M6.5 7.6C3.8 9.2 2 12 2 12s3.5 6 10 6a9.9 9.9 0 0 0 4.1-.9" />
+    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+    <path d="M3 3l18 18" />
+  </svg>
+);
 export const IcEdit = (p: P) => (
   <svg {...base(p)}>
     <path d="M12 20h9" />

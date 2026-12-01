@@ -54,6 +54,12 @@ export type SectionDef = {
   settings: SettingDef[];
   values: Record<string, unknown>;
   blocks: BlockDef[];
+  /**
+   * The THEME's own `"disabled": true` in the template JSON — the author
+   * shipped this section switched off. It is the starting position the eye
+   * toggles away from, not the answer: see `sectionHidden`.
+   */
+  disabled: boolean;
 };
 
 export type ThemeMap = {
@@ -67,7 +73,47 @@ export type ThemeMap = {
 export type SectionOverride = {
   settings?: Record<string, unknown>;
   blocks?: Record<string, Record<string, unknown>>;
+  /**
+   * Shopify's eye: off the storefront, still in the customizer.
+   *
+   * Three-valued on purpose. `undefined` means "whatever the theme said",
+   * which is how a section the author shipped with `"disabled": true` stays
+   * off without the merchant having touched it — and `false` is how she turns
+   * such a section back on. A plain boolean could not tell "she hid it" from
+   * "she has not decided", and the theme's own choice would win forever.
+   */
+  hidden?: boolean;
+  /**
+   * Shopify's bin: out of the page and out of the list.
+   *
+   * Recorded as an override rather than carried out, because the customizer
+   * never writes theme files — the code editor does. So a removal here is a
+   * decision the merchant can take back, from the "Removed" list, long after
+   * saving. Shopify cannot do that, and the difference is in her favour.
+   */
+  removed?: boolean;
 };
+
+/**
+ * Is this section off the storefront?
+ *
+ * The one place the precedence lives, called by the renderer and by the
+ * customizer, so the preview can never disagree with the switch that produced
+ * it. Removed implies hidden: a section in the bin does not render, whatever
+ * the eye says about it.
+ */
+export function sectionHidden(
+  override: SectionOverride | undefined,
+  themeDisabled?: boolean,
+): boolean {
+  if (override?.removed) return true;
+  return override?.hidden ?? Boolean(themeDisabled);
+}
+
+/** Is this section in the bin — gone from the page and from the section list? */
+export function sectionRemoved(override: SectionOverride | undefined): boolean {
+  return Boolean(override?.removed);
+}
 
 export type LinkOverride = { from: string; to: string; label?: string };
 
@@ -407,6 +453,7 @@ export function buildThemeMap(
       settings: schema.settings,
       values,
       blocks: blocks.filter((b) => b.settings.length > 0 || b.type),
+      disabled: Boolean(inst.disabled),
     });
   }
 
