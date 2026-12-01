@@ -9,7 +9,12 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
+// Line endings normalised on the way in. Git is configured to check these
+// files out with CRLF on Windows, and several assertions below match across a
+// line break - so without this the check passes or fails depending on which
+// machine cloned the repo, which is worse than not having it.
+const read = (p) =>
+  fs.readFileSync(path.join(ROOT, p), "utf8").split("\r\n").join("\n");
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => {
