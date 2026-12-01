@@ -26,6 +26,7 @@ import { ExclusiveOffers } from "./exclusive-offers";
 import { JourneyView } from "@/components/journey-view";
 import type { Journey } from "@/lib/analytics-reports";
 import { customerJourneyAction } from "../../analytics/report-actions";
+import { channelLabel } from "@/lib/channel";
 
 /**
  * One customer: who she is, what she looks at, what she left in her basket.
@@ -49,11 +50,19 @@ function whatsappHref(phone: string) {
   return `https://wa.me/${digits.startsWith("20") ? digits : "2" + digits.replace(/^0/, "")}`;
 }
 
-const CHANNEL: Record<string, { en: string; ar: string }> = {
-  web: { en: "Website", ar: "الموقع" },
-  shop: { en: "Shop theme", ar: "المتجر" },
-  app: { en: "App", ar: "التطبيق" },
-};
+/**
+ * Where a tracked event happened.
+ *
+ * A third copy of the web/app label table used to live here, which is how it
+ * came to be the one that had never heard of WhatsApp. Only "shop" — the
+ * Liquid storefront, a browsing surface no order channel names — is local now;
+ * every real channel comes from the one table in @/lib/channel.
+ */
+function surfaceLabel(v: unknown, ar: boolean): string {
+  const key = String(v ?? "").trim().toLowerCase();
+  if (key === "shop") return ar ? "المتجر" : "Shop theme";
+  return channelLabel(key, ar ? "ar" : "en");
+}
 
 function describe(e: TimelineItem, ar: boolean): { icon: React.ReactNode; tone: string; text: string } {
   const what = e.productName ?? "";
@@ -185,7 +194,7 @@ export default function CustomerPage({ params }: { params: Promise<{ phone: stri
             value={data.lastSeen ? ago(data.lastSeen, ar) : ar ? "لم تُرَ بعد" : "Not seen yet"}
             sub={
               data.devices.length
-                ? data.devices.map((d) => (ar ? CHANNEL[d.channel]?.ar : CHANNEL[d.channel]?.en) ?? d.channel).filter((v, i, a) => a.indexOf(v) === i).join(" · ")
+                ? data.devices.map((d) => surfaceLabel(d.channel, ar)).filter((v, i, a) => a.indexOf(v) === i).join(" · ")
                 : undefined
             }
             accent="amber"
@@ -316,7 +325,7 @@ export default function CustomerPage({ params }: { params: Promise<{ phone: stri
                             )}
                           </div>
                           <div className="text-xs text-ink-soft">
-                            {ago(e.at, ar)} · {(ar ? CHANNEL[e.channel]?.ar : CHANNEL[e.channel]?.en) ?? e.channel}
+                            {ago(e.at, ar)} · {surfaceLabel(e.channel, ar)}
                           </div>
                         </div>
                       </div>

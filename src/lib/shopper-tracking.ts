@@ -2,6 +2,7 @@ import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { normalizePhone } from "@/lib/phone";
 import { recordSessionStep } from "@/lib/analytics";
+import type { Channel } from "@/lib/channel";
 
 /**
  * What each shopper does, tied to her once she is known.
@@ -15,7 +16,22 @@ import { recordSessionStep } from "@/lib/analytics";
  * its own failures.
  */
 
-export type ShopperChannel = "web" | "app" | "shop";
+/**
+ * Where the activity happened.
+ *
+ * Browsing surfaces first — "shop" is the Liquid storefront at /shop, which no
+ * order channel has a name for because nobody orders "from a theme". The order
+ * channels are here too, for the one event that can arrive without any
+ * browsing at all: an order a member of staff completed from a draft. Recording
+ * that as "web" put "Website" on the customer's activity line under an order
+ * she placed on WhatsApp, which is the same false story the order timeline was
+ * telling.
+ *
+ * The column is free text (0053), so widening this costs no migration — and
+ * the analytics functions compare it for equality, so a WhatsApp event simply
+ * does not count towards web or app sessions, which is correct.
+ */
+export type ShopperChannel = Channel | "shop";
 
 export const SHOPPER_EVENT_TYPES = [
   "product_view",

@@ -34,3 +34,43 @@ const DERIVED = /^(placed|pay|ful)-/;
 export function isEditableEntry(id: string): boolean {
   return id.length > 0 && !DERIVED.test(id);
 }
+
+/**
+ * The first line of an order's timeline — who brought it into being.
+ *
+ * For a web or app order that is the customer, and "<name> placed this order"
+ * is the plain truth. For an order completed from a draft it is false twice
+ * over: she never opened the shop, and a month later nobody reading the
+ * timeline can tell this order from a self-service one. That matters beyond
+ * tidiness — it is the record consulted when a customer disputes an order she
+ * does not remember making, and it was answering that question wrongly.
+ *
+ * So a manual order names the draft it was built from and the member of staff
+ * who completed it, and says "staff" in as many words. Until staff sign-ins
+ * exist (security plan 3.3) the actor is the shared dashboard login, which can
+ * perfectly well be a person's first name and read as the customer's — the
+ * suffix is what stops that, and it can come out when real accounts arrive.
+ *
+ * Pure, and exported from here rather than written inline in the action, so a
+ * test can hold it to all four cases without a database.
+ */
+export function placedMessage(o: {
+  customerName?: string | null;
+  /** The order carries a draft_order_id: staff built it, a shopper did not. */
+  manual?: boolean;
+  draftNumber?: string | null;
+  actor?: string | null;
+}): string {
+  if (!o.manual) {
+    return `${(o.customerName ?? "").trim() || "Customer"} placed this order`;
+  }
+  // The draft cannot normally be missing - store_orders.draft_order_id is a
+  // restricting foreign key, so a completed draft cannot be deleted. If it
+  // somehow is, the line still must not claim the customer placed the order.
+  const draft = (o.draftNumber ?? "").trim();
+  const who = (o.actor ?? "").trim();
+  return (
+    `Created${draft ? ` from draft ${draft}` : ""}` +
+    ` by ${who ? `${who} (staff)` : "staff"}`
+  );
+}

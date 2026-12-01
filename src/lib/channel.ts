@@ -41,9 +41,23 @@ export function normalizeChannel(v: unknown): Channel {
   return (CHANNELS as string[]).includes(s) ? (s as Channel) : "web";
 }
 
-/** Label for display, falling back to the raw value for a future channel. */
+/**
+ * Label for display — for every channel the shop records, not just the two it
+ * started with.
+ *
+ * This used to answer "web" and "app" and hand back the raw value for anything
+ * else, which was harmless while those were the only two. With draft orders
+ * there are six, and a screen that did its own two-way app-or-everything-else
+ * test printed "Online Store" on a WhatsApp order: not a missing answer but a
+ * confident wrong one, on the screen a merchant uses to decide who to message.
+ *
+ * A channel this build has never heard of still falls back to its raw value.
+ * `store_orders.channel` is free text precisely so a seventh surface (a kiosk,
+ * a marketplace) needs no migration to start reporting, and a label table that
+ * quietly renamed it to "Website" would hide it instead.
+ */
 export function channelLabel(v: unknown, lang: "ar" | "en"): string {
-  const s = String(v ?? "web").trim().toLowerCase();
-  if (s === "web" || s === "app") return CHANNEL_LABELS[s][lang];
-  return s;
+  const key = String(v ?? "").trim().toLowerCase() || "web";
+  const known = (CHANNEL_LABELS as Record<string, { ar: string; en: string } | undefined>)[key];
+  return known ? known[lang] : key;
 }

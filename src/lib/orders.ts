@@ -566,7 +566,11 @@ export async function placeOrderCore(
     await recordShopperOrder({
       visitorId: shopperVisitor,
       phone: ph,
-      channel: opts.channel === "app" ? "app" : "web",
+      // Her own channel, not narrowed to web-or-app: this event is what the
+      // customer's activity timeline reads, and an order taken on WhatsApp
+      // showing as "Website" there reads as the customer having ordered it
+      // herself.
+      channel: opts.channel,
       orderNumber,
       total,
       itemCount: payload.items.reduce((n, i) => n + i.quantity, 0),
