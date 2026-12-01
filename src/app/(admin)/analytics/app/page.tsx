@@ -15,9 +15,13 @@ async function ordersByChannel(): Promise<{ app: number; web: number }> {
       .gte("created_at", since)
       .limit(5000);
     const live = (data ?? []).filter((o) => String(o.lifecycle ?? "") !== "cancelled");
+    // "web" means web, not "everything that is not the app". This card compares
+    // two self-service surfaces, and counting the manual channels as website
+    // orders would credit the website for every sale made on WhatsApp — the
+    // card's whole job is to say whether the app is earning its place.
     return {
       app: live.filter((o) => String(o.channel ?? "web") === "app").length,
-      web: live.filter((o) => String(o.channel ?? "web") !== "app").length,
+      web: live.filter((o) => String(o.channel ?? "web") === "web").length,
     };
   } catch {
     return { app: 0, web: 0 };

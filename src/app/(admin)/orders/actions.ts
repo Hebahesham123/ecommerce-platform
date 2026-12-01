@@ -14,7 +14,7 @@ import { isMailerReady } from "@/lib/mailer";
 import { phoneVariants } from "@/lib/phone";
 import { normalizeChannel, type Channel } from "@/lib/channel";
 import { queuePendingEntry } from "@/lib/accounting/post-order";
-import { isEditableEntry, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
+import { isEditableEntry, placedMessage, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
 import { writeAudit, currentActor } from "@/lib/audit";
 import { maskedChange } from "@/lib/mask";
 import { requireAdmin } from "@/lib/admin-guard";
@@ -499,19 +499,55 @@ export async function getOrderTimeline(orderNumber: string): Promise<ActionResul
     const order = loaded.order;
     const orderId = s(order.id);
 
-    const [{ data: payments }, { data: fulfillments }, { data: events }] = await Promise.all([
+    const [{ data: payments }, { data: fulfillments }, { data: events }, { data: draftLink }] = await Promise.all([
       supabase.from("order_payments").select("*").eq("order_id", orderId),
       supabase.from("order_fulfillments").select("*, order_fulfillment_items(*)").eq("order_id", orderId),
       supabase.from("order_events").select("*").eq("order_id", orderId),
+      // Asked for on its own, and allowed to come back empty: an install that
+      // has not applied 0076 yet has no draft_order_id column, and an order's
+      // history is not worth an error screen over a line about its origin.
+      // Embedded through the foreign key so the draft's number arrives with it.
+      supabase
+        .from("store_orders")
+        .select("draft_order_id, draft_orders(draft_number)")
+        .eq("id", orderId)
+        .maybeSingle(),
     ]);
+
+    const link = (draftLink as Row | null) ?? {};
+    const draftId = s(link.draft_order_id);
+    const draftNumber = s((link.draft_orders as Row | null)?.draft_number);
+
+    // Who completed it. The database writes this inside the order's own
+    // transaction (0076), so it is read back rather than guessed - and reading
+    // it means orders completed before this line existed, #33 among them, get
+    // the right story too instead of only the next ones.
+    let completedBy = "";
+    if (draftId) {
+      const { data: audit } = await supabase
+        .from("admin_audit")
+        .select("actor")
+        .eq("action", "draft.complete")
+        .eq("subject", s(order.order_number) || orderNumber)
+        .order("at", { ascending: true })
+        .limit(1);
+      completedBy = s(((audit ?? []) as Row[])[0]?.actor);
+    }
 
     const entries: TimelineEntry[] = [];
 
     entries.push({
       id: `placed-${orderId}`,
       type: "placed",
-      actor: "system",
-      message: `${s(order.customer_name) || "Customer"} placed this order`,
+      // A manual order was an act of staff, and the timeline's own actor field
+      // is the honest place to say so.
+      actor: draftId ? "staff" : "system",
+      message: placedMessage({
+        customerName: s(order.customer_name),
+        manual: Boolean(draftId),
+        draftNumber,
+        actor: completedBy,
+      }),
       createdAt: s(order.created_at),
     });
 

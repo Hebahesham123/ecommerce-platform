@@ -68,7 +68,17 @@ ok("PostgREST is told to reload", /notify pgrst/.test(code));
 ok("it is server-only", /^import "server-only";/m.test(ts));
 ok("a failed write is logged loudly", /console\.error\(\s*"\[audit\]/.test(ts));
 ok("AUDIT_ENFORCE can make it fail closed", /AUDIT_ENFORCE/.test(ts));
-ok("the actor comes from the header, not the caller", /x-admin-user/.test(ts));
+// This used to look for the header in audit.ts and has been failing since
+// requireAdmin() landed, which moved the one read of it into admin-guard.ts.
+// The rule has not changed - the actor still comes from the header and never
+// from the caller - so the check now follows the delegation instead of the
+// file the string used to be in.
+ok("the actor is never passed in by the caller",
+   /export async function currentActor\(\): Promise<string \| null> \{\s*\n\s*const who = await adminUser\(\);/.test(ts));
+ok("…it comes from the guard every admin action is authorised against",
+   /import \{ adminUser \} from "@\/lib\/admin-guard";/.test(ts));
+ok("…and that guard reads the header Caddy overwrites",
+   /x-admin-user/.test(fs.readFileSync(path.join(ROOT, "src/lib/admin-guard.ts"), "utf8")));
 
 // ---- 0066: the money and its audit row are one transaction ----------------
 // The ordering is the whole fix. Written after the change, a failed audit

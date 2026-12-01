@@ -41,6 +41,7 @@ import { packingSlipHtml } from "@/lib/packing-slip";
 import { createPaymobCheckout } from "../payments/actions";
 import { getShipmentForOrder, assignOrderToCourier, confirmCourierReport, listCouriers, updateShipmentFees, setShipmentPayments } from "../couriers/actions";
 import { SHIPMENT_STATUS, COLLECTION_METHODS, collectionMethodLabel, type Shipment, type Courier } from "@/lib/courier";
+import { channelLabel } from "@/lib/channel";
 import { Modal, Field, fieldClass } from "@/components/modal";
 import {
   paymentMeta,
@@ -143,7 +144,12 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
           </div>
           {d && (
             <p className="mt-1 text-xs text-ink-soft">
-              {fmt(d.createdAt)} · {d.channel === "app" ? (ar ? "التطبيق" : "App") : (ar ? "المتجر" : "Online Store")}
+              {/*
+                This line was a two-way choice between the app and the website
+                and nothing else, so every order taken on WhatsApp claimed to
+                have come from the website. One label table now, all six.
+              */}
+              {fmt(d.createdAt)} · {channelLabel(d.channel, ar ? "ar" : "en")}
             </p>
           )}
         </div>

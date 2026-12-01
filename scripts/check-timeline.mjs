@@ -22,7 +22,7 @@ function load(rel) {
   return import("data:text/javascript;base64," + Buffer.from(js, "utf8").toString("base64"));
 }
 
-const { isEditableEntry } = await load("src/lib/order-timeline.ts");
+const { isEditableEntry, placedMessage } = await load("src/lib/order-timeline.ts");
 
 let pass = 0;
 let fail = 0;
@@ -83,6 +83,55 @@ ok("the screen gates the pencil on the same switch",
 ok("both sides import it from one place",
    /TIMELINE_EDITING_ENABLED } from "@\/lib\/order-timeline"/.test(actionsSrc)
    && /TIMELINE_EDITING_ENABLED } from "@\/lib\/order-timeline"/.test(uiSrc));
+
+// ---- who brought the order into being --------------------------------------
+// Order #33 was typed in by staff from a WhatsApp conversation and its first
+// timeline line read "mariam placed this order". That is the line read back
+// when a customer disputes an order she does not remember making, so it has to
+// say staff built it, and from which draft.
+const line = (o) => placedMessage(o);
+
+ok("a web order still reads as the customer's own",
+   line({ customerName: "Mariam" }) === "Mariam placed this order");
+ok("an order with no name on it still reads",
+   line({}) === "Customer placed this order");
+ok("a blank name is not printed as a blank",
+   line({ customerName: "   " }) === "Customer placed this order");
+
+const manual = line({ customerName: "Mariam", manual: true, draftNumber: "D-3", actor: "mariam" });
+ok("a manual order names the draft", manual.includes("D-3"));
+ok("…and who completed it", manual.includes("mariam"));
+ok("…and says staff out loud, because until 3.3 the actor is a shared login",
+   manual.includes("(staff)"));
+// The whole point: it must not read as the customer having ordered herself,
+// even when the dashboard login happens to be her own first name.
+ok("it never claims the customer placed it", !/placed this order/.test(manual));
+ok("the exact line", manual === "Created from draft D-3 by mariam (staff)");
+
+ok("an unknown actor is still staff, not the customer",
+   line({ customerName: "Mariam", manual: true, draftNumber: "D-3" })
+     === "Created from draft D-3 by staff");
+ok("and a draft that somehow cannot be read does not undo the rest",
+   line({ customerName: "Mariam", manual: true, actor: "mariam" })
+     === "Created by mariam (staff)");
+
+// ---- the action uses it, rather than writing the line itself ----------------
+ok("getOrderTimeline builds the first line through placedMessage",
+   /message: placedMessage\(\{/.test(timeline));
+ok("and no longer hard-codes the customer as the one who placed it",
+   !/placed this order`/.test(timeline));
+ok("manual is decided by the order's draft_order_id, not by anything passed in",
+   /manual: Boolean\(draftId\)/.test(timeline));
+ok("the draft's number is read through the foreign key",
+   /draft_order_id, draft_orders\(draft_number\)/.test(timeline));
+ok("the actor is read from the audit row the database wrote in the transaction",
+   /\.eq\("action", "draft\.complete"\)/.test(timeline));
+ok("a manual order's entry is attributed to staff",
+   /actor: draftId \? "staff" : "system"/.test(timeline));
+// That lookup must not be able to break an ordinary order's timeline on an
+// install where 0076 has not been applied yet.
+ok("the draft lookup is its own query, so a missing column cannot fail the page",
+   /\.from\("store_orders"\)\s*\n\s*\.select\("draft_order_id/.test(timeline));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

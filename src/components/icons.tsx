@@ -106,6 +106,18 @@ export const IcChat = (p: P) => (
     <path d="M9 11h6M9 14h4" />
   </svg>
 );
+export const IcInstagram = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="3" y="3" width="18" height="18" rx="5" />
+    <circle cx="12" cy="12" r="4" />
+    <path d="M17.2 6.8h.01" />
+  </svg>
+);
+export const IcPhone = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M5 3h3l1.8 4.3-2.1 1.3a10.5 10.5 0 0 0 5.4 5.4l1.3-2.1L18.7 14v3a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 3 5.2 2 2 0 0 1 5 3Z" />
+  </svg>
+);
 export const IcStar = (p: P) => (
   <svg {...base(p)}>
     <path d="m12 3 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8-4.2-4.1 5.9-.9L12 3Z" />

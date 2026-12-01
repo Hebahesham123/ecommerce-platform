@@ -9,6 +9,7 @@ import { CHART, useIsDark } from "@/lib/chart-theme";
 import type { Breakdowns, ClickRow, CohortRow, Live, Overview, PageTimeRow, ProductRow, SearchRow, SellThroughRow, Slice } from "@/lib/analytics-reports";
 import { breakdownsAction, clicksAction, cohortsAction, liveAction, overviewAction, pageTimeAction, productsAction, searchesAction, sellThroughAction } from "./report-actions";
 import { duration } from "@/components/journey-view";
+import { channelLabel } from "@/lib/channel";
 
 /**
  * Analytics: the shop's figures the way a shop owner reads them — what sold,
@@ -785,7 +786,11 @@ export default function AnalyticsOverviewPage() {
           empty={noData}
           format={money}
           rows={(parts?.salesBy.channel ?? []).map((r) => ({
-            label: r.key === "app" ? (ar ? "التطبيق" : "App") : ar ? "الموقع" : "Website",
+            // The breakdown groups by whatever is in store_orders.channel, so
+            // it has always had a WhatsApp row once drafts existed — this label
+            // was calling it "Website" and folding the revenue into the wrong
+            // line of the one report that answers "where do sales come from".
+            label: channelLabel(r.key, ar ? "ar" : "en"),
             value: r.sales,
             note: `${count(r.orders)} ${ar ? "طلب" : "orders"}`,
           }))}
