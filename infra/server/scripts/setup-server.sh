@@ -57,8 +57,6 @@ echo "== Firewall =="
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow OpenSSH
-# Garnet cache port. Note: Docker opens published ports itself, so this rule is for clarity.
-ufw allow 6380/tcp
 # HTTPS for the database API in direct mode (no own domain yet). Not needed with the Cloudflare Tunnel.
 ufw allow 80/tcp
 ufw allow 443/tcp
