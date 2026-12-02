@@ -1,12 +1,11 @@
-# Store database server: PostgreSQL + PostgREST + Caddy + Cloudflare Tunnel (+ Garnet cache).
+# Store database server: PostgreSQL + PostgREST + Caddy + Cloudflare Tunnel.
 # Lives in /opt/store on the dedicated server. Secrets come from /opt/store/.env (see .env.example).
 #
 #   docker compose up -d                    # database stack
-#   docker compose --profile cache up -d    # same, plus the Garnet cache
 #
 # Postgres is reachable on 127.0.0.1 only (for admin over SSH). PostgREST is reachable only through
 # Caddy: directly on 80/443 (no own domain yet) or through the Cloudflare Tunnel (with a domain).
-# Garnet publishes 6380 when its profile is on.
+# Security 2.7a: the unused Garnet cache (and its public port 6380) was removed.
 
 services:
   postgres:
@@ -141,31 +140,6 @@ services:
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
-
-  garnet:
-    profiles: ["cache"]
-    image: ghcr.io/microsoft/garnet:latest
-    restart: unless-stopped
-    ports:
-      - "6380:6379"
-    volumes:
-      - ./certs:/certs:ro
-    # Confirm flag names on first run with:  docker run --rm ghcr.io/microsoft/garnet --help
-    command:
-      - --port
-      - "6379"
-      - --auth
-      - Password
-      - --password
-      - ${GARNET_PASSWORD}
-      - --tls
-      - --cert-file-name
-      - /certs/garnet.pfx
-      - --cert-password
-      - ${GARNET_CERT_PASSWORD}
-      # 2 GB is plenty for a store's cache on a 16 GB server. Raise it on a bigger server.
-      - --memory
-      - 2g
 
 volumes:
   pgdata:
