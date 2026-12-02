@@ -42,6 +42,7 @@ import { createPaymobCheckout } from "../payments/actions";
 import { getShipmentForOrder, assignOrderToCourier, confirmCourierReport, listCouriers, updateShipmentFees, setShipmentPayments } from "../couriers/actions";
 import { SHIPMENT_STATUS, COLLECTION_METHODS, collectionMethodLabel, type Shipment, type Courier } from "@/lib/courier";
 import { channelLabel } from "@/lib/channel";
+import { appendNote } from "@/lib/order-note";
 import { Modal, Field, fieldClass } from "@/components/modal";
 import {
   paymentMeta,
@@ -555,6 +556,9 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
               ar={ar}
               initial={d?.adminNote ?? ""}
               onLogged={(e) => setTimeline((prev) => [e, ...prev])}
+              onSaved={(note) =>
+                setD((prev) => (prev ? { ...prev, adminNote: note || null } : prev))
+              }
             />
           </div>
 
@@ -814,75 +818,123 @@ function RiskBar({ risk, ar }: { risk: "low" | "medium" | "high"; ar: boolean })
 
 // ---- Notes card -------------------------------------------------------------
 /**
- * The order's note: written once, then read-only.
+ * The order's note: added to as often as the order needs, never rewritten.
  *
- * The pencil disappears after the first save, but that is only the signpost —
- * saveAdminNote refuses the change regardless of what the screen offers. For
- * anything that needs correcting later there is the timeline, which keeps
- * both wordings.
+ * The box only ever takes the NEW line. What is already on the order is shown
+ * above it and is not editable here, which is both the rule saveAdminNote
+ * enforces and the only honest way to draw it — a textarea pre-filled with
+ * text you are not allowed to change is a trap.
+ *
+ * Every state this can be in says so out loud. It used to fail silently: the
+ * error was rendered in the branch that is hidden while you are typing, so a
+ * refused save looked exactly like a save that did nothing.
  */
-function NotesCard({ orderNumber, ar, initial, onLogged }: {
-  orderNumber: string; ar: boolean; initial: string; onLogged: (e: TimelineEntry) => void;
+function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
+  orderNumber: string;
+  ar: boolean;
+  initial: string;
+  onLogged: (e: TimelineEntry) => void;
+  /** Hand the saved text back so the page stops showing the old note. */
+  onSaved: (note: string) => void;
 }) {
-  const [note, setNote] = useState(initial);
+  const [addition, setAddition] = useState("");
   const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { setNote(initial); }, [initial]);
 
-  // What the server has, not what is typed: that is what decides the lock.
-  const locked = initial.trim().length > 0;
+  const existing = initial.trim();
+  // Append-only, so a new line goes under what is there, never over it. The
+  // same function the action checks against, so the box cannot build a value
+  // the server would then refuse.
+  const next = appendNote(existing, addition);
+
+  function cancel() {
+    setAddition("");
+    setErr(null);
+    setEditing(false);
+  }
 
   async function save() {
+    if (!addition.trim() || busy) return;
     setErr(null);
-    const res = await saveAdminNote(orderNumber, note);
+    setBusy(true);
+    const res = await saveAdminNote(orderNumber, next);
+    setBusy(false);
     if (!res.ok) { setErr(orderErrorText(res.error, ar)); return; }
     // The save records the change on the timeline; show it straight away
     // rather than making the merchant reload to see what they just did.
     if (res.data) onLogged(res.data);
+    // And tell the page, or `initial` keeps the stale text and the next
+    // addition is appended to a note that is one line out of date.
+    onSaved(next);
+    setAddition("");
     setEditing(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
   }
+
   return (
     <div className="rounded-2xl border border-line bg-surface px-4 py-3">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-sm font-semibold text-ink">{ar ? "ملاحظة" : "Note"}</span>
-        {!editing && !locked && (
+        {!editing && (
           <button
             onClick={() => setEditing(true)}
-            title={ar ? "إضافة ملاحظة" : "Add a note"}
-            aria-label={ar ? "إضافة ملاحظة" : "Add a note"}
+            title={existing ? (ar ? "إضافة سطر" : "Add to the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
+            aria-label={existing ? (ar ? "إضافة سطر" : "Add to the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
             className="text-ink-soft hover:text-ink"
           >
-            <IcEdit className="h-4 w-4" />
+            {existing ? <IcPlus className="h-4 w-4" /> : <IcEdit className="h-4 w-4" />}
           </button>
         )}
       </div>
-      {editing ? (
-        <div>
-          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600" />
-          <div className="mt-2 flex justify-end gap-2">
-            <button onClick={() => { setNote(initial); setEditing(false); }} className="btn-outline h-8 px-3 text-xs">{ar ? "إلغاء" : "Cancel"}</button>
-            <button onClick={save} className="btn-primary h-8 px-3 text-xs">{ar ? "حفظ" : "Save"}</button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <p className="whitespace-pre-wrap text-sm text-ink-muted" dir="auto">
-            {note || (ar ? "لا توجد ملاحظة بعد." : "No note yet.")}
-            {saved && <span className="ms-2 text-emerald-600">✓</span>}
-          </p>
-          {locked && (
+
+      <p className="whitespace-pre-wrap text-sm text-ink-muted" dir="auto">
+        {existing || (ar ? "لا توجد ملاحظة بعد." : "No note yet.")}
+        {saved && <span className="ms-2 text-emerald-600">✓</span>}
+      </p>
+
+      {editing && (
+        <div className="mt-2">
+          <textarea
+            value={addition}
+            onChange={(e) => setAddition(e.target.value)}
+            rows={3}
+            autoFocus
+            dir="auto"
+            placeholder={
+              existing
+                ? ar ? "أضيفي سطراً جديداً…" : "Add another line…"
+                : ar ? "اكتبي ملاحظة…" : "Write a note…"
+            }
+            className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600"
+          />
+          {existing && (
             <p className="mt-1 text-xs text-ink-soft">
               {ar
-                ? "تُكتب مرة واحدة. للإضافة لاحقاً استخدمي تعليقاً على المخطط الزمني."
-                : "Written once. Use a timeline comment to add anything later."}
+                ? "يُضاف تحت ما سبق. ما كُتب من قبل لا يُعدَّل ولا يُحذف."
+                : "Added under what is already there. Nothing already written is changed or removed."}
             </p>
           )}
           {err && <p className="mt-1 text-xs text-rose-600">{err}</p>}
-        </>
+          <div className="mt-2 flex justify-end gap-2">
+            <button onClick={cancel} className="btn-outline h-8 px-3 text-xs">
+              {ar ? "إلغاء" : "Cancel"}
+            </button>
+            <button
+              onClick={save}
+              disabled={busy || !addition.trim()}
+              className="btn-primary h-8 px-3 text-xs disabled:opacity-50"
+            >
+              {busy ? "…" : ar ? "حفظ" : "Save"}
+            </button>
+          </div>
+        </div>
       )}
+
+      {/* A refusal that arrives after the box has closed still has to land. */}
+      {!editing && err && <p className="mt-1 text-xs text-rose-600">{err}</p>}
     </div>
   );
 }

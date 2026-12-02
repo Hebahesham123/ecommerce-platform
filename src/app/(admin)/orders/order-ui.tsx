@@ -80,8 +80,8 @@ export function orderErrorText(code: string, ar: boolean): string {
     empty_comment: { ar: "اكتبي نصاً أولاً.", en: "Write something first." },
     entry_not_found: { ar: "لم يعد هذا السطر موجوداً.", en: "That entry is no longer there." },
     note_locked: {
-      ar: "الملاحظة تُكتب مرة واحدة ولا تُعدَّل بعدها. اكتبي تعليقاً على المخطط الزمني بدلاً من ذلك.",
-      en: "A note is written once and can't be changed afterwards — add a timeline comment instead.",
+      ar: "يمكن الإضافة إلى الملاحظة فقط. ما كُتب من قبل لا يُعدَّل ولا يُحذف — أضيفي سطراً جديداً.",
+      en: "A note can only be added to. What is already written can't be changed or removed — add a new line instead.",
     },
     name_required: { ar: "الاسم مطلوب.", en: "A name is required." },
     phone_required: { ar: "رقم الهاتف مطلوب.", en: "A phone number is required." },
