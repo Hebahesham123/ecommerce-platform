@@ -9,6 +9,7 @@ import {
   type FileKind,
 } from "@/lib/content";
 import { requireAdmin } from "@/lib/admin-guard";
+import { fetchPublicUrl } from "@/lib/safe-fetch";
 
 const BUCKET = "files";
 
@@ -141,10 +142,13 @@ export async function addFromUrl(
     "file";
 
   try {
-    const res = await fetch(url, { redirect: "follow" });
-    if (res.ok) {
-      const mime = res.headers.get("content-type")?.split(";")[0] || null;
-      const buf = new Uint8Array(await res.arrayBuffer());
+    // Security 2.3: never reach inside the server (internal services, private addresses),
+    // at most 25 MB, 20 s. An address that isn't allowed is refused, not saved as a link.
+    const got = await fetchPublicUrl(url);
+    if (!got.ok && got.error === "url_not_allowed") return { ok: false, error: "url_not_allowed" };
+    if (got.ok) {
+      const mime = got.contentType || null;
+      const buf = got.bytes;
       const safe = sanitize(guessName.includes(".") ? guessName : `${guessName}`);
       const path = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safe}`;
       const { error: upErr } = await storage.upload(BUCKET, path, buf, {

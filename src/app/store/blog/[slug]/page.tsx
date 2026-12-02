@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { getPublishedPost } from "@/lib/blog";
 import { readSeoSettings } from "@/lib/seo-settings";
+import { jsonForScript, safeBlogHtml } from "@/lib/safe-html";
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +65,7 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
 
   return (
     <article dir={ar ? "rtl" : "ltr"} className="py-8">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonForScript(jsonLd) }} />
 
       <div className="mx-auto max-w-2xl">
         <Link href="/store/blog" className="text-sm text-ink-muted hover:text-ink">
@@ -101,7 +102,7 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
         {post.body ? (
           <div
             className="prose prose-neutral mt-8 max-w-none text-[16px] leading-relaxed text-ink [&_a]:text-brand-700 [&_a]:underline [&_blockquote]:border-s-4 [&_blockquote]:border-line [&_blockquote]:ps-4 [&_blockquote]:text-ink-muted [&_h2]:mt-8 [&_h2]:font-serif [&_h2]:text-2xl [&_h2]:font-semibold [&_h3]:mt-6 [&_h3]:text-xl [&_h3]:font-semibold [&_img]:my-6 [&_img]:rounded-xl [&_li]:my-1 [&_ol]:ps-6 [&_ol]:list-decimal [&_p]:my-4 [&_ul]:ps-6 [&_ul]:list-disc"
-            dangerouslySetInnerHTML={{ __html: post.body }}
+            dangerouslySetInnerHTML={{ __html: safeBlogHtml(post.body) }}
           />
         ) : post.excerpt ? (
           <p className="mt-8 text-[16px] leading-relaxed text-ink">{post.excerpt}</p>
