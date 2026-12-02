@@ -1,5 +1,6 @@
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { bodyOf, channelOf, fail, int, ok, str, viewerOf } from "@/lib/api/http";
+import { limited } from "@/lib/api/limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -87,6 +88,8 @@ const rating = (v: unknown): number | null => {
  * else, so that is a bonus rather than a requirement.
  */
 export async function POST(request: Request) {
+  const tooMany = await limited("review", viewerOf(request));
+  if (tooMany) return tooMany;
   if (!isSupabaseConfigured()) return fail("not_configured", 503);
 
   const body = await bodyOf(request);

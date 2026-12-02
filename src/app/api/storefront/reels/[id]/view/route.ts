@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { viewReplay } from "@/lib/live-service";
 import { fail, ok } from "@/lib/api/http";
+import { limited } from "@/lib/api/limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,6 +13,8 @@ export const dynamic = "force-dynamic";
  * same viewer on the same reel is counted once per half hour.
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const tooMany = await limited("reel");
+  if (tooMany) return tooMany;
   const { id } = await ctx.params;
   let viewer = (req.headers.get("x-visitor") ?? "").trim().slice(0, 64);
   if (!viewer) {

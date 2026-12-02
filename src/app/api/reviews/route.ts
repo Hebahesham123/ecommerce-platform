@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getSessionPhone } from "@/lib/store-session";
+import { limited } from "@/lib/api/limit";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,8 @@ const text = (v: unknown, max: number): string | null => {
 };
 
 export async function POST(request: Request) {
+  const tooMany = await limited("review");
+  if (tooMany) return tooMany;
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ ok: false, error: "not_configured" }, { status: 503 });
   }

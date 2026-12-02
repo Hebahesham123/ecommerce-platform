@@ -1,6 +1,7 @@
 import { getActiveNudge, recordNudgeEvent } from "@/lib/nudge-service";
 import type { NudgeEventType } from "@/lib/nudge";
 import { fail, ok } from "@/lib/api/http";
+import { limited } from "@/lib/api/limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +34,8 @@ const text = (v: unknown): string | null => (typeof v === "string" && v ? v : nu
  * fails to close.
  */
 export async function POST(request: Request) {
+  const tooMany = await limited("nudge");
+  if (tooMany) return tooMany;
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const type = String(body.type ?? "");

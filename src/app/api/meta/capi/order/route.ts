@@ -40,6 +40,18 @@ type OrderRow = {
 export async function POST(req: Request) {
   // 1) Shared-secret gate (set META_CAPI_WEBHOOK_SECRET + matching webhook header).
   const secret = process.env.META_CAPI_WEBHOOK_SECRET;
+  if (!secret) {
+    // Security step 2.8b: until the secret is set (senders first: the n8n flow must send
+    // x-webhook-secret), log who calls, so the real caller is known before it is required.
+    console.log(
+      "[capi-gate] call without a configured secret",
+      JSON.stringify({
+        ip: (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "-",
+        ua: (req.headers.get("user-agent") ?? "-").slice(0, 80),
+        hasHeader: Boolean(req.headers.get("x-webhook-secret")),
+      }),
+    );
+  }
   if (secret) {
     const got =
       req.headers.get("x-webhook-secret") ||

@@ -1,4 +1,5 @@
 "use server";
+import { allowed } from "@/lib/api/limit";
 
 import { getSessionPhone } from "@/lib/store-session";
 import {
@@ -33,7 +34,9 @@ export async function listReturnableOrders(): Promise<ActionResult<ReturnableOrd
 export async function submitReturnRequest(
   payload: SubmitPayload,
 ): Promise<ActionResult<{ reference: string }>> {
-  return submitReturnRequestFor(await getSessionPhone(), payload, "web");
+  const phone = await getSessionPhone();
+  if (!(await allowed("return", phone))) return { ok: false, error: "too_many_requests" };
+  return submitReturnRequestFor(phone, payload, "web");
 }
 
 export async function listMyRequests(): Promise<ActionResult<ReturnRequest[]>> {
