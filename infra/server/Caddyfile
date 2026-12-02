@@ -105,6 +105,16 @@
 		request_header -Authorization
 		reverse_proxy files:8333
 		header ?Cache-Control "public, max-age=86400"
+		# Security 2.7e: an uploaded file can never run as a page on our address. The browser
+		# must trust the stored type (nosniff); a file opened directly runs no script (CSP
+		# sandbox); anything that isn't plain media is downloaded, not shown (an .html or .svg
+		# upload still works inside <img>, but opening its link doesn't render it).
+		header {
+			X-Content-Type-Options nosniff
+			Content-Security-Policy "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'"
+		}
+		@not_plain_media not path_regexp (?i)\.(jpe?g|png|gif|webp|avif|mp4|webm|mov|m4v|mp3|ico|woff2?|ttf|otf|css|js)$
+		header @not_plain_media Content-Disposition attachment
 	}
 
 	# For uptime monitoring.
