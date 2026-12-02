@@ -1,4 +1,5 @@
 "use server";
+import { allowed } from "@/lib/api/limit";
 
 import { getSessionPhone } from "@/lib/store-session";
 import { submitGeneralRequestFor } from "@/lib/requests-service";
@@ -17,5 +18,7 @@ export type { RequestAttachment } from "@/lib/requests-service";
 export async function submitGeneralRequest(
   form: FormData,
 ): Promise<ActionResult<{ reference: string }>> {
-  return submitGeneralRequestFor(await getSessionPhone(), form, "web");
+  const phone = await getSessionPhone();
+  if (!(await allowed("request", phone))) return { ok: false, error: "too_many_requests" };
+  return submitGeneralRequestFor(phone, form, "web");
 }

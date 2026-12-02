@@ -1,5 +1,6 @@
 import { submitGeneralRequestFor } from "@/lib/requests-service";
 import { channelOf, fail, fromResult, viewerOf } from "@/lib/api/http";
+import { limited } from "@/lib/api/limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +16,8 @@ export const dynamic = "force-dynamic";
  * number rather than whatever was typed in the form.
  */
 export async function POST(request: Request) {
+  const tooMany = await limited("request", viewerOf(request));
+  if (tooMany) return tooMany;
   let form: FormData;
   try {
     form = await request.formData();

@@ -1,4 +1,5 @@
 import { handleBeacon } from "@/lib/shopper-beacon";
+import { limited } from "@/lib/api/limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +12,8 @@ export const dynamic = "force-dynamic";
  * error.
  */
 export async function POST(request: Request) {
+  const tooMany = await limited("track");
+  if (tooMany) return tooMany;
   await handleBeacon(request, "web");
   return new Response(null, { status: 204 });
 }

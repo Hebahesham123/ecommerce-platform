@@ -1,5 +1,6 @@
 import { recordPageLeave, recordSessionHit, recordSiteEvent, sourceOf, type Channel, type Platform } from "@/lib/analytics";
 import { attribute, deviceOf, geoOf, TRACKED_PARAMS } from "@/lib/analytics-attribution";
+import { limited } from "@/lib/api/limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,6 +27,8 @@ export const dynamic = "force-dynamic";
 const ok = () => new Response(null, { status: 204 });
 
 export async function POST(request: Request) {
+  const tooMany = await limited("track");
+  if (tooMany) return tooMany;
   try {
     const body = (await request.json()) as Record<string, unknown>;
     const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");

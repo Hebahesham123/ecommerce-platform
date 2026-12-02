@@ -4,6 +4,7 @@ import {
   type SubmitPayload,
 } from "@/lib/returns-service";
 import { bodyOf, channelOf, fail, fromResult, int, ok, str, viewerOf } from "@/lib/api/http";
+import { limited } from "@/lib/api/limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,6 +39,8 @@ function lines(v: unknown, key: "orderItemId" | "itemId"): { id: string; quantit
  * exchange. This route only decides who is asking and from which channel.
  */
 export async function POST(request: Request) {
+  const tooMany = await limited("return", viewerOf(request));
+  if (tooMany) return tooMany;
   const viewer = viewerOf(request);
   if (!viewer) return fail("not_signed_in", 401);
 
