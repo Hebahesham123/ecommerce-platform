@@ -5,6 +5,22 @@
 #   DB_API_HOST unset                    Tunnel: plain port 80 inside Docker; Cloudflare Tunnel
 #                                        handles HTTPS. (Once the store has a domain on Cloudflare.)
 {$DB_API_HOST::80} {
+	# Security step 2.4: browser security headers on every page. Enforced: HTTPS only (HSTS,
+	# a short max-age first; raise to 31536000 once stable), nosniff, referrer and feature limits,
+	# and only our own pages may frame ours (the Pages hub frames /app-preview). The full CSP is
+	# REPORT-ONLY: it blocks nothing, browsers report what it would block to /api/csp-report.
+	# /media/* sets its own stricter CSP below; /rest/v1 is not a page.
+	@pages not path /media/* /rest/v1/*
+	header @pages {
+		Strict-Transport-Security "max-age=300"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), geolocation=(), usb=(), payment=(self)"
+		Content-Security-Policy "frame-ancestors 'self'"
+		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https: wss:; media-src 'self' blob: https:; frame-src 'self' https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https:; frame-ancestors 'self'; report-uri /api/csp-report"
+		-Server
+	}
+
 	# Security step 1.8: record who calls the database API from outside, so every caller can be
 	# made to send the gate header before Caddy starts requiring it (1.10, 1.11). Only /rest/v1
 	# requests are logged; the key headers are removed from the log.
