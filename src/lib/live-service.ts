@@ -923,7 +923,8 @@ export async function createRecordingUpload(
     const path = `lives/${liveId}/${Date.now()}.${safe}`;
     const contentType = safe === "mp4" ? "video/mp4" : "video/webm";
     // A recording never changes, so it may be cached for as long as the CDN will keep it.
-    const opts = { contentType, cacheControl: "31536000" };
+    // Security 2.3: the signed link is good for 15 minutes (the upload starts right away).
+    const opts = { contentType, cacheControl: "31536000", expiresInSeconds: 900 };
 
     // The proper bucket, or the old one if the migration has not been run yet.
     // A missing bucket should cost the host a smaller replay, not the replay.

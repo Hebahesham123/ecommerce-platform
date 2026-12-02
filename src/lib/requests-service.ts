@@ -5,6 +5,7 @@ import * as storage from "@/lib/storage";
 import { normalizePhone } from "@/lib/phone";
 import type { ActionResult } from "@/lib/orders";
 import { normalizeChannel, type Channel } from "@/lib/channel";
+import { sniffMedia } from "@/lib/file-sniff";
 
 /**
  * The "something else" branch of the Requests page.
@@ -79,16 +80,19 @@ export async function submitGeneralRequestFor(
       .slice(0, MAX_FILES);
 
     for (const file of files) {
-      const isImage = file.type.startsWith("image/");
-      const isVideo = file.type.startsWith("video/");
-      // Anything that isn't obviously a photo or a clip is dropped rather than
-      // stored — this bucket is public.
-      if (!isImage && !isVideo) continue;
       if (file.size > MAX_FILE_BYTES) continue;
+      // Anything that isn't really a photo or a clip is dropped rather than
+      // stored — this bucket is public. Decided from the file's own first bytes
+      // (security step 2.3), not the type the sender declared, and stored with
+      // the type found there.
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const real = sniffMedia(bytes);
+      if (!real) continue;
+      const isImage = real.kind === "image";
 
       const path = `requests/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${sanitize(file.name)}`;
-      const { error: upErr } = await storage.upload(BUCKET, path, new Uint8Array(await file.arrayBuffer()), {
-        contentType: file.type || "application/octet-stream",
+      const { error: upErr } = await storage.upload(BUCKET, path, bytes, {
+        contentType: real.mime,
         upsert: false,
       });
       // A failed upload must not lose the request itself — the words matter

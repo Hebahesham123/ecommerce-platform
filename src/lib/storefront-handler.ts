@@ -1396,7 +1396,17 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     const fd = await req.formData().catch(() => null);
     const code = String(fd?.get("locale_code") ?? fd?.get("locale") ?? "").toLowerCase();
     const loc = code.startsWith("ar") ? "ar" : "en";
-    const back = String(fd?.get("return_to") ?? req.headers.get("referer") ?? `${mount}/`);
+    const wanted = String(fd?.get("return_to") ?? req.headers.get("referer") ?? `${mount}/`);
+    // Only back to a page of this site (security 2.3): an absolute or "//host" address would
+    // make this an open redirect to any website. Compared by host, because behind the proxy
+    // the request itself may say http while the page said https.
+    let back = `${mount}/`;
+    try {
+      const u = new URL(wanted, req.url);
+      if (u.host === new URL(req.url).host) back = `${u.pathname}${u.search}${u.hash}`;
+    } catch {
+      /* keep the shop home */
+    }
     return new Response(null, {
       status: 303,
       headers: { Location: back, "Set-Cookie": `sf_locale=${loc}; Path=/; Max-Age=31536000; SameSite=Lax` },
