@@ -48,15 +48,15 @@ export async function POST(req: Request) {
     .filter(Boolean);
 
   const supabase = getServerSupabase();
-  type Mapping = { special_reference: string; order_number: string; status: string };
+  type Mapping = { special_reference: string; order_number: string; status: string; amount: number | string | null };
   let mapping: Mapping | null = null;
   if (candidates.length) {
-    const bySpecial = await supabase.from("paymob_payments").select("special_reference,order_number,status").in("special_reference", candidates).maybeSingle();
+    const bySpecial = await supabase.from("paymob_payments").select("special_reference,order_number,status,amount").in("special_reference", candidates).maybeSingle();
     mapping = (bySpecial.data as unknown as Mapping | null) ?? null;
     if (!mapping) {
       const byOrder = await supabase
         .from("paymob_payments")
-        .select("special_reference,order_number,status")
+        .select("special_reference,order_number,status,amount")
         .in("order_number", candidates)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -73,22 +73,41 @@ export async function POST(req: Request) {
 
   if (mapping.status === "paid") return NextResponse.json({ ok: true, note: "already_recorded" });
 
+  // Security 2.2: only Egyptian pounds are expected. Anything else is not recorded as money in.
+  const currency = s(obj.currency).toUpperCase();
+  if (success && !isRefund && currency && currency !== "EGP") {
+    console.error("[paymob] refusing a payment in an unexpected currency", JSON.stringify({ order: mapping.order_number, currency, txnId }));
+    await supabase.from("paymob_payments").update({ status: "failed", transaction_id: txnId, updated_at: new Date().toISOString() }).eq("special_reference", mapping.special_reference).neq("status", "paid");
+    return NextResponse.json({ ok: true, note: "unexpected_currency" });
+  }
+
   if (success && !isRefund) {
-    const { error } = await supabase.rpc("order_record_payment", {
+    // The amount actually paid is what gets recorded (the order then shows paid only if it covers
+    // the total). A difference from what we asked Paymob for is logged for the team.
+    const expected = Number(mapping.amount);
+    if (Number.isFinite(expected) && expected > 0 && Math.abs(expected - amount) > 0.009) {
+      console.error("[paymob] paid amount differs from the amount requested", JSON.stringify({ order: mapping.order_number, expected, amount, txnId }));
+    }
+    // The transaction id is the idempotency token: Paymob retries and sends more than one callback,
+    // and order_record_payment (which locks the order row) records a repeated token only once.
+    const { data: rec, error } = await supabase.rpc("order_record_payment", {
       p_order_number: mapping.order_number,
       p_kind: "payment",
       p_amount: amount,
       p_method: "card",
       p_reference: txnId,
       p_note: "Paymob card payment",
+      p_token: txnId ? `paymob:${txnId}` : null,
     });
-    if (!error) {
+    const repeated = Boolean((rec as { repeated?: boolean } | null)?.repeated);
+    if (!error && !repeated) {
       await supabase.from("paymob_payments").update({ status: "paid", transaction_id: txnId, updated_at: new Date().toISOString() }).eq("special_reference", mapping.special_reference);
       // Card payment is cash in — queue it for the accountant to confirm into the books.
       await queuePendingEntry({ source: "paymob", method: "visa", amount, orderNumber: mapping.order_number, note: "دفع بالبطاقة (باي موب)" });
     }
   } else {
-    await supabase.from("paymob_payments").update({ status: "failed", transaction_id: txnId, updated_at: new Date().toISOString() }).eq("special_reference", mapping.special_reference);
+    // Never turn a payment that was already recorded as paid back into failed.
+    await supabase.from("paymob_payments").update({ status: "failed", transaction_id: txnId, updated_at: new Date().toISOString() }).eq("special_reference", mapping.special_reference).neq("status", "paid");
   }
 
   return NextResponse.json({ ok: true });

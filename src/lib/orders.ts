@@ -2,7 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { slotLabel, isBirthday } from "@/lib/offers";
-import { normalizePhone } from "@/lib/phone";
+import { normalizePhone, phoneVariants } from "@/lib/phone";
 import {
   redeemDiscount,
   validateDiscount,
@@ -378,6 +378,33 @@ export async function placeOrderCore(
     // transaction, which locks each item's levels and rolls the whole order
     // back if any line is short — so an app buyer and a web buyer contend for
     // the last unit properly instead of both getting it.
+    // Security 2.2: claim the coupon use BEFORE the order is written. discount_claim locks the
+    // code's row, so orders at the same moment can't all slip under its limit, and a
+    // once-per-customer code can't be used twice by one phone. Given back below if the order
+    // fails. If the function isn't installed yet (migration 0077), the old count-after is used.
+    const isCampaign = Boolean(discountCode && discount > 0 && verdict?.ok && verdict.source === "table");
+    let claimed = false;
+    if (isCampaign) {
+      const { data: claim, error: claimErr } = await supabase.rpc("discount_claim", {
+        p_code: discountCode,
+        p_phone: ph,
+        p_phones: phoneVariants(ph),
+      });
+      if (!claimErr) {
+        if (claim === "usage_limit") return { ok: false, error: "usage_limit" };
+        if (claim === "already_used") return { ok: false, error: "already_used" };
+        claimed = claim === "ok";
+      }
+    }
+    const release = async () => {
+      if (!claimed) return;
+      try {
+        await supabase.rpc("discount_release", { p_code: discountCode, p_phone: ph });
+      } catch {
+        /* best effort */
+      }
+    };
+
     const { data: placed, error: rpcErr } = await supabase.rpc("place_store_order", {
       // The number is the shop's to give, not this process's to invent. It is
       // handed out inside the same transaction that reserves the stock, so it
@@ -408,6 +435,7 @@ export async function placeOrderCore(
       })),
     });
     if (rpcErr) {
+      await release();
       if ((rpcErr.message || "").includes("insufficient_stock")) {
         return { ok: false, error: "out_of_stock" };
       }
@@ -428,7 +456,10 @@ export async function placeOrderCore(
     const orderNumber = String(
       (placed as { order_number?: string } | null)?.order_number ?? "",
     );
-    if (!orderNumber) return { ok: false, error: "migration_missing" };
+    if (!orderNumber) {
+      await release();
+      return { ok: false, error: "migration_missing" };
+    }
 
     // Channel and discount are stamped after the fact so the stock function's
     // signature stays the one thing that never changes.
@@ -460,8 +491,9 @@ export async function placeOrderCore(
     // Redeeming draws down a campaign's budget, so it only applies to a
     // campaign. A manual order has no verdict and no code, so this is skipped
     // for it rather than being special-cased.
-    if (discountCode && discount > 0 && verdict?.ok && verdict.source === "table") {
-      await redeemDiscount(discountCode);
+    if (isCampaign) {
+      // Already counted by discount_claim above; only the old path counts it now.
+      if (!claimed) await redeemDiscount(discountCode);
       // A Society reward carries the same code as the discount it minted, and
       // the checkout now offers her rewards directly - so one that has been
       // spent has to be marked spent, or it keeps being offered on every later
