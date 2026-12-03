@@ -24,6 +24,7 @@ async function load(rel) {
 // Write both modules side by side in a temp dir so the relative import works.
 const tmp = path.join(ROOT, "node_modules", ".cache", "slip-check");
 fs.mkdirSync(tmp, { recursive: true });
+fs.writeFileSync(path.join(tmp, "discount.mjs"), await load("src/lib/discount.ts"));
 fs.writeFileSync(path.join(tmp, "order-edit.mjs"), await load("src/lib/order-edit.ts"));
 fs.writeFileSync(path.join(tmp, "packing-slip.mjs"), await load("src/lib/packing-slip.ts"));
 const { packingSlipHtml } = await import(pathToFileURL(path.join(tmp, "packing-slip.mjs")).href);

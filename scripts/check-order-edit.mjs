@@ -7,20 +7,28 @@
 // have to share: the fee carry-over, the discount cap, and the rounding.
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import ts from "typescript";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+// order-edit.ts imports @/lib/discount, which a data: URL cannot resolve,
+// so the modules are written side by side and the alias rewritten to point
+// at its neighbour. The same approach check:slip already uses.
 async function load(rel) {
-  const src = fs.readFileSync(path.join(ROOT, rel), "utf8");
-  const js = ts.transpileModule(src, {
+  const src = fs
+    .readFileSync(path.join(ROOT, rel), "utf8")
+    .replace(/from\s+"@\/lib\/([a-z0-9-]+)"/g, (_m, name) => `from "./${name}.mjs"`);
+  return ts.transpileModule(src, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  return import("data:text/javascript;base64," + Buffer.from(js, "utf8").toString("base64"));
 }
 
-const { feesIn, editedTotals } = await load("src/lib/order-edit.ts");
+const tmp = path.join(ROOT, "node_modules", ".cache", "order-edit-check");
+fs.mkdirSync(tmp, { recursive: true });
+fs.writeFileSync(path.join(tmp, "discount.mjs"), await load("src/lib/discount.ts"));
+fs.writeFileSync(path.join(tmp, "order-edit.mjs"), await load("src/lib/order-edit.ts"));
+const { feesIn, editedTotals, discountLabel } = await import(pathToFileURL(path.join(tmp, "order-edit.mjs")).href);
 
 let pass = 0, fail = 0;
 const ok = (name, got, want) => {
@@ -123,8 +131,6 @@ ok(
 // A coupon writes its code onto the order, so an amount with no code is money
 // taken off by hand. Telling those apart is the whole point: before this, a
 // manual reduction and a coupon whose code had gone missing looked identical.
-const { discountLabel } = await load("src/lib/order-edit.ts");
-
 ok("no discount, nothing to say", discountLabel({ discountAmount: 0, discountCode: null }), null);
 ok("a coupon is named by its code",
    discountLabel({ discountAmount: 150, discountCode: "EID10" }), "EID10");
