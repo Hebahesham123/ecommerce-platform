@@ -15,6 +15,7 @@ import { phoneVariants } from "@/lib/phone";
 import { normalizeChannel, type Channel } from "@/lib/channel";
 import { queuePendingEntry } from "@/lib/accounting/post-order";
 import { isEditableEntry, placedMessage, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
+import { noteChange } from "@/lib/order-note";
 import { writeAudit, currentActor } from "@/lib/audit";
 import { maskedChange } from "@/lib/mask";
 import { requireAdmin } from "@/lib/admin-guard";
@@ -1061,14 +1062,24 @@ export async function updateOrderTags(orderNumber: string, tags: string[]): Prom
 /**
  * Save the order's staff note, and record it on the timeline.
  *
- * Written once, then locked: a note is a record of what was agreed with a
- * customer, and a record that can be rewritten afterwards is not much of a
- * record. Once the order carries one, this refuses every further save —
- * including a save that would only clear it.
+ * Append-only. Everything already written has to still be there, character
+ * for character, at the start of what is being saved — so a note can be added
+ * to as often as the order needs, and never rewritten or cleared.
  *
- * The refusal lives here rather than in the screen that hides the pencil. A
- * server action is a POST endpoint whose id travels in the public page
- * bundle, so a button that is not drawn is not a rule.
+ * It used to be written ONCE, which protected the record at the cost of the
+ * thing a note is for: an order picks up a second instruction, and there was
+ * nowhere to put it. Appending protects the same thing. A note is the record
+ * of what was agreed with a customer, and a record that can be rewritten
+ * afterwards is not much of a record — but adding to it is not rewriting it.
+ *
+ * Correcting a wording is still refused, deliberately: until staff sign-ins
+ * exist (security plan 3.3) an edit would be anonymous, which is the same
+ * reason TIMELINE_EDITING_ENABLED is off. Write the correction as a further
+ * line; both readings stay visible.
+ *
+ * The refusal lives here rather than in the screen. A server action is a POST
+ * endpoint whose id travels in the public page bundle, so a button that is
+ * not drawn is not a rule.
  *
  * Returns the timeline entry it wrote so the screen can show it without
  * reloading, or null when nothing changed.
@@ -1086,21 +1097,22 @@ export async function saveAdminNote(
     if (!loaded.ok) return { ok: false, error: loaded.error };
     const before = s(loaded.order.admin_note).trim();
 
-    // Locked once written. Saving the identical text is allowed through as a
-    // no-op below, so a double-click on the first save is not an error.
-    if (before && after !== before) return { ok: false, error: "note_locked" };
+    // One rule, shared with the screen that draws the box (see order-note.ts).
+    const change = noteChange(before, after);
+    if (change === "rewrites") return { ok: false, error: "note_locked" };
 
     const { error } = await supabase
       .from("store_orders")
       .update({ admin_note: after || null })
       .eq("order_number", orderNumber);
     if (error) return { ok: false, error: missing(error) ? "migration_missing" : error.message };
-    if (after === before) return { ok: true, data: null };
+    if (change === "unchanged") return { ok: true, data: null };
 
-    const message = !before ? "Note added" : !after ? "Note removed" : "Note edited";
+    // Only one transition is reachable now that nothing can be rewritten or
+    // cleared: text was added. The entry still carries both wordings, so the
+    // timeline shows which part of the note is the new part.
+    const message = before ? "Note added to" : "Note added";
     try {
-      // The column keeps only the latest text, so both wordings are kept here.
-      // A note that is written and then deleted is still readable afterwards.
       const { data } = await supabase
         .from("order_events")
         .insert({
