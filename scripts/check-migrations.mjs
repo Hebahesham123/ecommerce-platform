@@ -91,5 +91,38 @@ for (const f of recent) {
      runner.includes('const probe = path.join(FIXTURES, "probe.sql");'));
 }
 
+// ---- the production verifier stays in step with 0077 ----------------------
+// scripts/verify-0077-on-production.sql is run by hand against the live
+// database to prove the discount-claim lock-down is still on, because a
+// restore throws REVOKEs away and nothing fails loudly when they go.
+//
+// A verifier that has quietly stopped covering something is worse than none:
+// it answers "all clear" either way. So the list it checks is derived from
+// 0077 here rather than trusted — add a function or a table to that migration
+// and this fails until the verifier knows about it.
+{
+  const mig = fs.readFileSync(path.join(DIR, "0077_discount_claim.sql"), "utf8");
+  const verifier = fs.readFileSync(path.join(ROOT, "scripts/verify-0077-on-production.sql"), "utf8");
+
+  const uncovered = [];
+  for (const m of mig.matchAll(/create or replace function public\.([a-z0-9_]+)\s*\(/g)) {
+    if (!new RegExp("'" + m[1] + "'").test(verifier)) uncovered.push("function " + m[1]);
+  }
+  for (const m of mig.matchAll(/create table if not exists public\.([a-z0-9_]+)/g)) {
+    if (!new RegExp("\\b" + m[1] + "\\b").test(verifier)) uncovered.push("table " + m[1]);
+  }
+  ok("the 0077 verifier checks everything 0077 creates", uncovered.length === 0,
+     uncovered.join(", "));
+
+  // It has to be read-only. Run against production by hand, anything that
+  // writes is a trap waiting for a tired evening.
+  ok("…and only reads",
+     !/^\s*(insert|update|delete|drop|alter|truncate|grant|revoke|create)\b/im.test(
+       // Its own prose explains the statements it is ABOUT, so the comments
+       // are stripped before looking for statements it would RUN.
+       verifier.split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n"),
+     ));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
