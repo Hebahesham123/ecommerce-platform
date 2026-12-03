@@ -10,6 +10,8 @@
 -- discount_claims under a unique index. discount_release gives a claim back when the order
 -- could not be written. Additive only: nothing existing is changed or dropped.
 
+begin;
+
 create table if not exists public.discount_claims (
   id          bigserial primary key,
   code_lower  text        not null,
@@ -76,3 +78,5 @@ revoke all on function public.discount_release(text, text) from public, anon, au
 grant execute on function public.discount_claim(text, text, text[]) to service_role;
 grant execute on function public.discount_release(text, text) to service_role;
 revoke all on table public.discount_claims from anon, authenticated;
+
+commit;
