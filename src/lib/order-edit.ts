@@ -18,6 +18,8 @@
  *     they are carried across untouched.
  */
 
+import { discountOf, type DiscountInput } from "@/lib/discount";
+
 /** Money is stored as numeric(12,2); keep the preview on the same grid. */
 const round2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 
@@ -65,9 +67,15 @@ export function feesIn(o: OrderMoney): number {
   return Math.max(0, round2(o.total - (o.subtotal - o.discount + o.shipping)));
 }
 
+/**
+ * `discount` is either the EGP to take off, or what the merchant typed and
+ * which kind it is. A percentage has to be resolved against the subtotal, and
+ * the subtotal is computed here — so this is the only place that can do it
+ * without the caller having to add the lines up twice.
+ */
 export function editedTotals(input: {
   lines: EditLineMoney[];
-  discount: number;
+  discount: number | DiscountInput;
   shipping: number;
   fees: number;
 }): { subtotal: number; discount: number; total: number } {
@@ -77,9 +85,15 @@ export function editedTotals(input: {
       0,
     ),
   );
+  const asked =
+    typeof input.discount === "number"
+      ? input.discount
+      : discountOf(input.discount, subtotal);
   // A discount can never exceed the goods: the shipping and the fees are not
-  // the shop's to give away, and a negative subtotal is not a refund.
-  const discount = Math.min(Math.max(0, input.discount || 0), subtotal);
+  // the shop's to give away, and a negative subtotal is not a refund. This
+  // holds for a percentage too, though it cannot bite — 100% of the subtotal
+  // is the subtotal — which is the point of refusing a value above 100.
+  const discount = Math.min(Math.max(0, asked || 0), subtotal);
   const total = Math.max(
     0,
     round2(subtotal - discount + Math.max(0, input.shipping || 0) + Math.max(0, input.fees || 0)),

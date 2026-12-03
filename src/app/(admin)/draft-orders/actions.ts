@@ -7,6 +7,12 @@ import { placeOrderCore } from "@/lib/orders";
 import { normalizeChannel, MANUAL_CHANNELS, type Channel } from "@/lib/channel";
 import { normalizePhone } from "@/lib/phone";
 import { maskPhone } from "@/lib/mask";
+import {
+  normalizeDiscountType,
+  clampDiscountValue,
+  describeDiscount,
+  type DiscountType,
+} from "@/lib/discount";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -37,7 +43,11 @@ export type DraftOrder = {
   note: string;
   channel: Channel;
   paymentMethod: string | null;
+  /** The EGP it comes to. Derived in the database, never typed. */
   discountAmount: number;
+  /** Which kind the merchant chose, and what they typed. */
+  discountType: DiscountType;
+  discountValue: number;
   discountReason: string | null;
   shipping: number;
   subtotal: number;
@@ -83,6 +93,12 @@ function toDraft(r: Row): DraftOrder {
     channel: normalizeChannel(r.channel),
     paymentMethod: orNull(r.payment_method),
     discountAmount: num(r.discount_amount),
+    // A database from before 0079 has neither column; both read as an
+    // amount of whatever discount_amount already said.
+    discountType: normalizeDiscountType(r.discount_type),
+    discountValue: r.discount_value === undefined || r.discount_value === null
+      ? num(r.discount_amount)
+      : num(r.discount_value),
     discountReason: orNull(r.discount_reason),
     shipping: num(r.shipping),
     subtotal: num(r.subtotal),
@@ -211,7 +227,8 @@ export async function updateDraftOrder(
     note?: string;
     channel?: Channel;
     paymentMethod?: string | null;
-    discountAmount?: number;
+    discountType?: DiscountType;
+    discountValue?: number;
     discountReason?: string | null;
     shipping?: number;
   },
@@ -232,9 +249,17 @@ export async function updateDraftOrder(
     if (!MANUAL_CHANNELS.includes(patch.channel)) return { ok: false, error: "channel_not_manual" };
     row.channel = patch.channel;
   }
-  if (patch.discountAmount !== undefined) {
-    if (!(Number(patch.discountAmount) >= 0)) return { ok: false, error: "discount_cannot_be_negative" };
-    row.discount_amount = Number(patch.discountAmount);
+  // The EGP is derived by the trigger in 0079, so there is nothing to set:
+  // a caller sends the kind and the number that was typed. Sending them
+  // together matters — the CHECK refuses a value over 100 on a percentage,
+  // so switching from "500 off" to a percentage has to move both at once.
+  if (patch.discountType !== undefined || patch.discountValue !== undefined) {
+    const type = normalizeDiscountType(patch.discountType ?? "fixed_amount");
+    const value = Number(patch.discountValue ?? 0);
+    if (!(value >= 0)) return { ok: false, error: "discount_cannot_be_negative" };
+    if (type === "percentage" && value > 100) return { ok: false, error: "discount_over_100" };
+    row.discount_type = type;
+    row.discount_value = clampDiscountValue(type, value);
   }
   if (patch.discountReason !== undefined) row.discount_reason = patch.discountReason || null;
   if (patch.shipping !== undefined) {
@@ -247,7 +272,7 @@ export async function updateDraftOrder(
     const supabase = getServerSupabase();
     const { data: before } = await supabase
       .from("draft_orders")
-      .select("draft_number, discount_amount, shipping, channel, phone")
+      .select("draft_number, discount_amount, discount_type, discount_value, shipping, channel, phone")
       .eq("id", id)
       .maybeSingle();
     if (!before) return { ok: false, error: "draft_not_found" };
@@ -258,8 +283,10 @@ export async function updateDraftOrder(
     // What moved, not a dump of the row, and the phone masked.
     const moved: string[] = [];
     const b = before as Row;
-    if (row.discount_amount !== undefined && num(row.discount_amount) !== num(b.discount_amount)) {
-      moved.push(`discount ${num(b.discount_amount)} -> ${num(row.discount_amount)}`);
+    if (row.discount_value !== undefined) {
+      const was = describeDiscount(normalizeDiscountType(b.discount_type), num(b.discount_value));
+      const now = describeDiscount(normalizeDiscountType(row.discount_type), num(row.discount_value));
+      if (was !== now) moved.push(`discount ${was} -> ${now}`);
     }
     if (row.shipping !== undefined && num(row.shipping) !== num(b.shipping)) {
       moved.push(`shipping ${num(b.shipping)} -> ${num(row.shipping)}`);
@@ -271,7 +298,7 @@ export async function updateDraftOrder(
       moved.push(`phone ${maskPhone(str(b.phone))} -> ${maskPhone(str(row.phone))}`);
     }
     const others = Object.keys(row).filter(
-      (k) => !["discount_amount", "shipping", "channel", "phone"].includes(k),
+      (k) => !["discount_type", "discount_value", "shipping", "channel", "phone"].includes(k),
     );
     if (others.length) moved.push(others.join(", ") + " edited");
 

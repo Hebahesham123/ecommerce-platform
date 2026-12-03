@@ -8,6 +8,7 @@ import { IcCash, IcCourier, IcChevron, IcX, IcRedo, IcRefresh, IcEdit, IcMail, I
 import { kindLabel, statusLabel } from "@/lib/returns";
 import type { ReturnRequest } from "@/lib/returns";
 import { variantLabel, type InventoryItem } from "@/lib/inventory";
+import { Select } from "@/components/dashboard-ui";
 import { listInventory } from "../inventory/actions";
 import {
   getOrderDetail,
@@ -48,6 +49,7 @@ import type { Lang } from "@/lib/i18n";
 import { channelLabel } from "@/lib/channel";
 import { appendNote } from "@/lib/order-note";
 import { remainingOf, remainingTotal, fulfillmentName, courierSpeaksFor, canMarkDelivered } from "@/lib/fulfillment";
+import { discountTypeLabel, type DiscountType } from "@/lib/discount";
 import { Modal, Field, fieldClass } from "@/components/modal";
 import {
   paymentMeta,
@@ -1516,6 +1518,11 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
       fulfilled: li.fulfilledQuantity,
     })),
   );
+  // The order stores the EGP it was given (order_edit takes a number), so an
+  // existing order opens as the amount it already carries. The percentage is
+  // a way of arriving at that number while the lines are still moving - pick
+  // 10%, change a quantity, and the figure below follows.
+  const [discountType, setDiscountType] = useState<DiscountType>("fixed_amount");
   const [discount, setDiscount] = useState<number>(detail.discountAmount);
   const [reason, setReason] = useState("");
   const [stock, setStock] = useState<InventoryItem[] | null>(null);
@@ -1554,7 +1561,7 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
   });
   const { subtotal, discount: capped, total } = editedTotals({
     lines,
-    discount,
+    discount: { type: discountType, value: discount },
     shipping: detail.shipping,
     fees,
   });
@@ -1709,13 +1716,36 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
 
         <div className="grid gap-2 sm:grid-cols-2">
           <Field label={ar ? "الخصم" : "Discount"}>
-            <input
-              type="number"
-              min={0}
-              value={discount}
-              onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
-              className={fieldClass}
-            />
+            <div className="flex gap-2">
+              <Select
+                value={discountType}
+                ariaLabel={ar ? "نوع الخصم" : "Discount type"}
+                onChange={(v) => {
+                  setDiscountType(v as DiscountType);
+                  // 500 carried into a percentage would be clamped to 100%,
+                  // which gives the order away. The new kind starts empty.
+                  setDiscount(0);
+                }}
+              >
+                <option value="fixed_amount">{discountTypeLabel("fixed_amount", ar)}</option>
+                <option value="percentage">{discountTypeLabel("percentage", ar)}</option>
+              </Select>
+              <input
+                type="number"
+                min={0}
+                max={discountType === "percentage" ? 100 : undefined}
+                value={discount}
+                onChange={(e) =>
+                  setDiscount(
+                    discountType === "percentage"
+                      ? Math.min(100, Math.max(0, Number(e.target.value) || 0))
+                      : Math.max(0, Number(e.target.value) || 0),
+                  )
+                }
+                className={fieldClass}
+                aria-label={ar ? "قيمة الخصم" : "Discount value"}
+              />
+            </div>
           </Field>
           <Field label={ar ? "السبب (اختياري)" : "Reason (optional)"}>
             <input value={reason} onChange={(e) => setReason(e.target.value)} className={fieldClass} />
@@ -1724,7 +1754,17 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
 
         <div className="space-y-1.5 rounded-xl bg-surface-page px-3 py-2.5 text-sm">
           <SummaryRow label={ar ? "المجموع" : "Subtotal"} value={egp(subtotal, lang)} muted />
-          {capped > 0 && <SummaryRow label={ar ? "الخصم" : "Discount"} value={"−" + egp(capped, lang)} muted />}
+          {capped > 0 && (
+            <SummaryRow
+              label={
+                discountType === "percentage"
+                  ? `${ar ? "الخصم" : "Discount"} · ${discount}%`
+                  : ar ? "الخصم" : "Discount"
+              }
+              value={"−" + egp(capped, lang)}
+              muted
+            />
+          )}
           <SummaryRow label={ar ? "الشحن" : "Shipping"} value={egp(detail.shipping, lang)} muted />
           {fees > 0 && <SummaryRow label={ar ? "رسوم" : "Fees"} value={egp(fees, lang)} muted />}
           <SummaryRow label={ar ? "الإجمالي" : "Total"} value={egp(total, lang)} bold />
