@@ -98,10 +98,19 @@ begin
 end $$;
 
 -- ---- the history really is append-only --------------------------------------
--- The self-test proves the trigger refuses an UPDATE as the owner. This proves
--- it also refuses service_role, which is BYPASSRLS and could otherwise be
--- assumed exempt — and that an INSERT by that role still works, since the
--- grants and the trigger have to leave exactly one way in.
+-- The migration's self-test proves the TRIGGER refuses an UPDATE, as the owner,
+-- for whom no grant stands in the way. This asks the different question: that
+-- service_role — BYPASSRLS, and the role the application actually connects as
+-- — is refused too, while an INSERT by it still works, since the grants and the
+-- trigger have to leave exactly one way in.
+--
+-- WHICH layer refuses it is not the point, and this does not insist on one.
+-- There are two in front of the table and the grant is the outer: with no
+-- UPDATE or DELETE granted, Postgres says "permission denied for table
+-- store_order_removed_items" and never reaches the trigger that would have
+-- said "append-only". Both mean refused. Demanding the trigger's wording here
+-- would make the test fail the moment the outer layer did its job first, which
+-- is what happened on the first run.
 do $$
 declare
   v_oid    uuid;
@@ -122,13 +131,13 @@ begin
     begin
       update store_order_removed_items set quantity = 99 where order_id = v_oid;
     exception when others then
-      ok_edit := sqlerrm like '%append-only%';
+      ok_edit := sqlerrm like '%append-only%' or sqlerrm like '%permission denied%';
     end;
 
     begin
       delete from store_order_removed_items where order_id = v_oid;
     exception when others then
-      ok_del := sqlerrm like '%append-only%';
+      ok_del := sqlerrm like '%append-only%' or sqlerrm like '%permission denied%';
     end;
     reset role;
 
