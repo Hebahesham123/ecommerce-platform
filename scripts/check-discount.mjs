@@ -74,6 +74,14 @@ is("the piastre is the floor, rounded not truncated",
    discountAmountFrom("percentage", 12.5, 333.33), 41.67);
 is("a third of a pound does not drift",
    discountAmountFrom("percentage", 33.33, 300), 99.99);
+// The column is numeric(12,2) whichever kind it came from, so an amount has
+// to land on the same grid as a percentage. Only the percentage cases above
+// used to say so, which let a mutation drop the rounding from the amount
+// branch alone and pass.
+is("an amount is rounded to the piastre too",
+   discountAmountFrom("fixed_amount", 10.555, 500), 10.56);
+is("…including through the pair the screens carry",
+   discountOf({ type: "fixed_amount", value: 0.125 }, 500), 0.13);
 
 is("discountOf takes the pair the screens carry",
    discountOf({ type: "percentage", value: 20 }, 250), 50);
