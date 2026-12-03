@@ -39,7 +39,8 @@
     "check:variants": "node scripts/check-variants-schema.mjs",
     "check:sections": "node scripts/check-section-visibility.mjs",
     "check:note": "node scripts/check-order-note.mjs",
-    "check:fulfillment": "node scripts/check-fulfillment.mjs"
+    "check:fulfillment": "node scripts/check-fulfillment.mjs",
+    "check:discount": "node scripts/check-discount.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.48.1",

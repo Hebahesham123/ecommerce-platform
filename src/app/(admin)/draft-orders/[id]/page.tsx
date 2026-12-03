@@ -12,6 +12,7 @@ import { VariantPicker, type PickedVariant } from "@/components/variant-picker";
 import { listInventory } from "@/app/(admin)/inventory/actions";
 import { totalAvailable } from "@/lib/inventory";
 import { CHANNEL_LABELS, MANUAL_CHANNELS, type Channel } from "@/lib/channel";
+import { discountTypeLabel, type DiscountType } from "@/lib/discount";
 import {
   completeDraftOrder,
   deleteDraftOrder,
@@ -448,16 +449,54 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
           <Card className="p-4">
             <h2 className="mb-3 text-sm font-semibold text-ink">{ar ? "الحساب" : "Money"}</h2>
 
-            <Field label={ar ? "خصم (جنيه)" : "Discount (EGP)"}>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                defaultValue={draft.discountAmount}
-                disabled={completed}
-                onBlur={(e) => void patch({ discountAmount: Number(e.target.value) })}
-                className="inp"
-              />
+            {/*
+              Shopify asks which kind first, and so does this. The kind and
+              the number go to the server together: the CHECK in 0079 refuses
+              a value above 100 on a percentage, so switching "500 off" to a
+              percentage has to move both in one write or the first one is
+              rejected on its own.
+            */}
+            <Field label={ar ? "الخصم" : "Discount"}>
+              <div className="flex gap-2">
+                <Select
+                  value={draft.discountType}
+                  disabled={completed}
+                  onChange={(v) => {
+                    const type = v as DiscountType;
+                    // Carrying 500 across to a percentage would be refused,
+                    // and silently clamping it to 100% would give the order
+                    // away. Starting the new kind empty is the honest move.
+                    void patch({ discountType: type, discountValue: 0 });
+                  }}
+                >
+                  <option value="fixed_amount">{discountTypeLabel("fixed_amount", ar)}</option>
+                  <option value="percentage">{discountTypeLabel("percentage", ar)}</option>
+                </Select>
+                <input
+                  key={draft.discountType}
+                  type="number"
+                  min="0"
+                  max={draft.discountType === "percentage" ? 100 : undefined}
+                  step="0.01"
+                  defaultValue={draft.discountValue}
+                  disabled={completed}
+                  onBlur={(e) =>
+                    void patch({
+                      discountType: draft.discountType,
+                      discountValue: Number(e.target.value),
+                    })
+                  }
+                  className="inp"
+                  aria-label={ar ? "قيمة الخصم" : "Discount value"}
+                />
+              </div>
+              {draft.discountType === "percentage" && (
+                <p className="mt-1 text-xs text-ink-soft">
+                  {ar
+                    ? `${draft.discountValue}% من ${egp(draft.subtotal, lang)} = ${egp(draft.discountAmount, lang)} — تتغيّر مع الأسطر.`
+                    : `${draft.discountValue}% of ${egp(draft.subtotal, lang)} is ${egp(draft.discountAmount, lang)} — it moves with the lines.`}
+                </p>
+              )}
             </Field>
             <Field label={ar ? "سبب الخصم" : "Why the discount"}>
               <input

@@ -78,13 +78,22 @@ export function discountOf(input: DiscountInput, subtotal: number): number {
   return discountAmountFrom(input.type, input.value, subtotal);
 }
 
-/**
- * How the discount reads back to staff: "10%" or the amount itself. A
- * percentage shows both, because the percent is the decision and the EGP is
- * what the customer pays.
- */
+/** The label on the kind selector. */
 export function discountTypeLabel(type: DiscountType, ar: boolean): string {
   return normalizeDiscountType(type) === "percentage"
     ? ar ? "نسبة %" : "Percentage"
     : ar ? "مبلغ (جنيه)" : "Amount (EGP)";
+}
+
+/**
+ * The discount in one token, for an audit line: `10%` or `500`.
+ *
+ * Not cosmetic. The audit used to record `discount 500 -> 10`, which after
+ * this change could mean either a cut from 500 to 10 or a switch from 500 off
+ * to 10 percent — opposite directions, and the second is bigger on any basket
+ * over 5,000. `discount 500 -> 10%` cannot be read the wrong way.
+ */
+export function describeDiscount(type: DiscountType, value: number): string {
+  const v = clampDiscountValue(type, value);
+  return normalizeDiscountType(type) === "percentage" ? `${v}%` : String(v);
 }
