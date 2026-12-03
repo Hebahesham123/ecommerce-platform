@@ -65,7 +65,10 @@ const visible = (label, marker) => {
   ok(label, !page.slice(i, i + 200).includes("no-print"));
 };
 visible("the items and money still print", "{/* Payment");
-visible("the fulfillment state still prints", "{/* Fulfillment");
+// The fulfillment block is a component now, so the marker is the call rather
+// than the comment that used to sit above it. Same question: the cards must
+// not be hidden from a printed order, only the buttons on them.
+visible("the fulfillment state still prints", "<FulfillmentCards");
 
 // ---- the packing slip ------------------------------------------------------
 ok("the slip no longer takes a note at all", !/\bnote: string \| null;/.test(slip));

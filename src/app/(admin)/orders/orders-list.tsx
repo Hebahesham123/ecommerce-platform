@@ -491,7 +491,10 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
             <button
               onClick={async () => {
                 const ids = [...selected];
-                for (const id of ids) await fulfillOrder(id);
+                // One press, one token per order: pressing the bulk button
+                // twice asks for the same shipments, not a second set.
+                const press = `b-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+                for (const id of ids) await fulfillOrder(id, { token: `${press}:${id}` });
                 setSelected(new Set());
                 await reload();
               }}

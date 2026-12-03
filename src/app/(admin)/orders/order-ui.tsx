@@ -11,7 +11,7 @@
  * list's comment popover, and an edit must behave identically in both.
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { egp, num, type Lang } from "@/lib/i18n";
 import { StatusPill, type PillTone } from "@/components/dashboard-ui";
 import { Modal, Field, fieldClass } from "@/components/modal";
@@ -384,9 +384,15 @@ export function FulfillModal({
     Object.fromEntries(outstanding.map((li) => [li.id, remainingOf(li)])),
   );
   const [tracking, setTracking] = useState("");
-  const [carrier, setCarrier] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // Generated once, when the modal opens, and sent with every attempt from it.
+  // This is the thing that makes a double click one shipment: the clamp cannot
+  // tell a repeated press from a deliberate second box of the same item, and
+  // only this side knows which it was. A retry the browser makes by itself
+  // carries the same token too, which is the retry that actually happens.
+  const token = useRef(`f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`).current;
 
   const chosenLines = outstanding.filter((li) => picked[li.id] && (qty[li.id] ?? 0) > 0);
   const allPicked = chosenLines.length === outstanding.length;
@@ -406,7 +412,7 @@ export function FulfillModal({
       return;
     }
     setBusy(true);
-    const res = await fulfillOrder(orderNumber, { items: chosen, tracking, carrier });
+    const res = await fulfillOrder(orderNumber, { items: chosen, tracking, token });
     setBusy(false);
     if (res.ok) onDone();
     else setErr(orderErrorText(res.error, ar));
@@ -487,9 +493,10 @@ export function FulfillModal({
           );
         })}
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <Field label={ar ? "شركة الشحن" : "Carrier"}><input value={carrier} onChange={(e) => setCarrier(e.target.value)} className={fieldClass} /></Field>
-        <Field label={ar ? "رقم التتبّع" : "Tracking no."}><input value={tracking} onChange={(e) => setTracking(e.target.value)} dir="ltr" className={fieldClass} /></Field>
+      <div className="mt-3">
+        <Field label={ar ? "رقم التتبّع (اختياري)" : "Tracking / reference (optional)"}>
+          <input value={tracking} onChange={(e) => setTracking(e.target.value)} dir="ltr" className={fieldClass} />
+        </Field>
       </div>
       {err && <p className="mt-2 text-sm text-rose-600">{err}</p>}
     </Modal>

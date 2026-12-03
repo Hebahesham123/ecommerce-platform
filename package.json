@@ -38,7 +38,8 @@
     "check:dedupe": "node scripts/check-dedupe.mjs",
     "check:variants": "node scripts/check-variants-schema.mjs",
     "check:sections": "node scripts/check-section-visibility.mjs",
-    "check:note": "node scripts/check-order-note.mjs"
+    "check:note": "node scripts/check-order-note.mjs",
+    "check:fulfillment": "node scripts/check-fulfillment.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.48.1",

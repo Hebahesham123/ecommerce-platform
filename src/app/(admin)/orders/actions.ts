@@ -56,11 +56,29 @@ export type OrderPaymentRow = {
 };
 export type OrderFulfillmentRow = {
   id: string;
+  /** The F-number, stored on the row. #33-F2 stays F2 after F1 is undone. */
+  sequence: number;
   tracking: string | null;
   carrier: string | null;
   note: string | null;
   createdAt: string;
+  /** Set only where no courier shipment can answer for this one. */
+  deliveredAt: string | null;
+  deliveredBy: string | null;
   items: { productName: string; quantity: number }[];
+};
+
+/** A line taken off the order, kept so the card can still show it, greyed out. */
+export type OrderRemovedLine = {
+  id: string;
+  productName: string;
+  variantTitle: string | null;
+  sku: string | null;
+  imageUrl: string | null;
+  price: number;
+  quantity: number;
+  fulfilledQuantity: number;
+  removedAt: string;
 };
 export type OrderDetail = {
   orderNumber: string;
@@ -98,6 +116,7 @@ export type OrderDetail = {
   items: OrderLine[];
   payments: OrderPaymentRow[];
   fulfillments: OrderFulfillmentRow[];
+  removedItems: OrderRemovedLine[];
 };
 
 function toTags(v: unknown): string[] {
@@ -119,11 +138,16 @@ export async function getOrderDetail(orderNumber: string): Promise<ActionResult<
     if (!order) return { ok: false, error: "order_not_found" };
 
     const orderId = s(order.id);
-    const [{ data: payments, error: pErr }, { data: fulfillments }, { data: customer }] = await Promise.all([
-      supabase.from("order_payments").select("*").eq("order_id", orderId).order("created_at"),
-      supabase.from("order_fulfillments").select("*, order_fulfillment_items(*)").eq("order_id", orderId).order("created_at"),
-      supabase.from("store_customers").select("email").in("phone", phoneVariants(s(order.phone))).maybeSingle(),
-    ]);
+    const [{ data: payments, error: pErr }, { data: fulfillments }, { data: customer }, { data: removed }] =
+      await Promise.all([
+        supabase.from("order_payments").select("*").eq("order_id", orderId).order("created_at"),
+        supabase.from("order_fulfillments").select("*, order_fulfillment_items(*)").eq("order_id", orderId).order("created_at"),
+        supabase.from("store_customers").select("email").in("phone", phoneVariants(s(order.phone))).maybeSingle(),
+        // Missing until 0078 is applied. The card is left out rather than the
+        // whole page failing, so the order still opens in the minutes between
+        // a deploy and its migration.
+        supabase.from("store_order_removed_items").select("*").eq("order_id", orderId).order("removed_at"),
+      ]);
     // A missing payments table means the migration hasn't been applied.
     if (pErr && missing(pErr)) return { ok: false, error: "migration_missing" };
 
@@ -185,14 +209,33 @@ export async function getOrderDetail(orderNumber: string): Promise<ActionResult<
         })),
         fulfillments: ((fulfillments ?? []) as Row[]).map((f): OrderFulfillmentRow => ({
           id: s(f.id),
+          sequence: n(f.sequence),
           tracking: sn(f.tracking),
           carrier: sn(f.carrier),
           note: sn(f.note),
           createdAt: s(f.created_at),
+          deliveredAt: sn(f.delivered_at),
+          deliveredBy: sn(f.delivered_by),
           items: (Array.isArray(f.order_fulfillment_items) ? f.order_fulfillment_items : []).map((fi: Row) => ({
             productName: s(fi.product_name),
             quantity: n(fi.quantity),
           })),
+        })).sort((a, b) => a.sequence - b.sequence),
+        // Sorted here rather than in the query: ordering by `sequence` would
+        // make the whole read fail on a server where 0078 has not been applied
+        // yet, and losing the cards is worse than listing them by date. The
+        // sort is stable, so before the migration (every sequence 0) they stay
+        // in the created_at order the query asked for.
+        removedItems: ((removed ?? []) as Row[]).map((r): OrderRemovedLine => ({
+          id: s(r.id),
+          productName: s(r.product_name),
+          variantTitle: sn(r.variant_title),
+          sku: sn(r.sku),
+          imageUrl: sn(r.image_url),
+          price: n(r.price),
+          quantity: n(r.quantity),
+          fulfilledQuantity: n(r.fulfilled_quantity),
+          removedAt: s(r.removed_at),
         })),
       },
     };
@@ -208,6 +251,7 @@ function mapRpcError(message: string): string {
   for (const code of [
     "order_not_found", "invalid_amount", "invalid_kind", "refund_exceeds_paid", "nothing_to_fulfill",
     "line_fulfilled", "line_not_found", "no_items",
+    "fulfillment_delivered", "courier_reports_delivery",
   ]) {
     if (m.includes(code)) return code;
   }
@@ -282,11 +326,23 @@ export async function refundPayment(
   }
 }
 
-/** Fulfill line items (partial supported). Omit `items` to fulfill everything left. */
+/**
+ * Fulfill line items (partial supported). Omit `items` to fulfill everything
+ * left.
+ *
+ * `token` is generated once by the caller, per intent — not per request. It is
+ * what stops a double click becoming two shipments of one: "fulfil everything
+ * left" twice is already harmless (the second finds nothing), but "fulfil 1 of
+ * 3" twice is two legitimate-looking fulfilments of one unit, and only the
+ * caller knows they were the same press.
+ *
+ * There is no carrier: the shop runs its own couriers, and delivery is read
+ * from the courier shipment rather than typed in here.
+ */
 export async function fulfillOrder(
   orderNumber: string,
-  input?: { items?: { orderItemId: string; quantity: number }[]; tracking?: string; carrier?: string; note?: string },
-): Promise<ActionResult<{ fulfillmentStatus: string }>> {
+  input?: { items?: { orderItemId: string; quantity: number }[]; tracking?: string; note?: string; token?: string },
+): Promise<ActionResult<{ fulfillmentStatus: string; sequence: number; repeated: boolean }>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
@@ -298,23 +354,59 @@ export async function fulfillOrder(
       p_order_number: orderNumber,
       p_items: items,
       p_tracking: input?.tracking || null,
-      p_carrier: input?.carrier || null,
       p_note: input?.note || null,
+      p_token: input?.token || null,
+      p_actor: await currentActor(),
     });
     if (error) return { ok: false, error: mapRpcError(error.message) };
-    return { ok: true, data: { fulfillmentStatus: s((data as Row).fulfillment_status) } };
+    const row = (data ?? {}) as Row;
+    return {
+      ok: true,
+      data: {
+        fulfillmentStatus: s(row.fulfillment_status),
+        sequence: n(row.sequence),
+        repeated: Boolean(row.repeated),
+      },
+    };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
 }
 
-/** Undo a fulfillment (returns its units to unfulfilled). */
+/** Undo a fulfillment (returns its units to unfulfilled). Refused once delivered. */
 export async function undoFulfillment(fulfillmentId: string): Promise<ActionResult> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
-    const { error } = await supabase.rpc("order_unfulfill", { p_fulfillment_id: fulfillmentId });
+    const { error } = await supabase.rpc("order_unfulfill", {
+      p_fulfillment_id: fulfillmentId,
+      p_actor: await currentActor(),
+    });
+    if (error) return { ok: false, error: mapRpcError(error.message) };
+    return { ok: true, data: undefined };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/**
+ * Mark one fulfillment delivered by hand.
+ *
+ * Only for a fulfillment no courier shipment can answer for — collected from
+ * the shop, or one of several fulfilments sharing the order's single shipment.
+ * The database refuses the rest (`courier_reports_delivery`), so the button
+ * being hidden is a courtesy, not the rule.
+ */
+export async function markFulfillmentDelivered(fulfillmentId: string): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const supabase = getServerSupabase();
+    const { error } = await supabase.rpc("order_fulfillment_mark_delivered", {
+      p_fulfillment_id: fulfillmentId,
+      p_actor: await currentActor(),
+    });
     if (error) return { ok: false, error: mapRpcError(error.message) };
     return { ok: true, data: undefined };
   } catch (e) {
