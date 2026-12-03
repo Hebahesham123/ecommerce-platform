@@ -103,8 +103,11 @@ ok("fulfilling nothing is refused, and leaves no empty fulfillment",
 ok("a fulfillment remembers the request that made it", /add column if not exists request_token text/.test(mig));
 ok("…one request can only make one fulfillment",
    /create unique index if not exists order_fulfillments_token_idx[\s\S]{0,160}where request_token is not null/.test(mig));
+// As the branch that actually runs, not as a lookup sitting in the file:
+// disabling the `if` above it left the SELECT and the early return exactly
+// where they were, and a looser pattern passed that mutation.
 ok("…and a repeat returns the first instead of making a second",
-   /where order_id = v_order\.id and request_token = v_token;[\s\S]{0,400}'repeated', true/.test(mig));
+   /if v_token is not null then\n\s*select \* into v_existing from public\.order_fulfillments\n\s*where order_id = v_order\.id and request_token = v_token;\n\s*if found then[\s\S]{0,400}'repeated', true/.test(mig));
 
 ok("the number is stored on the row, not counted from the list",
    /add column if not exists sequence\s+integer/.test(mig)
