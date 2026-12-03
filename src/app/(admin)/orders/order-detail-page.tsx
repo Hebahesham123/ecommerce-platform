@@ -30,7 +30,10 @@ import {
   sendOrderInvoice,
   fulfillOrder,
   undoFulfillment,
+  markFulfillmentDelivered,
   type OrderDetail,
+  type OrderFulfillmentRow,
+  type OrderRemovedLine,
   type OrderReturnSummary,
   type TimelineEntry,
   type OrderConversion,
@@ -41,8 +44,10 @@ import { packingSlipHtml } from "@/lib/packing-slip";
 import { createPaymobCheckout } from "../payments/actions";
 import { getShipmentForOrder, assignOrderToCourier, confirmCourierReport, listCouriers, updateShipmentFees, setShipmentPayments } from "../couriers/actions";
 import { SHIPMENT_STATUS, COLLECTION_METHODS, collectionMethodLabel, type Shipment, type Courier } from "@/lib/courier";
+import type { Lang } from "@/lib/i18n";
 import { channelLabel } from "@/lib/channel";
 import { appendNote } from "@/lib/order-note";
+import { remainingOf, remainingTotal, fulfillmentName, courierSpeaksFor, canMarkDelivered } from "@/lib/fulfillment";
 import { Modal, Field, fieldClass } from "@/components/modal";
 import {
   paymentMeta,
@@ -51,6 +56,7 @@ import {
   orderErrorText,
   SummaryRow,
   StatusPill,
+  type StatusMeta,
   PaymentModal,
   FulfillModal,
   TimelineRow,
@@ -120,7 +126,7 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
   const fulStatus = d?.fulfillmentStatus ?? "unfulfilled";
   const pm = paymentMeta(payStatus);
   const fm = fulfillMeta(fulStatus);
-  const remainingTotal = d ? d.items.reduce((s, li) => s + (li.quantity - li.fulfilledQuantity), 0) : 0;
+  const remaining = d ? remainingTotal(d.items) : 0;
   const cancelled = !!d?.cancelledAt;
   const archived = !!d?.archivedAt;
   const holdLabel = d?.fulfillmentHold === "in_progress" ? (ar ? "قيد التنفيذ" : "In progress")
@@ -205,86 +211,29 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             />
           )}
 
-          {/* Fulfillment */}
-          <div className="rounded-2xl border border-line bg-surface">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-                <IcCourier className="h-4 w-4 text-ink-soft" />
-                <StatusPill label={ar ? fm.ar : fm.en} tone={fm.tone} hollow={fm.hollow} />
-                {holdLabel && <StatusPill label={holdLabel} tone="warning" />}
-              </div>
-              {d && !cancelled && (
-                <div className="flex">
-                  <button onClick={() => setModal("fulfill")} disabled={remainingTotal === 0} className="btn-primary h-9 rounded-e-none disabled:opacity-50">
-                    {ar ? "تعليم كمنفّذ" : "Mark as fulfilled"}
-                  </button>
-                  <DropMenu trigger={<span className="btn-primary flex h-9 cursor-pointer items-center rounded-s-none border-s border-white/20 px-2"><IcChevron className="h-4 w-4 rotate-90" /></span>}>
-                    <MenuItem onClick={() => run(() => setOrderHold(orderNumber, "in_progress"), ar ? "قيد التنفيذ" : "Marked in progress")}>{ar ? "تعليم قيد التنفيذ" : "Mark as in progress"}</MenuItem>
-                    <MenuItem onClick={() => run(() => setOrderHold(orderNumber, "on_hold"), ar ? "تم التعليق" : "Placed on hold")}>{ar ? "تعليق" : "Mark as on hold"}</MenuItem>
-                    {d.fulfillmentHold && <MenuItem onClick={() => run(() => setOrderHold(orderNumber, null), ar ? "أُزيل التعليق" : "Hold cleared")}>{ar ? "إزالة التعليق" : "Clear hold"}</MenuItem>}
-                  </DropMenu>
-                </div>
-              )}
-            </div>
-            {loading ? (
-              <div className="px-4 py-4 text-sm text-ink-soft">{t("loading")}</div>
-            ) : d && d.items.length ? (
-              <div className="divide-y divide-line">
-                {d.items.map((li) => {
-                  const remaining = li.quantity - li.fulfilledQuantity;
-                  return (
-                    <div key={li.id} className="flex items-center gap-3 px-4 py-3">
-                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-page">
-                        {li.imageUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={li.imageUrl} alt="" className="h-full w-full object-cover" />
-                        ) : null}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="line-clamp-1 text-sm font-medium text-ink">{li.productName}</div>
-                        <div className="text-xs text-ink-soft">
-                          {li.variantTitle ? `${li.variantTitle} · ` : ""}
-                          {li.sku ? <span dir="ltr">{li.sku}</span> : null}
-                        </div>
-                        <div className="mt-0.5 text-xs">
-                          {remaining === 0 ? (
-                            <span className="text-emerald-600">{ar ? "تم التنفيذ" : "Fulfilled"} ✓</span>
-                          ) : (
-                            <span className="text-amber-600">
-                              {ar ? `${num(li.fulfilledQuantity, lang)} من ${num(li.quantity, lang)} مُنفّذ` : `${li.fulfilledQuantity} of ${li.quantity} fulfilled`}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="text-end text-sm">
-                        <div className="text-ink-muted">{egp(li.price, lang)} × {num(li.quantity, lang)}</div>
-                        <div className="font-semibold text-ink">{egp(li.price * li.quantity, lang)}</div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="px-4 py-4 text-sm text-ink-soft">{ar ? "لا توجد أصناف." : "No line items."}</div>
-            )}
-
-            {d && d.fulfillments.length > 0 && (
-              <div className="border-t border-line px-4 py-3">
-                <div className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-soft">{ar ? "سجل التنفيذ" : "Fulfillment history"}</div>
-                <ul className="space-y-2">
-                  {d.fulfillments.map((f) => (
-                    <li key={f.id} className="rounded-lg bg-surface-page px-3 py-2 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="text-ink">{f.items.reduce((s, i) => s + i.quantity, 0)} {ar ? "قطعة" : "items"} · {fmtTime(f.createdAt)}</span>
-                        <button onClick={() => undo(f.id)} className="text-rose-500 hover:underline">{ar ? "تراجع" : "Undo"}</button>
-                      </div>
-                      {f.tracking && <div className="mt-0.5 text-ink-soft" dir="ltr">{f.carrier ? `${f.carrier} · ` : ""}{f.tracking}</div>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
+          {/*
+            Fulfillment, as cards rather than one list with an "undo" link.
+            What is still to go out, then one card per shipment that went, then
+            what was taken off the order — which is how the shop reads an order
+            out loud over the phone.
+          */}
+          <FulfillmentCards
+            d={d}
+            loading={loading}
+            cancelled={cancelled}
+            remaining={remaining}
+            shipment={shipment}
+            ar={ar}
+            lang={lang}
+            fm={fm}
+            holdLabel={holdLabel}
+            fmtTime={fmtTime}
+            onFulfill={() => setModal("fulfill")}
+            onHold={(h, msg) => run(() => setOrderHold(orderNumber, h), msg)}
+            onUndo={undo}
+            onDelivered={markDelivered}
+            loadingText={t("loading")}
+          />
 
           {/* Payment */}
           <div className="rounded-2xl border border-line bg-surface">
@@ -714,8 +663,24 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
   );
 
   async function undo(id: string) {
-    await undoFulfillment(id);
+    // Undo can now be refused — a delivered fulfillment is a return, not an
+    // undo — so the answer has to be read rather than assumed.
+    const res = await undoFulfillment(id);
+    if (!res.ok) {
+      setErr(orderErrorText(res.error, ar));
+      return;
+    }
     flashOk(ar ? "تم التراجع" : "Fulfillment undone");
+    await load();
+  }
+
+  async function markDelivered(id: string) {
+    const res = await markFulfillmentDelivered(id);
+    if (!res.ok) {
+      setErr(orderErrorText(res.error, ar));
+      return;
+    }
+    flashOk(ar ? "تم تعليمه كمُسلَّم" : "Marked delivered");
     await load();
   }
   async function payByCard() {
@@ -829,6 +794,348 @@ function RiskBar({ risk, ar }: { risk: "low" | "medium" | "high"; ar: boolean })
  * error was rendered in the branch that is hidden while you are typing, so a
  * refused save looked exactly like a save that did nothing.
  */
+/**
+ * Fulfillment, as Shopify shows it: what is still to go out, one card per
+ * shipment that already went, and what was taken off the order.
+ *
+ * The only subtle part is who gets to say "delivered". The shop runs its own
+ * couriers and courier_shipments.order_id is UNIQUE (0045) — ONE shipment per
+ * ORDER, with nothing on it naming a fulfillment. So the courier can only be
+ * said to be reporting on a particular box when the order has exactly one. Two
+ * cards and one shipment, and showing the courier's status on both would be a
+ * guess; neither claims it, and the manual button is offered instead. The same
+ * rule is in order_fulfillment_mark_delivered, which is what actually enforces
+ * it — src/lib/fulfillment.ts holds the one copy both sides read.
+ */
+function FulfillmentCards({
+  d, loading, cancelled, remaining, shipment, ar, lang, fm, holdLabel, fmtTime,
+  onFulfill, onHold, onUndo, onDelivered, loadingText,
+}: {
+  d: OrderDetail | null;
+  loading: boolean;
+  cancelled: boolean;
+  remaining: number;
+  shipment: Shipment | null;
+  ar: boolean;
+  lang: Lang;
+  fm: StatusMeta;
+  holdLabel: string | null;
+  fmtTime: (s: string) => string;
+  onFulfill: () => void;
+  onHold: (hold: "in_progress" | "on_hold" | null, msg: string) => void;
+  onUndo: (id: string) => void;
+  onDelivered: (id: string) => void;
+  loadingText: string;
+}) {
+  if (loading) {
+    return (
+      <div className="rounded-2xl border border-line bg-surface px-4 py-4 text-sm text-ink-soft">
+        {loadingText}
+      </div>
+    );
+  }
+  if (!d) return null;
+
+  const outstanding = d.items.filter((li) => remainingOf(li) > 0);
+  const live = d.fulfillments.length;
+  const speaks = courierSpeaksFor({ hasShipment: Boolean(shipment), liveFulfillments: live });
+
+  return (
+    <div className="space-y-4">
+      {/* ---- still to go out ------------------------------------------- */}
+      {outstanding.length > 0 && (
+        <div className="rounded-2xl border border-line bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <IcCourier className="h-4 w-4 text-ink-soft" />
+              <StatusPill label={ar ? "غير مُنفّذ" : "Unfulfilled"} tone="neutral" hollow />
+              <span className="text-xs font-normal text-ink-soft">
+                {ar ? `${num(remaining, lang)} قطعة` : `${remaining} item${remaining === 1 ? "" : "s"}`}
+              </span>
+              {holdLabel && <StatusPill label={holdLabel} tone="warning" />}
+            </div>
+            {!cancelled && (
+              <div className="no-print flex">
+                <button onClick={onFulfill} disabled={remaining === 0} className="btn-primary h-9 rounded-e-none disabled:opacity-50">
+                  {ar ? "تعليم كمنفّذ" : "Mark as fulfilled"}
+                </button>
+                <DropMenu trigger={<span className="btn-primary flex h-9 cursor-pointer items-center rounded-s-none border-s border-white/20 px-2"><IcChevron className="h-4 w-4 rotate-90" /></span>}>
+                  <MenuItem onClick={() => onHold("in_progress", ar ? "قيد التنفيذ" : "Marked in progress")}>{ar ? "تعليم قيد التنفيذ" : "Mark as in progress"}</MenuItem>
+                  <MenuItem onClick={() => onHold("on_hold", ar ? "تم التعليق" : "Placed on hold")}>{ar ? "تعليق" : "Mark as on hold"}</MenuItem>
+                  {d.fulfillmentHold && <MenuItem onClick={() => onHold(null, ar ? "أُزيل التعليق" : "Hold cleared")}>{ar ? "إزالة التعليق" : "Clear hold"}</MenuItem>}
+                </DropMenu>
+              </div>
+            )}
+          </div>
+          {/*
+            Remaining quantities only. The old card listed every line with
+            "1 of 3 fulfilled" beside it, which reads as the order's history
+            rather than as the pick list this card is for.
+          */}
+          <div className="divide-y divide-line">
+            {outstanding.map((li) => (
+              <LineRow
+                key={li.id}
+                name={li.productName}
+                variantTitle={li.variantTitle}
+                sku={li.sku}
+                imageUrl={li.imageUrl}
+                price={li.price}
+                quantity={remainingOf(li)}
+                lang={lang}
+                ar={ar}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ---- one card per shipment that went --------------------------- */}
+      {d.fulfillments.map((f) => (
+        <FulfillmentCard
+          key={f.id}
+          f={f}
+          orderNumber={d.orderNumber}
+          items={d.items}
+          speaks={speaks}
+          hasShipment={Boolean(shipment)}
+          liveFulfillments={live}
+          shipment={shipment}
+          cancelled={cancelled}
+          ar={ar}
+          lang={lang}
+          fmtTime={fmtTime}
+          onUndo={onUndo}
+          onDelivered={onDelivered}
+        />
+      ))}
+
+      {/* ---- nothing at all ------------------------------------------- */}
+      {outstanding.length === 0 && d.fulfillments.length === 0 && (
+        <div className="rounded-2xl border border-line bg-surface">
+          <div className="flex items-center gap-2 border-b border-line px-4 py-3 text-sm font-semibold text-ink">
+            <IcCourier className="h-4 w-4 text-ink-soft" />
+            <StatusPill label={ar ? fm.ar : fm.en} tone={fm.tone} hollow={fm.hollow} />
+          </div>
+          <div className="px-4 py-4 text-sm text-ink-soft">{ar ? "لا توجد أصناف." : "No line items."}</div>
+        </div>
+      )}
+
+      {/* ---- what was taken off the order ----------------------------- */}
+      {d.removedItems.length > 0 && (
+        <div className="rounded-2xl border border-line bg-surface opacity-70">
+          <div className="flex items-center gap-2 border-b border-line px-4 py-3 text-sm font-semibold text-ink-soft">
+            <IcCourier className="h-4 w-4 text-ink-soft" />
+            {ar ? "مُزال" : "Removed"}
+            <span className="text-xs font-normal text-ink-soft">
+              {ar ? `${num(d.removedItems.length, lang)} سطر` : `${d.removedItems.length} line${d.removedItems.length === 1 ? "" : "s"}`}
+            </span>
+          </div>
+          <div className="divide-y divide-line">
+            {d.removedItems.map((r) => (
+              <div key={r.id} className="grayscale">
+                <LineRow
+                  name={r.productName}
+                  variantTitle={r.variantTitle}
+                  sku={r.sku}
+                  imageUrl={r.imageUrl}
+                  price={r.price}
+                  quantity={r.quantity}
+                  lang={lang}
+                  ar={ar}
+                  struck
+                  footnote={
+                    r.fulfilledQuantity > 0
+                      ? ar
+                        ? `أُزيل ${fmtTime(r.removedAt)} · كان ${num(r.fulfilledQuantity, lang)} منه قد خرج`
+                        : `Removed ${fmtTime(r.removedAt)} · ${r.fulfilledQuantity} of it had already gone out`
+                      : ar
+                        ? `أُزيل ${fmtTime(r.removedAt)}`
+                        : `Removed ${fmtTime(r.removedAt)}`
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One fulfillment: #33-F1, what was in it, and who says it arrived. */
+function FulfillmentCard({
+  f, orderNumber, items, speaks, hasShipment, liveFulfillments, shipment, cancelled,
+  ar, lang, fmtTime, onUndo, onDelivered,
+}: {
+  f: OrderFulfillmentRow;
+  orderNumber: string;
+  items: OrderDetail["items"];
+  speaks: boolean;
+  hasShipment: boolean;
+  liveFulfillments: number;
+  shipment: Shipment | null;
+  cancelled: boolean;
+  ar: boolean;
+  lang: Lang;
+  fmtTime: (s: string) => string;
+  onUndo: (id: string) => void;
+  onDelivered: (id: string) => void;
+}) {
+  const units = f.items.reduce((s, i) => s + i.quantity, 0);
+  // The courier's word where it is about this box, ours where we set it.
+  const courierDelivered = speaks && shipment ? shipment.status === "delivered" : false;
+  const delivered = Boolean(f.deliveredAt) || courierDelivered;
+  const offerManual = !cancelled && canMarkDelivered(f, { hasShipment, liveFulfillments });
+
+  return (
+    <div className="rounded-2xl border border-line bg-surface">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
+          <IcCourier className="h-4 w-4 text-ink-soft" />
+          <StatusPill
+            label={delivered ? (ar ? "تم التسليم" : "Delivered") : ar ? "مُنفّذ" : "Fulfilled"}
+            tone="success"
+          />
+          <span dir="ltr" className="text-sm font-semibold text-ink">{fulfillmentName(orderNumber, f.sequence)}</span>
+          <span className="text-xs font-normal text-ink-soft">
+            {fmtTime(f.createdAt)} · {ar ? `${num(units, lang)} قطعة` : `${units} item${units === 1 ? "" : "s"}`}
+          </span>
+        </div>
+        {!cancelled && !f.deliveredAt && (
+          <button onClick={() => onUndo(f.id)} className="no-print text-xs text-rose-500 hover:underline">
+            {ar ? "تراجع" : "Undo"}
+          </button>
+        )}
+      </div>
+
+      <div className="divide-y divide-line">
+        {f.items.map((fi, i) => {
+          // The order line, for the picture and the variant — matched by name,
+          // because a line removed later takes its id with it.
+          const line = items.find((li) => li.productName === fi.productName);
+          return (
+            <LineRow
+              key={`${f.id}-${i}`}
+              name={fi.productName}
+              variantTitle={line?.variantTitle ?? null}
+              sku={line?.sku ?? null}
+              imageUrl={line?.imageUrl ?? null}
+              price={line?.price ?? 0}
+              quantity={fi.quantity}
+              lang={lang}
+              ar={ar}
+              hidePrice={!line}
+            />
+          );
+        })}
+      </div>
+
+      {/* ---- who says it arrived -------------------------------------- */}
+      <div className="border-t border-line px-4 py-3 text-xs">
+        {f.tracking && (
+          <div className="mb-2 text-ink-soft">
+            {ar ? "مرجع" : "Reference"}: <span dir="ltr" className="text-ink">{f.tracking}</span>
+          </div>
+        )}
+
+        {speaks && shipment ? (
+          /* One fulfillment, one shipment: this card IS that shipment. */
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-ink-soft">{ar ? "المندوب" : "Courier"}:</span>
+            <span className="font-medium text-ink">{shipment.courierName || (ar ? "غير معيَّن" : "Unassigned")}</span>
+            <StatusPill
+              label={ar ? SHIPMENT_STATUS[shipment.status].ar : SHIPMENT_STATUS[shipment.status].en}
+              tone={SHIPMENT_STATUS[shipment.status].tone}
+            />
+            {shipment.reportedStatus && !shipment.confirmedAt && (
+              <span className="text-amber-700">
+                {ar ? "بانتظار التأكيد" : "awaiting confirmation"}
+                {" · "}
+                {ar ? SHIPMENT_STATUS[shipment.reportedStatus].ar : SHIPMENT_STATUS[shipment.reportedStatus].en}
+              </span>
+            )}
+          </div>
+        ) : hasShipment ? (
+          /*
+            Several fulfilments and one shipment. Saying which one the courier
+            carried would be invention, so this says what is actually known and
+            points at the card that owns it.
+          */
+          <div className="text-ink-soft">
+            {ar
+              ? "المندوب يتابع الطلب كشحنة واحدة، فلا يمكن ربط حالته بهذه الشحنة بالتحديد — انظري بطاقة المندوب بالأسفل."
+              : "The courier tracks this order as a single shipment, so its status can't be pinned to this fulfillment — see the courier card below."}
+          </div>
+        ) : (
+          <div className="text-ink-soft">
+            {ar ? "لا يوجد مندوب لهذا الطلب." : "No courier on this order."}
+          </div>
+        )}
+
+        {f.deliveredAt && (
+          <div className="mt-2 text-ink-soft">
+            {ar ? "سُلّم يدوياً" : "Marked delivered by hand"} · {fmtTime(f.deliveredAt)}
+            {f.deliveredBy ? ` · ${f.deliveredBy}` : ""}
+          </div>
+        )}
+
+        {offerManual && (
+          <button onClick={() => onDelivered(f.id)} className="no-print btn-outline mt-2 h-8 px-3 text-xs">
+            {ar ? "تعليم كمُسلَّم" : "Mark as delivered"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One product row, shared by all three kinds of card. */
+function LineRow({
+  name, variantTitle, sku, imageUrl, price, quantity, lang, ar, struck, footnote, hidePrice,
+}: {
+  name: string;
+  variantTitle: string | null;
+  sku: string | null;
+  imageUrl: string | null;
+  price: number;
+  quantity: number;
+  lang: Lang;
+  ar: boolean;
+  struck?: boolean;
+  footnote?: string;
+  hidePrice?: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-3 px-4 py-3">
+      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-page">
+        {imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={imageUrl} alt="" className="h-full w-full object-cover" />
+        ) : null}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className={`line-clamp-1 text-sm font-medium text-ink ${struck ? "line-through" : ""}`}>{name}</div>
+        <div className="text-xs text-ink-soft">
+          {variantTitle ? `${variantTitle} · ` : ""}
+          {sku ? <span dir="ltr">{sku}</span> : null}
+        </div>
+        {footnote && <div className="mt-0.5 text-xs text-ink-soft">{footnote}</div>}
+      </div>
+      <div className="text-end text-sm">
+        {hidePrice ? (
+          <div className="text-ink-muted">×{num(quantity, lang)}</div>
+        ) : (
+          <>
+            <div className="text-ink-muted">{egp(price, lang)} × {num(quantity, lang)}</div>
+            <div className="font-semibold text-ink">{egp(price * quantity, lang)}</div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
   orderNumber: string;
   ar: boolean;
