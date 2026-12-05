@@ -14,7 +14,14 @@ import { isMailerReady } from "@/lib/mailer";
 import { phoneVariants } from "@/lib/phone";
 import { normalizeChannel, type Channel } from "@/lib/channel";
 import { queuePendingEntry } from "@/lib/accounting/post-order";
-import { isEditableEntry, placedMessage, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
+import {
+  isEditableEntry,
+  isEditableType,
+  placedMessage,
+  returnMessage,
+  tagsMessage,
+  TIMELINE_EDITING_ENABLED,
+} from "@/lib/order-timeline";
 import { noteChange } from "@/lib/order-note";
 import { writeAudit, currentActor } from "@/lib/audit";
 import { maskedChange } from "@/lib/mask";
@@ -506,6 +513,35 @@ export async function createOrderReturn(
       }
     }
 
+    // An exchange already writes its own line, inside the transaction that
+    // rewrites the order's items (migration 0071). A plain return wrote
+    // nothing: the money moved and the stock moved and the order's own history
+    // said neither. The return_requests row is the record of what came back,
+    // so this is the timeline's pointer at it rather than the record itself —
+    // which is why it is allowed to fail without failing the return.
+    if (created.data.kind !== "exchange") {
+      const loaded = await loadOrder(supabase, orderNumber, "id");
+      if (loaded.ok) {
+        await logEvent(supabase, s(loaded.order.id), {
+          type: "return",
+          message: returnMessage({
+            reference: created.data.reference,
+            items: created.data.returnCount,
+            refunded,
+            restocked: payload.restock !== false,
+          }),
+          meta: {
+            request_id: created.data.id,
+            reference: created.data.reference,
+            items: created.data.returnCount,
+            refunded,
+            restocked: payload.restock !== false,
+            actor: await currentActor(),
+          },
+        });
+      }
+    }
+
     return {
       ok: true,
       data: {
@@ -656,7 +692,21 @@ export async function getOrderTimeline(orderNumber: string): Promise<ActionResul
       });
     }
 
+    // Since 0080 a fulfillment writes its own order_events row, in the same
+    // transaction, and THAT row is what survives the fulfillment being undone.
+    // The derived line stays for one reason: an install where 0080 has not been
+    // applied yet has fulfillments and no rows for them, and an order's history
+    // is not the place to find out about a missing migration. Once the row
+    // exists the derived line is skipped, so the two can never both show.
+    const recorded = new Set(
+      ((events ?? []) as Row[])
+        .filter((e) => s(e.type) === "fulfilled")
+        .map((e) => s(((e.meta as Row | null) ?? {}).fulfillment_id))
+        .filter(Boolean),
+    );
+
     for (const f of (fulfillments ?? []) as Row[]) {
+      if (recorded.has(s(f.id))) continue;
       const items = Array.isArray(f.order_fulfillment_items) ? (f.order_fulfillment_items as Row[]) : [];
       const qty = items.reduce((sum, i) => sum + n(i.quantity), 0);
       entries.push({
@@ -759,6 +809,11 @@ export async function updateOrderEvent(
     if (readErr) return { ok: false, error: missing(readErr) ? "migration_missing" : readErr.message };
     if (!found) return { ok: false, error: "entry_not_found" };
     const row = found as Row;
+    // The id test above only says there is a row behind the line. Since 0080
+    // the fulfilled / unfulfilled / delivered lines are rows too — written by
+    // the database, describing what happened — and those are not a wording
+    // anyone gets to revise. Only a comment is typed by a person.
+    if (!isEditableType(s(row.type))) return { ok: false, error: "entry_not_editable" };
 
     const meta = { ...((row.meta as Row | null) ?? {}), edited_at: new Date().toISOString() };
     const { error } = await supabase
@@ -1142,8 +1197,27 @@ export async function updateOrderTags(orderNumber: string, tags: string[]): Prom
   const clean = Array.from(new Set(tags.map((t) => t.trim()).filter(Boolean))).slice(0, 40);
   try {
     const supabase = getServerSupabase();
+    // Read the old set first. Tags are how an order gets found again later
+    // ("call before", "fragile", "gift"), and a tag coming off is as much a
+    // decision as one going on — with no before/after there was nothing to
+    // show for either.
+    const loaded = await loadOrder(supabase, orderNumber, "id,tags");
+    if (!loaded.ok) return { ok: false, error: loaded.error };
+    const before = Array.isArray(loaded.order.tags) ? (loaded.order.tags as unknown[]).map(s) : [];
+
     const { error } = await supabase.from("store_orders").update({ tags: clean }).eq("order_number", orderNumber);
     if (error) return { ok: false, error: missing(error) ? "migration_missing" : error.message };
+
+    // Nothing to say when nothing moved: pressing save on an unchanged set is
+    // not an event, and a timeline full of them is one nobody reads.
+    const same = before.length === clean.length && before.every((t, i) => t === clean[i]);
+    if (!same) {
+      await logEvent(supabase, s(loaded.order.id), {
+        type: "tags",
+        message: tagsMessage(before, clean),
+        meta: { before, after: clean, actor: await currentActor() },
+      });
+    }
     return { ok: true, data: { tags: clean } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
