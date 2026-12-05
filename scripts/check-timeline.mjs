@@ -22,8 +22,14 @@ function load(rel) {
   return import("data:text/javascript;base64," + Buffer.from(js, "utf8").toString("base64"));
 }
 
-const { isEditableEntry, isEditableType, placedMessage, returnMessage, tagsMessage } =
-  await load("src/lib/order-timeline.ts");
+const {
+  courierReportMessage,
+  isEditableEntry,
+  isEditableType,
+  placedMessage,
+  returnMessage,
+  tagsMessage,
+} = await load("src/lib/order-timeline.ts");
 
 let pass = 0;
 let fail = 0;
@@ -280,6 +286,44 @@ ok("…after reading the row, so the type is the row's and not the caller's",
    actionsSrc.indexOf("const row = found as Row;") < actionsSrc.indexOf("if (!isEditableType(s(row.type)))"));
 ok("the screen gates the pencil on both halves",
    /isEditableEntry\(entry\.id\) && isEditableType\(entry\.type\)/.test(uiSrc));
+
+
+// ---- the courier's report, on the order's own history -----------------------
+// Delivery is the most consequential thing that happens to an order and the
+// courier is the one who says it (0078's courier_reports_delivery guard keeps
+// it that way). submitMyReport wrote it onto the shipment and into the courier
+// log, and the order's timeline said nothing.
+ok("a report names the courier and what they said",
+   courierReportMessage({ courier: "Ahmed", status: "delivered" })
+     === "Courier Ahmed reported delivered");
+ok("the status reads as words, not as a column value",
+   courierReportMessage({ courier: "Ahmed", status: "out_for_delivery" })
+     === "Courier Ahmed reported out for delivery");
+ok("money collected is on the line, with how",
+   courierReportMessage({ courier: "Ahmed", status: "delivered", cash: 450, method: "cash" })
+     === "Courier Ahmed reported delivered · 450 collected (cash)");
+ok("collecting nothing is not mentioned",
+   !courierReportMessage({ courier: "Ahmed", status: "failed", cash: 0 }).includes("collected"));
+// A failed delivery's reason is the whole value of reading this back later.
+ok("the courier's reason is kept on the line",
+   courierReportMessage({ courier: "Ahmed", status: "failed", note: "nobody home" })
+     === "Courier Ahmed reported failed · nobody home");
+ok("a report with no courier name still reads",
+   courierReportMessage({ status: "delivered" }) === "Courier report: delivered");
+ok("a report with no status at all still reads",
+   courierReportMessage({ courier: "Ahmed", status: "" }) === "Courier Ahmed reported no status");
+
+const courierSrc = fs.readFileSync(path.join(ROOT, "src/app/courier/actions.ts"), "utf8");
+ok("submitMyReport writes the line", /type: "courier_report"/.test(courierSrc));
+ok("…through the one builder, not a sentence typed here",
+   /message: courierReportMessage\(\{/.test(courierSrc)
+   && /courierReportMessage } from "@\/lib\/order-timeline"/.test(courierSrc));
+ok("…against the order the shipment belongs to",
+   /\.eq\("order_number", s\(ship\.order_number\)\)/.test(courierSrc));
+// The shipment keeps the report either way: a timeline hiccup must not lose a
+// courier's delivery.
+ok("…and cannot fail the report",
+   /the timeline is a log; the report is already on the shipment/.test(courierSrc));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

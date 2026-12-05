@@ -137,3 +137,37 @@ export function returnMessage(o: {
     (o.restocked === false ? " · not restocked" : "")
   );
 }
+
+/**
+ * The line for a courier's own report.
+ *
+ * Delivery is the single most consequential thing that happens to an order,
+ * and it is not the dashboard that says so — it comes from the courier
+ * (migration 0078's `courier_reports_delivery` guard exists to keep it that
+ * way). submitMyReport wrote the status onto the shipment and a row into the
+ * courier log, and the order's own history said nothing at all: the one place
+ * anyone looks to find out what happened to an order was silent about the
+ * thing that happened to it.
+ *
+ * A re-submitted report is another line rather than a correction of the first.
+ * That is the point of a record: the courier saying "failed" at six and
+ * "delivered" at eight is two facts, and which came first matters.
+ */
+export function courierReportMessage(o: {
+  courier?: string | null;
+  status: string;
+  cash?: number;
+  method?: string | null;
+  note?: string | null;
+}): string {
+  const who = (o.courier ?? "").trim();
+  const status = (o.status ?? "").trim().replace(/_/g, " ") || "no status";
+  const cash = Math.max(0, Number(o.cash) || 0);
+  const method = (o.method ?? "").trim();
+  const note = (o.note ?? "").trim();
+  return (
+    `Courier ${who || "report"}${who ? " reported" : ":"} ${status}` +
+    (cash > 0 ? ` · ${cash} collected${method ? ` (${method})` : ""}` : "") +
+    (note ? ` · ${note}` : "")
+  );
+}
