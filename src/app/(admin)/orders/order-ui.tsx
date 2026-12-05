@@ -17,7 +17,7 @@ import { StatusPill, type PillTone } from "@/components/dashboard-ui";
 import { Modal, Field, fieldClass } from "@/components/modal";
 import { IcCash, IcCourier, IcEdit, IcChevron } from "@/components/icons";
 import { collectPayment, refundPayment, fulfillOrder, updateOrderEvent, type TimelineEntry } from "./actions";
-import { isEditableEntry, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
+import { isEditableEntry, isEditableType, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
 
 export type StatusMeta = { tone: PillTone; hollow: boolean; ar: string; en: string };
 
@@ -129,7 +129,11 @@ export function TimelineRow({ orderNumber, ar, entry, onChanged, fmtTime }: {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const editable = isEditableEntry(entry.id);
+  // Both: a row of its own to edit, and a line somebody actually wrote. The
+  // fulfilled / unfulfilled / delivered lines are rows since 0080, so the id
+  // test alone would offer a pencil on the database's own account of events.
+  // updateOrderEvent refuses either way — this is the signpost, not the rule.
+  const editable = isEditableEntry(entry.id) && isEditableType(entry.type);
   // A note change carries its wording and an order edit carries its changes;
   // everything else is just the one line.
   const note = entry.note;

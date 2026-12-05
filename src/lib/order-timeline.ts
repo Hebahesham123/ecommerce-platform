@@ -1,18 +1,26 @@
 /**
  * Which timeline entries are rows of their own.
  *
- * `getOrderTimeline` merges three sources into one list: real rows from
- * `order_events` (comments, holds, cancels, invoices, courier notes), and
- * entries it *derives* from the order itself, from the payments ledger and
- * from the fulfillment log. A derived entry is given a prefixed id because
- * there is no row behind it — "placed this order" is the order, and a payment
- * line is a row in `order_payments`. Editing one of those from the timeline
- * would change nothing, so they stay read-only; refunds and undo-fulfillment
- * are the flows that change them.
+ * `getOrderTimeline` merges real rows from `order_events` with two kinds of
+ * entry it *derives*: the order's own first line, and the payments ledger. A
+ * derived entry is given a prefixed id because there is no row behind it —
+ * "placed this order" is the order, and a payment line is a row in
+ * `order_payments`. Editing one of those from the timeline would change
+ * nothing, so they stay read-only.
+ *
+ * The fulfillment log used to be derived here too, and that was the bug
+ * migration 0080 exists to fix: the line describing a fulfillment WAS the
+ * fulfillment, so undoing one deleted the record that it had ever happened.
+ * Since 0080, order_fulfill, order_unfulfill and the delivered mark each write
+ * their own row, in the same transaction, hung off the ORDER rather than off
+ * the fulfillment — so there is nothing for the undo to take away. The `ful-`
+ * branch is still in getOrderTimeline for an install that has not applied 0080
+ * yet, and is skipped once the row exists.
  *
  * The screen and the server action both ask this one function, so they can
  * never disagree about which entries offer an edit. (Nothing deletes a
- * timeline entry — see the note where deleteOrderEvent used to be.)
+ * timeline entry — since 0080 that is true of the database too, by trigger,
+ * not only of the code. See the note where deleteOrderEvent used to be.)
  */
 /**
  * Whether a timeline line can be corrected at all.
@@ -72,5 +80,60 @@ export function placedMessage(o: {
   return (
     `Created${draft ? ` from draft ${draft}` : ""}` +
     ` by ${who ? `${who} (staff)` : "staff"}`
+  );
+}
+
+/**
+ * Which kinds of line a person may correct.
+ *
+ * `isEditableEntry` above answers "is there a row behind this at all", which
+ * is not the same question. Since 0080 the fulfilled / unfulfilled / delivered
+ * lines ARE rows of their own — written by the database inside the same
+ * transaction as the thing they record — so the id test alone would start
+ * offering a pencil on them the day TIMELINE_EDITING_ENABLED goes true.
+ *
+ * A machine-written line is not someone's wording to correct; it is what
+ * happened. Only a comment is typed by a person, so only a comment is theirs
+ * to fix.
+ */
+const EDITABLE_TYPES = new Set(["comment"]);
+
+export function isEditableType(type: string | null | undefined): boolean {
+  return EDITABLE_TYPES.has((type ?? "").trim());
+}
+
+/**
+ * The line for a change of tags.
+ *
+ * Tags are how orders get found later ("gift", "fragile", "call before"), and
+ * until now changing them left no trace at all — the order simply had
+ * different tags than it did yesterday, with nothing to say who changed them
+ * or when. Both sides are named because the interesting part of a tag change
+ * is usually what came off.
+ */
+export function tagsMessage(before: string[], after: string[]): string {
+  const list = (t: string[]) => (t.length ? t.join(", ") : "none");
+  return `Tags: ${list(before)} → ${list(after)}`;
+}
+
+/**
+ * The line for a return taken in from the order screen.
+ *
+ * An exchange already writes its own (migration 0071, inside the transaction
+ * that rewrites the order's lines), so this is for the plain return: items
+ * came back, and some money may have gone with them.
+ */
+export function returnMessage(o: {
+  reference: string;
+  items: number;
+  refunded?: number;
+  restocked?: boolean;
+}): string {
+  const items = Math.max(0, Math.trunc(Number(o.items) || 0));
+  const refunded = Math.max(0, Number(o.refunded) || 0);
+  return (
+    `Return ${o.reference} · ${items} item${items === 1 ? "" : "s"} sent back` +
+    (refunded > 0 ? ` · ${refunded} refunded` : "") +
+    (o.restocked === false ? " · not restocked" : "")
   );
 }
