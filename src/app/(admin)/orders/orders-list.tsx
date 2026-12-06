@@ -530,14 +530,14 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
               key={c.key + c.label}
               type="button"
               onClick={() => setTab(c.key as Tab)}
-              className={`card flex items-center gap-3 p-4 text-start transition-shadow hover:shadow-md ${on ? "ring-2 ring-brand-500/40" : ""}`}
+              className={`card flex items-center gap-2.5 p-3 text-start sm:gap-3 sm:p-4 transition-shadow hover:shadow-md ${on ? "ring-2 ring-brand-500/40" : ""}`}
             >
-              <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full ${c.tint}`}>
+              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full sm:h-11 sm:w-11 ${c.tint}`}>
                 <Icon className="h-5 w-5" />
               </span>
               <span className="min-w-0">
                 <span className="block truncate text-xs font-medium text-ink-soft">{c.label}</span>
-                <span className="block truncate text-xl font-bold tabular-nums text-ink">{c.value}</span>
+                <span className="block truncate text-base font-bold tabular-nums text-ink sm:text-xl">{c.value}</span>
                 <span className="block truncate text-xs text-ink-muted">{c.sub}</span>
               </span>
             </button>

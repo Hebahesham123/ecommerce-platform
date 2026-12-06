@@ -66,7 +66,8 @@ export function KpiCard({
           )}
         </div>
         {showSpark && (
-          <div className="mt-1" dir="ltr">
+          // A phone's half-width card has no room for both: the number wins.
+          <div className="mt-1 hidden sm:block" dir="ltr">
             <Sparkline data={spark!} tone={tone} width={88} height={40} />
           </div>
         )}
