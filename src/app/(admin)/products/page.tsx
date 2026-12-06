@@ -306,7 +306,7 @@ export default function ProductsPage() {
             )}
           </span>
           <span className="min-w-0">
-            <span className="block truncate font-medium text-ink">{p.name}</span>
+            <span className="block max-w-[22rem] truncate font-medium text-ink" title={p.name}>{p.name}</span>
           </span>
         </span>
       ),
