@@ -375,7 +375,38 @@ export function ProductEditor({
                 {isNew ? t("new_product") : t("edit_product")}
               </h2>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {/* How a customer sees it. Both open the saved product, not
+                  unsaved edits: View is the live shop page (active products
+                  only); Preview renders it in the published theme, drafts too. */}
+              {!isNew && item.id && (
+                <>
+                  {item.status === "active" && (
+                    <a
+                      href={`/products/open?id=${encodeURIComponent(item.id)}&mode=view`}
+                      target="_blank"
+                      rel="noopener"
+                      className="btn-outline h-9"
+                      title={ar ? "فتح صفحة المنتج في المتجر" : "Open the product page in the shop"}
+                    >
+                      {ar ? "عرض" : "View"}
+                    </a>
+                  )}
+                  <a
+                    href={`/products/open?id=${encodeURIComponent(item.id)}&mode=preview`}
+                    target="_blank"
+                    rel="noopener"
+                    className="btn-outline h-9"
+                    title={
+                      ar
+                        ? "كما ستراه العميلة، حتى لو كان مسودة (آخر نسخة محفوظة)"
+                        : "As the customer will see it, even as a draft (last saved version)"
+                    }
+                  >
+                    {ar ? "معاينة" : "Preview"}
+                  </a>
+                </>
+              )}
               <select
                 value={draft.status}
                 onChange={(e) => set("status", e.target.value as ProductStatus)}

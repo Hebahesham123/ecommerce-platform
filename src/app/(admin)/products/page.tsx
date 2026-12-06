@@ -364,6 +364,31 @@ export default function ProductsPage() {
       cell: (p) => <span className="text-ink-muted">{p.vendor?.trim() || "—"}</span>,
       hideBelow: "lg",
     },
+    {
+      // How a customer sees it: the live page (active only) and the theme
+      // preview, which shows drafts too. See /products/open.
+      key: "open",
+      header: "",
+      rank: "secondary",
+      align: "end",
+      cell: (p) => {
+        const id = p.items[0]?.id;
+        if (!id) return null;
+        const href = (mode: "view" | "preview") => `/products/open?id=${encodeURIComponent(id)}&mode=${mode}`;
+        return (
+          <span className="inline-flex gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+            {p.status === "active" && (
+              <a href={href("view")} target="_blank" rel="noopener" className="btn-ghost h-7 px-2 text-xs">
+                {ar ? "عرض" : "View"}
+              </a>
+            )}
+            <a href={href("preview")} target="_blank" rel="noopener" className="btn-ghost h-7 px-2 text-xs">
+              {ar ? "معاينة" : "Preview"}
+            </a>
+          </span>
+        );
+      },
+    },
   ];
 
   return (

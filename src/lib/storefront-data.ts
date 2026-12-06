@@ -448,6 +448,11 @@ function membersOf(def: CollectionDef, products: ProductDrop[]): ProductDrop[] {
  * falls back to grouping by `category`, which is how it behaved before the
  * Collections page existed — so a store never loses its navigation.
  */
+/** The dashboard's theme preview, which only the dashboard login can open. */
+export function isPreviewMount(mount: string): boolean {
+  return mount.startsWith("/online-store/themes/");
+}
+
 export function buildCatalog(
   rows: Row[],
   shop: ShopInfo,
@@ -456,13 +461,24 @@ export function buildCatalog(
   menus: MenuDef[] = [],
 ): Catalog {
   // Only sellable rows reach the theme: active status and a real price.
+  //
+  // The admin theme preview (behind the dashboard password) also keeps DRAFT
+  // products, so the dashboard's "Preview" button can show a product exactly
+  // as a customer will see it before it is published. Drafts are reachable by
+  // their own page only: they join no collection, search or home listing,
+  // because the preview should otherwise look like the live shop.
+  const previewDrafts = isPreviewMount(mount);
   const sellable: Row[] = [];
+  const drafts: Row[] = [];
   let hidden = 0;
   for (const r of rows) {
     const status = String(r.status ?? "active");
     const price = numOrNull(r.price);
-    if (status !== "active" || price == null || price <= 0) hidden++;
-    else sellable.push(r);
+    if (status === "active" && price != null && price > 0) sellable.push(r);
+    else {
+      hidden++;
+      if (previewDrafts && status === "draft") drafts.push(r);
+    }
   }
 
   // Group variants by the product they belong to. The name is the fallback
@@ -538,6 +554,19 @@ export function buildCatalog(
   }
 
   const productByHandle = new Map(products.map((p) => [p.handle, p]));
+  if (drafts.length) {
+    const draftGroups = new Map<string, Row[]>();
+    for (const r of drafts) {
+      const k = str(r.product_id) ?? (str(r.product_name) ?? String(r.id)).toLowerCase();
+      if (!draftGroups.has(k)) draftGroups.set(k, []);
+      draftGroups.get(k)!.push(r);
+    }
+    for (const group of draftGroups.values()) {
+      const joined = group[0].products as { handle?: unknown } | null | undefined;
+      const handle = str(joined?.handle) ?? handleize(group[0].product_name);
+      if (!productByHandle.has(handle)) productByHandle.set(handle, buildProduct(group, handle, mount));
+    }
+  }
   const collectionByHandle = new Map(collections.map((c) => [c.handle, c]));
   const variantById = new Map<string, { variant: VariantDrop; product: ProductDrop }>();
   for (const p of products)
