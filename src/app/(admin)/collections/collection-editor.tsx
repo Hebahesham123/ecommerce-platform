@@ -70,10 +70,11 @@ export function groupPickerProducts(items: InventoryItem[]): PickerProduct[] {
       title: productName,
       itemId: group[0].id,
       image: withImg.imageUrl,
-      category: group[0].category,
+      // Product-level facts from the first variant that has one, as the shop reads them.
+      category: group.map((g) => g.category).find(Boolean) ?? null,
       // The type the shop shows: its own, else the category (storefront-data).
-      productType: group[0].productType || group[0].category,
-      vendor: group[0].vendor,
+      productType: group.map((g) => g.productType).find(Boolean) ?? group.map((g) => g.category).find(Boolean) ?? null,
+      vendor: group.map((g) => g.vendor).find(Boolean) ?? null,
       tags: [...new Set(group.flatMap((g) => g.tags))],
       status: group[0].status,
       variants: group.length,

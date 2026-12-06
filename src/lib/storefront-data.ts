@@ -247,7 +247,11 @@ function buildProduct(rows: Row[], handle: string, mount: string): ProductDrop {
 
   const first = rows[0];
   const description = String(rows.find((r) => str(r.description))?.description ?? "");
-  const category = str(first.category);
+  // Product-level facts, as in Shopify: the first variant that has one. Some
+  // products carry the vendor or type on one variant and a blank on another,
+  // and reading only the first variant dropped them out of their collections.
+  const firstOf = (k: string) => rows.map((r) => str(r[k])).find(Boolean) ?? null;
+  const category = firstOf("category");
 
   return {
     id: String(first.id),
@@ -263,8 +267,8 @@ function buildProduct(rows: Row[], handle: string, mount: string): ProductDrop {
     published_at: String(first.created_at ?? ""),
     created_at: String(first.created_at ?? ""),
     updated_at: String(first.updated_at ?? ""),
-    vendor: str(first.vendor) ?? "",
-    type: str(first.product_type) ?? category ?? "",
+    vendor: firstOf("vendor") ?? "",
+    type: firstOf("product_type") ?? category ?? "",
     tags: tagsOf(rows),
     available: variants.some((v) => v.available),
     price: priceMin,

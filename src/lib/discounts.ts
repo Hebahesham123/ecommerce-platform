@@ -29,6 +29,8 @@ export type Discount = {
 
   appliesTo: AppliesTo;
   appliesToIds: RefItem[];
+  /** Fixed amount off products: once per order (true) or off each eligible item. */
+  appliesOncePerOrder: boolean;
 
   // Buy X Get Y
   buyType: MinRequirement | null;
@@ -139,6 +141,7 @@ export function emptyDiscount(method: DiscountMethod = "code"): Discount {
     value: null,
     appliesTo: "all",
     appliesToIds: [],
+    appliesOncePerOrder: false,
     buyType: "minimum_quantity",
     buyValue: null,
     buyItemScope: "all",
