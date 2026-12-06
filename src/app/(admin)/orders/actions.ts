@@ -656,7 +656,50 @@ export async function getOrderTimeline(orderNumber: string): Promise<ActionResul
       });
     }
 
+    // Fulfillment history comes from the audit log, which nothing deletes from.
+    // order_unfulfill DELETEs the fulfillment row, so a timeline built only from
+    // order_fulfillments lost the line the moment someone pressed Undo - and a
+    // partial fulfillment followed by the rest read as two identical "N items
+    // fulfilled" lines. The audit row records what the order became
+    // (partial / fulfilled), so each step says so and stays said.
+    const { data: audits } = await supabase
+      .from("admin_audit")
+      .select("id,action,at,meta,after_data")
+      .eq("subject", s(order.order_number) || orderNumber)
+      .in("action", ["order.fulfill", "order.unfulfill", "order.fulfillment_delivered"]);
+    const auditedFulfillments = new Set<string>();
+    for (const a of (audits ?? []) as Row[]) {
+      const meta = (a.meta as Row | null) ?? {};
+      const after = (a.after_data as Row | null) ?? {};
+      const seq = n(meta.sequence);
+      const ref = seq ? ` (#${s(order.order_number) || orderNumber}-F${seq})` : "";
+      const units = n(meta.units);
+      const items = `${units} item${units === 1 ? "" : "s"}`;
+      const action = s(a.action);
+      let message: string;
+      if (action === "order.fulfill") {
+        if (meta.fulfillment_id) auditedFulfillments.add(s(meta.fulfillment_id));
+        const status = s(after.fulfillment_status);
+        const what = status === "partial" ? "Partially fulfilled" : status === "fulfilled" ? "Fulfilled" : "Fulfillment";
+        message = `${what} · ${items}${ref}${meta.tracking ? ` · ${s(meta.tracking)}` : ""}`;
+      } else if (action === "order.unfulfill") {
+        message = `Fulfillment undone · ${items} back to unfulfilled${ref}`;
+      } else {
+        message = `Marked delivered${ref}`;
+      }
+      entries.push({
+        id: `aud-${s(a.id)}`,
+        type: action === "order.unfulfill" ? "unfulfilled" : action === "order.fulfill" ? "fulfilled" : "delivered",
+        actor: "staff",
+        message,
+        createdAt: s(a.at),
+      });
+    }
+
+    // Fulfillments from before the audit existed (0078) have no audit row;
+    // they still show, from the fulfillment itself.
     for (const f of (fulfillments ?? []) as Row[]) {
+      if (auditedFulfillments.has(s(f.id))) continue;
       const items = Array.isArray(f.order_fulfillment_items) ? (f.order_fulfillment_items as Row[]) : [];
       const qty = items.reduce((sum, i) => sum + n(i.quantity), 0);
       entries.push({
@@ -1150,28 +1193,13 @@ export async function updateOrderTags(orderNumber: string, tags: string[]): Prom
   }
 }
 
-/** Save the staff-facing note. */
 /**
  * Save the order's staff note, and record it on the timeline.
  *
- * Append-only. Everything already written has to still be there, character
- * for character, at the start of what is being saved — so a note can be added
- * to as often as the order needs, and never rewritten or cleared.
- *
- * It used to be written ONCE, which protected the record at the cost of the
- * thing a note is for: an order picks up a second instruction, and there was
- * nowhere to put it. Appending protects the same thing. A note is the record
- * of what was agreed with a customer, and a record that can be rewritten
- * afterwards is not much of a record — but adding to it is not rewriting it.
- *
- * Correcting a wording is still refused, deliberately: until staff sign-ins
- * exist (security plan 3.3) an edit would be anonymous, which is the same
- * reason TIMELINE_EDITING_ENABLED is off. Write the correction as a further
- * line; both readings stay visible.
- *
- * The refusal lives here rather than in the screen. A server action is a POST
- * endpoint whose id travels in the public page bundle, so a button that is
- * not drawn is not a rule.
+ * The note can be added to, reworded or cleared (the owner's call,
+ * 2026-12-06). Every save that changes it writes a timeline row with the
+ * wording before and after and who was signed in, and nothing deletes a
+ * timeline row, so an edit never loses what the note used to say.
  *
  * Returns the timeline entry it wrote so the screen can show it without
  * reloading, or null when nothing changed.
@@ -1190,8 +1218,8 @@ export async function saveAdminNote(
     const before = s(loaded.order.admin_note).trim();
 
     // One rule, shared with the screen that draws the box (see order-note.ts).
+    // Any change is allowed; what changes is the line it leaves below.
     const change = noteChange(before, after);
-    if (change === "rewrites") return { ok: false, error: "note_locked" };
 
     const { error } = await supabase
       .from("store_orders")
@@ -1200,10 +1228,13 @@ export async function saveAdminNote(
     if (error) return { ok: false, error: missing(error) ? "migration_missing" : error.message };
     if (change === "unchanged") return { ok: true, data: null };
 
-    // Only one transition is reachable now that nothing can be rewritten or
-    // cleared: text was added. The entry still carries both wordings, so the
-    // timeline shows which part of the note is the new part.
-    const message = before ? "Note added to" : "Note added";
+    // The entry carries both wordings, so the timeline keeps what the note
+    // said before this save - the only record of it once it is edited or
+    // cleared, and nothing deletes a timeline row.
+    const message =
+      change === "cleared" ? "Note removed"
+      : change === "edited" ? "Note edited"
+      : before ? "Note added to" : "Note added";
     try {
       const { data } = await supabase
         .from("order_events")
@@ -1212,7 +1243,7 @@ export async function saveAdminNote(
           actor: "staff",
           type: "note_edited",
           message,
-          meta: { note_before: before, note_after: after },
+          meta: { note_before: before, note_after: after, by: (await currentActor()) || null },
         })
         .select("id,created_at")
         .single();
