@@ -3,8 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  ResponsiveContainer, AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip,
+  ResponsiveContainer, ComposedChart, Area, Bar, CartesianGrid, XAxis, YAxis, Tooltip,
+  PieChart, Pie, Cell,
 } from "recharts";
+import { lifecycleHex, labels } from "@/lib/data";
+import { LifecycleBadge } from "@/components/status";
 import { useI18n, egp, num } from "@/lib/i18n";
 import {
   type InventoryItem, totalAvailable, stockStatus, LOW_STOCK_THRESHOLD,
@@ -14,7 +17,6 @@ import { getLowStockThreshold } from "../settings/stock-actions";
 import { listStoreOrders, type PlacedOrder } from "../orders/actions";
 import { PageHeader } from "@/components/page-header";
 import { KpiCard, Panel, ChartFrame, chartAxis } from "@/components/analytics-ui";
-import { CHART, useIsDark, type ChartColor } from "@/lib/chart-theme";
 
 /**
  * The overview.
@@ -51,8 +53,6 @@ function delta(now: number, before: number): number | undefined {
 export default function DashboardPage() {
   const { t, lang } = useI18n();
   const ar = lang === "ar";
-  const dark = useIsDark();
-  const c = (k: ChartColor) => CHART[k][dark ? "dark" : "light"];
 
   const [items, setItems] = useState<InventoryItem[]>([]);
 
@@ -87,18 +87,25 @@ export default function DashboardPage() {
 
   const days = useMemo(() => lastDays(DAYS), []);
   const series = useMemo(() => {
-    const byDay = new Map(days.map((d) => [d, { sales: 0, orders: 0 }]));
+    const byDay = new Map(days.map((d) => [d, { sales: 0, orders: 0, phones: new Set<string>() }]));
     for (const o of live) {
       const slot = byDay.get(dayOf(o.createdAt || o.date));
       if (!slot) continue;
       slot.sales += o.total;
       slot.orders += 1;
+      slot.phones.add(o.phone);
     }
-    return days.map((d) => ({
-      day: d,
-      label: new Date(d).toLocaleDateString(ar ? "ar-EG" : "en-GB", { day: "numeric", month: "short" }),
-      ...byDay.get(d)!,
-    }));
+    return days.map((d) => {
+      const v = byDay.get(d)!;
+      return {
+        day: d,
+        label: new Date(d).toLocaleDateString(ar ? "ar-EG" : "en-GB", { day: "numeric", month: "short" }),
+        sales: v.sales,
+        orders: v.orders,
+        aov: v.orders ? Math.round(v.sales / v.orders) : 0,
+        customers: v.phones.size,
+      };
+    });
   }, [days, live, ar]);
 
   // This fortnight against the one before it, so a delta means something.
@@ -132,6 +139,22 @@ export default function DashboardPage() {
     };
   }, [live, days]);
 
+  // Every order in the window by where it stands, cancelled included: the
+  // donut is about the pipeline, not the takings.
+  const byStatus = useMemo(() => {
+    const start = new Date(days[0]).getTime();
+    const counts = new Map<PlacedOrder["lifecycle"], number>();
+    for (const o of placed) {
+      if (new Date(o.createdAt || o.date).getTime() < start) continue;
+      counts.set(o.lifecycle, (counts.get(o.lifecycle) ?? 0) + 1);
+    }
+    const order: PlacedOrder["lifecycle"][] = ["placed", "confirmed", "packed", "shipped", "completed", "cancelled"];
+    return order
+      .map((k) => ({ key: k, name: t(labels.lifecycleKey[k]), value: counts.get(k) ?? 0, color: lifecycleHex[k] }))
+      .filter((r) => r.value > 0);
+  }, [placed, days, t]);
+  const statusTotal = byStatus.reduce((n, r) => n + r.value, 0);
+
   const stock = useMemo(() => {
     const low = items.filter((i) => stockStatus(totalAvailable(i), lowAt) === "low_stock");
     const out = items.filter((i) => totalAvailable(i) <= 0);
@@ -164,37 +187,52 @@ export default function DashboardPage() {
       />
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <KpiCard label={t("kpi_revenue")} value={egp(stats.revenue, lang)} delta={stats.revenueDelta} note={period} loading={loading} />
-        <KpiCard label={t("kpi_orders")} value={num(stats.orders, lang)} delta={stats.ordersDelta} note={period} loading={loading} />
-        <KpiCard label={t("kpi_aov")} value={egp(stats.aov, lang)} delta={stats.aovDelta} note={period} loading={loading} />
-        <KpiCard label={ar ? "العملاء" : "Customers"} value={num(stats.customers, lang)} delta={stats.customersDelta} note={period} loading={loading} />
+        <KpiCard label={t("kpi_revenue")} value={egp(stats.revenue, lang)} delta={stats.revenueDelta} note={period} loading={loading} spark={series.map((d) => d.sales)} tone="brand" />
+        <KpiCard label={t("kpi_orders")} value={num(stats.orders, lang)} delta={stats.ordersDelta} note={period} loading={loading} spark={series.map((d) => d.orders)} tone="sky" />
+        <KpiCard label={t("kpi_aov")} value={egp(stats.aov, lang)} delta={stats.aovDelta} note={period} loading={loading} spark={series.map((d) => d.aov)} tone="amber" />
+        <KpiCard label={ar ? "العملاء" : "Customers"} value={num(stats.customers, lang)} delta={stats.customersDelta} note={period} loading={loading} spark={series.map((d) => d.customers)} tone="emerald" />
       </div>
 
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
         <Panel
           className="lg:col-span-2"
           title={ar ? "الإيرادات" : "Revenue"}
-          action={<span className="text-sm font-semibold text-ink">{egp(stats.revenue, lang)}</span>}
+          action={
+            <span className="flex items-center gap-3 text-xs text-ink-muted">
+              <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#7a67e8]" />{ar ? "الإيرادات" : "Revenue"}</span>
+              <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#0ea5e9]" />{ar ? "الطلبات" : "Orders"}</span>
+              <span className="text-sm font-semibold text-ink">{egp(stats.revenue, lang)}</span>
+            </span>
+          }
         >
           <ChartFrame empty={stats.orders === 0} emptyText={ar ? "لا طلبات في هذه الفترة." : "No orders in this period."}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={series} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <ComposedChart data={series} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke="rgba(148,148,168,0.16)" />
                 <XAxis dataKey="label" {...chartAxis} interval="preserveStartEnd" />
-                <YAxis {...chartAxis} width={52} tickFormatter={(v) => num(Number(v), lang)} />
+                <YAxis yAxisId="egp" {...chartAxis} width={48} tickFormatter={(v) => new Intl.NumberFormat(ar ? "ar-EG" : "en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(v))} />
+                <YAxis yAxisId="n" orientation="right" {...chartAxis} width={28} allowDecimals={false} />
                 <Tooltip
-                  cursor={{ stroke: "rgba(148,148,168,0.3)" }}
+                  cursor={{ fill: "rgba(148,148,168,0.08)" }}
                   content={({ active, payload, label }) =>
                     active && payload?.length ? (
-                      <div className="rounded-xl border border-line bg-surface px-3 py-2 text-xs">
+                      <div className="rounded-md border border-line bg-surface px-3 py-2 text-xs shadow-pop">
                         <div className="font-semibold text-ink">{label}</div>
-                        <div className="mt-1 text-ink-muted">{egp(Number(payload[0].value), lang)}</div>
+                        <div className="mt-1 flex items-center gap-1.5 text-ink-muted">
+                          <span className="h-2 w-2 rounded-full" style={{ background: "#7a67e8" }} />
+                          {ar ? "الإيرادات" : "Revenue"}: <b className="text-ink">{egp(Number(payload.find((p) => p.dataKey === "sales")?.value ?? 0), lang)}</b>
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-ink-muted">
+                          <span className="h-2 w-2 rounded-full" style={{ background: "#0ea5e9" }} />
+                          {ar ? "الطلبات" : "Orders"}: <b className="text-ink">{num(Number(payload.find((p) => p.dataKey === "orders")?.value ?? 0), lang)}</b>
+                        </div>
                       </div>
                     ) : null
                   }
                 />
-                <Area type="monotone" dataKey="sales" stroke={c("violet")} strokeWidth={2} fill={c("violet")} fillOpacity={0.08} activeDot={{ r: 3 }} />
-              </AreaChart>
+                <Bar yAxisId="n" dataKey="orders" fill="#0ea5e9" fillOpacity={0.35} radius={[3, 3, 0, 0]} maxBarSize={22} />
+                <Area yAxisId="egp" type="monotone" dataKey="sales" stroke="#7a67e8" strokeWidth={2.5} fill="#7a67e8" fillOpacity={0.12} activeDot={{ r: 4 }} />
+              </ComposedChart>
             </ResponsiveContainer>
           </ChartFrame>
         </Panel>
@@ -234,7 +272,39 @@ export default function DashboardPage() {
         </Panel>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <Panel title={ar ? "الطلبات حسب الحالة" : "Orders by status"}>
+          {statusTotal === 0 ? (
+            <p className="px-4 py-4 text-sm text-ink-soft">{ar ? "لا طلبات في هذه الفترة." : "No orders in this period."}</p>
+          ) : (
+            <div className="px-4 pb-4">
+              <div className="relative mx-auto h-44 w-44" dir="ltr">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={byStatus} dataKey="value" nameKey="name" innerRadius="68%" outerRadius="100%" paddingAngle={2} stroke="none">
+                      {byStatus.map((r) => <Cell key={r.key} fill={r.color} />)}
+                    </Pie>
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                  <div className="text-2xl font-bold text-ink">{num(statusTotal, lang)}</div>
+                  <div className="text-[11px] text-ink-soft">{ar ? "طلب" : "orders"}</div>
+                </div>
+              </div>
+              <ul className="mt-4 space-y-2">
+                {byStatus.map((r) => (
+                  <li key={r.key} className="flex items-center gap-2 text-sm">
+                    <LifecycleBadge v={r.key} />
+                    <span className="mx-2 flex h-1.5 flex-1 overflow-hidden rounded-full bg-surface-page">
+                      <span className="block h-full rounded-full" style={{ width: `${(r.value / statusTotal) * 100}%`, background: r.color }} />
+                    </span>
+                    <span className="w-8 text-end font-semibold tabular-nums text-ink">{num(r.value, lang)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Panel>
         <Panel
           title={t("recent_orders")}
           action={<Link href="/orders" className="text-sm font-medium text-brand-600 hover:underline">{t("view_all")}</Link>}
@@ -252,7 +322,10 @@ export default function DashboardPage() {
                     <div className="truncate text-sm font-medium text-ink">{o.customer}</div>
                     <div className="text-xs text-ink-soft">#{o.id} · {o.governorate}</div>
                   </div>
-                  <span className="text-sm font-semibold text-ink">{egp(o.total, lang)}</span>
+                  <span className="flex flex-col items-end gap-1">
+                    <span className="text-sm font-semibold tabular-nums text-ink">{egp(o.total, lang)}</span>
+                    <LifecycleBadge v={o.lifecycle} />
+                  </span>
                 </li>
               ))}
             </ul>

@@ -10,13 +10,15 @@ import { IcSearch, IcChevron, IcUp, IcDown } from "@/components/icons";
 // checkboxes, sortable headers.
 // =============================================================================
 
-type SparkTone = "emerald" | "rose" | "sky" | "slate" | "brand";
+export type SparkTone = "emerald" | "rose" | "sky" | "slate" | "brand" | "amber" | "indigo";
 const SPARK_HEX: Record<SparkTone, string> = {
   emerald: "#10b981",
   rose: "#f43f5e",
   sky: "#0ea5e9",
   slate: "#94a3b8",
-  brand: "#8b5cf6", // violet (was the old rose/pink)
+  brand: "#7a67e8", // lavender, the dashboard's primary
+  amber: "#f59e0b",
+  indigo: "#6366f1",
 };
 
 /** Tiny dependency-free SVG sparkline (area + line). */
