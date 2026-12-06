@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { useI18n } from "@/lib/i18n";
+import { navLabelKey } from "./sidebar";
 
 /**
  * Where you are, from the URL: BeautyBar › Orders › #1042.
@@ -22,13 +24,18 @@ function crumbsFor(pathname: string): { label: string; href: string }[] {
 }
 
 function Breadcrumb() {
+  const { t } = useI18n();
   const pathname = usePathname() || "/";
-  const crumbs = crumbsFor(pathname);
+  // Pages the menu knows take the menu's name, in the reader's language.
+  const crumbs = crumbsFor(pathname).map((c) => {
+    const key = navLabelKey(c.href);
+    return key ? { ...c, label: t(key) } : c;
+  });
   if (crumbs.length === 0) return null;
   return (
     <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px]">
       <Link href="/dashboard" className="text-brand-600 hover:underline">
-        BeautyBar
+        {t("brand")}
       </Link>
       {crumbs.map((c, i) => (
         <span key={c.href} className="flex items-center gap-1.5">

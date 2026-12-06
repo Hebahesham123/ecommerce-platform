@@ -68,6 +68,12 @@ const dict = {
   dt_less: { ar: "إخفاء التفاصيل", en: "Hide details" },
   dt_select_all: { ar: "تحديد الكل", en: "Select all" },
   group_store: { ar: "المتجر", en: "Store" },
+  group_orders: { ar: "الطلبات", en: "Orders" },
+  group_products: { ar: "المنتجات", en: "Products" },
+  group_customers: { ar: "العملاء", en: "Customers" },
+  group_delivery: { ar: "الشحن والتوصيل", en: "Delivery" },
+  group_marketing: { ar: "التسويق", en: "Marketing" },
+  group_finance: { ar: "الحسابات والدفع", en: "Finance" },
   group_engage: { ar: "التواصل", en: "Engage" },
 
   // Beauty Bar Society (loyalty)
@@ -639,7 +645,7 @@ export function LangProvider({
 }) {
   // English is the default; Arabic is one tap away in the top bar and is
   // remembered per browser.
-  const [lang, setLang] = useState<Lang>(initialLang ?? "en");
+  const [lang, setLang] = useState<Lang>(initialLang ?? "ar");
 
   useEffect(() => {
     // The server already knew the language: trusting localStorage here would

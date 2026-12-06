@@ -9,7 +9,7 @@
 :root {
   color-scheme: light;
   /* Dashboard palette: white sheets on a cool grey page, slate text, one
-     blue for everything you can act on. */
+     lavender for everything you can act on. */
   --surface: 255 255 255;
   --surface-page: 243 244 248;
   --surface-hover: 246 247 251;
@@ -17,11 +17,11 @@
   --ink-muted: 108 117 125;
   --ink-soft: 152 160 170;
   --line: 230 233 239;
-  --brand-50: 235 239 253;
-  --brand-100: 214 223 251;
-  --brand-500: 92 124 250;
-  --brand-600: 64 101 232; /* primary blue */
-  --brand-700: 48 82 206;
+  --brand-50: 243 241 254;
+  --brand-100: 232 228 253;
+  --brand-500: 150 134 245;
+  --brand-600: 122 103 232; /* primary lavender */
+  --brand-700: 101 82 214;
   --brand-ink: 255 255 255; /* text on primary buttons */
   --font-ui: var(--font-app);
 }
@@ -35,11 +35,11 @@
   --ink-muted: 156 164 176;
   --ink-soft: 116 124 137;
   --line: 56 61 73;
-  --brand-50: 40 49 77; /* blue-tinted dark (active nav) */
-  --brand-100: 48 60 96;
-  --brand-500: 120 148 252;
-  --brand-600: 92 124 250; /* primary blue on dark */
-  --brand-700: 76 108 240;
+  --brand-50: 46 41 77; /* lavender-tinted dark (active nav) */
+  --brand-100: 58 51 98;
+  --brand-500: 172 160 250;
+  --brand-600: 150 134 245; /* primary lavender on dark */
+  --brand-700: 132 114 240;
   --brand-ink: 255 255 255;
 }
 

@@ -51,54 +51,101 @@ type Item = {
 
 type Group = { id: string; label: DictKey; items: Item[] };
 
+// Overview stands alone at the top; everything else is grouped by the job it
+// does, in the order a day in the shop runs: orders come in, products go out,
+// customers come back, couriers deliver, marketing brings the next ones.
+const TOP: Item = { href: "/dashboard", key: "nav_overview", icon: IcOverview };
+
 const groups: Group[] = [
   {
-    id: "store",
-    label: "group_store",
+    id: "orders",
+    label: "group_orders",
     items: [
-      { href: "/dashboard", key: "nav_overview", icon: IcOverview },
       { href: "/orders", key: "nav_orders", icon: IcOrders },
       { href: "/draft-orders", key: "nav_draft_orders", icon: IcDraft },
       { href: "/returns", key: "nav_returns", icon: IcRefresh },
+    ],
+  },
+  {
+    id: "products",
+    label: "group_products",
+    items: [
       { href: "/products", key: "nav_products", icon: IcProducts },
       { href: "/collections", key: "nav_collections", icon: IcCollection },
-      { href: "/customers", key: "nav_customers", icon: IcCustomers },
-      { href: "/discounts", key: "nav_discounts", icon: IcDiscount },
-      { href: "/gift-cards", key: "nav_gift_cards", icon: IcGift },
-      { href: "/couriers", key: "nav_couriers", icon: IcCourier },
-      { href: "/payments", key: "nav_payments", icon: IcCash },
-    ],
-  },
-  {
-    id: "inventory",
-    label: "group_inventory",
-    items: [
       { href: "/inventory", key: "nav_inventory", icon: IcInventory },
       { href: "/inventory/locations", key: "nav_locations", icon: IcLocation },
+      { href: "/gift-cards", key: "nav_gift_cards", icon: IcGift },
     ],
   },
   {
-    id: "operations",
-    label: "group_operations",
+    id: "customers",
+    label: "group_customers",
     items: [
-      { href: "/accounting", key: "nav_accounting", icon: IcAccounting },
+      { href: "/customers", key: "nav_customers", icon: IcCustomers },
+      { href: "/inbox", key: "nav_inbox", icon: IcInbox },
+      { href: "/requests", key: "nav_requests", icon: IcClipboard },
+      { href: "/reviews", key: "nav_reviews", icon: IcStar },
+    ],
+  },
+  // Couriers (the people) and the courier system (the dispatch board) used to
+  // sit in two different groups; it is one job.
+  {
+    id: "delivery",
+    label: "group_delivery",
+    items: [
+      { href: "/couriers", key: "nav_couriers", icon: IcCourier },
       { href: "/courier-system", key: "nav_courier_system", icon: IcCourier },
     ],
   },
   {
-    id: "content",
-    label: "group_content",
-    items: [{ href: "/content/files", key: "nav_files", icon: IcFile }],
+    id: "marketing",
+    label: "group_marketing",
+    items: [
+      { href: "/marketing", key: "nav_marketing", icon: IcMarketing },
+      { href: "/discounts", key: "nav_discounts", icon: IcDiscount },
+      { href: "/nudges", key: "nav_nudges", icon: IcBell },
+      { href: "/email", key: "nav_email", icon: IcMail },
+    ],
   },
+  {
+    id: "loyalty",
+    label: "group_loyalty",
+    items: [
+      { href: "/loyalty", key: "nav_loyalty", icon: IcSignature },
+      { href: "/loyalty/rewards", key: "nav_loyalty_rewards", icon: IcStar },
+      { href: "/loyalty/members", key: "nav_loyalty_members", icon: IcCustomers },
+      { href: "/loyalty/theme", key: "nav_loyalty_theme", icon: IcTheme },
+    ],
+  },
+  // Files live with the website they are uploaded for, not in a group of one.
   {
     id: "online_store",
     label: "group_online_store",
     items: [
+      { href: "/online-store/themes", key: "nav_themes", icon: IcTheme },
       { href: "/pages", key: "nav_pages", icon: IcEye },
       { href: "/blog", key: "nav_blog", icon: IcContent },
-      { href: "/online-store/themes", key: "nav_themes", icon: IcTheme },
       { href: "/navigation", key: "nav_navigation", icon: IcMenu },
+      { href: "/content/files", key: "nav_files", icon: IcFile },
       { href: "/seo", key: "nav_seo", icon: IcSearch },
+    ],
+  },
+  // The app keeps its own section: same stock, same till, but its own
+  // decisions (ad spend, returns running hot), hard to make from a number
+  // averaged with the website's.
+  {
+    id: "app",
+    label: "group_app",
+    items: [
+      { href: "/app", key: "nav_app_home", icon: IcMobile },
+      { href: "/app/orders", key: "nav_app_orders", icon: IcOrders },
+      { href: "/app/requests", key: "nav_app_requests", icon: IcClipboard },
+      { href: "/app/notifications", key: "nav_app_notifications", icon: IcBell },
+      { href: "/app/reels", key: "nav_app_reels", icon: IcVideo },
+      { href: "/lives", key: "nav_lives", icon: IcVideo },
+      { href: "/app/theme", key: "nav_app_theme", icon: IcTheme },
+      { href: "/app/connect", key: "nav_app_connect", icon: IcCode },
+      { href: "/app-preview", key: "nav_app_preview", icon: IcEye },
     ],
   },
   {
@@ -106,31 +153,6 @@ const groups: Group[] = [
     label: "group_channels",
     items: [{ href: "/channels/meta", key: "nav_meta", icon: IcMeta }],
   },
-  // The app gets a section rather than a filter chip. It sells the same stock
-  // through the same till, but it is a business the merchant runs decisions
-  // about on its own — whether it is worth the ad spend, whether its returns
-  // are running hot — and those decisions are hard to make from a number that
-  // is averaged with the website's.
-  {
-    id: "app",
-    label: "group_app",
-    items: [
-      { href: "/app", key: "nav_app_home", icon: IcMobile },
-      { href: "/app/theme", key: "nav_app_theme", icon: IcTheme },
-      { href: "/app/reels", key: "nav_app_reels", icon: IcVideo },
-      { href: "/app/notifications", key: "nav_app_notifications", icon: IcBell },
-      { href: "/lives", key: "nav_lives", icon: IcVideo },
-      { href: "/app/orders", key: "nav_app_orders", icon: IcOrders },
-      // Returns, exchanges and enquiries are one entry: on the storefront the
-      // shopper fills in one form and picks between them, so two menu items
-      // here made the merchant reassemble what was never split.
-      { href: "/app/requests", key: "nav_app_requests", icon: IcClipboard },
-      { href: "/app/connect", key: "nav_app_connect", icon: IcCode },
-      { href: "/app-preview", key: "nav_app_preview", icon: IcEye },
-    ],
-  },
-  // Figures live together: the website and the app are two halves of the same
-  // question, and a merchant comparing them should not have to hunt.
   {
     id: "analytics",
     label: "group_analytics",
@@ -142,26 +164,11 @@ const groups: Group[] = [
     ],
   },
   {
-    id: "engage",
-    label: "group_engage",
+    id: "finance",
+    label: "group_finance",
     items: [
-      { href: "/inbox", key: "nav_inbox", icon: IcInbox },
-      { href: "/marketing", key: "nav_marketing", icon: IcMarketing },
-      { href: "/nudges", key: "nav_nudges", icon: IcBell },
-      { href: "/email", key: "nav_email", icon: IcMail },
-      { href: "/reviews", key: "nav_reviews", icon: IcStar },
-      { href: "/requests", key: "nav_requests", icon: IcClipboard },
-    ],
-  },
-  // Beauty Bar Society — the loyalty program. Sits after Engage, as requested.
-  {
-    id: "loyalty",
-    label: "group_loyalty",
-    items: [
-      { href: "/loyalty", key: "nav_loyalty", icon: IcSignature },
-      { href: "/loyalty/rewards", key: "nav_loyalty_rewards", icon: IcStar },
-      { href: "/loyalty/members", key: "nav_loyalty_members", icon: IcCustomers },
-      { href: "/loyalty/theme", key: "nav_loyalty_theme", icon: IcTheme },
+      { href: "/accounting", key: "nav_accounting", icon: IcAccounting },
+      { href: "/payments", key: "nav_payments", icon: IcCash },
     ],
   },
 ];
@@ -175,7 +182,15 @@ const groups: Group[] = [
  * nest (/app, /inventory, /channels), that is every visit rather than an edge
  * case.
  */
-const ALL_HREFS = groups.flatMap((g) => g.items.map((i) => i.href));
+const ALL_HREFS = [TOP.href, ...groups.flatMap((g) => g.items.map((i) => i.href))];
+
+/** The menu's own name for a page, so the breadcrumb says what the sidebar says. */
+export function navLabelKey(href: string): DictKey | null {
+  if (href === "/settings") return "nav_settings";
+  if (href === TOP.href) return TOP.key;
+  for (const g of groups) for (const i of g.items) if (i.href === href) return i.key;
+  return null;
+}
 
 function useIsActive(href: string): boolean {
   const pathname = usePathname();
@@ -221,19 +236,35 @@ function CollapsibleGroup({ group, onNavigate }: { group: Group; onNavigate?: ()
   const hasActive = group.items.some(
     (i) => pathname === i.href || pathname.startsWith(i.href + "/"),
   );
+  const storeKey = `nav-open:${group.id}`;
   const [open, setOpen] = useState(hasActive);
 
-  // Auto-open the group when you navigate into it, but let the chevron collapse it.
+  // A group you opened stays open on the next page and the next visit; the
+  // group you are in always opens; the chevron can still close it.
   useEffect(() => {
-    if (hasActive) setOpen(true);
-  }, [hasActive]);
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(storeKey);
+    } catch {}
+    setOpen(hasActive || saved === "1");
+  }, [hasActive, storeKey]);
   const expanded = open;
+  function flip() {
+    setOpen((o) => {
+      const next = !o;
+      try {
+        localStorage.setItem(storeKey, next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  }
 
   return (
     <div className="space-y-0.5">
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={flip}
+        aria-expanded={expanded}
         style={{ touchAction: "manipulation" }}
         className="flex w-full items-center gap-1.5 px-3 pb-1 pt-0.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-soft transition-colors hover:text-ink-muted"
       >
@@ -276,6 +307,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </Link>
 
       <nav className="flex flex-1 flex-col gap-4 overflow-y-auto">
+        <NavLink item={TOP} onNavigate={onNavigate} />
         {groups.map((g) => (
           <CollapsibleGroup key={g.id} group={g} onNavigate={onNavigate} />
         ))}
