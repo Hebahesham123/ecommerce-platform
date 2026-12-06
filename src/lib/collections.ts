@@ -393,7 +393,7 @@ export function sortProducts<T>(list: T[], sort: ProductSort, key: (p: T) => Sor
  * Every tag in the catalog with how many products carry it, busiest first.
  * Grouped case-insensitively, the first spelling seen becomes the label.
  */
-export function tagCounts(products: MatchableProduct[]): { tag: string; count: number }[] {
+export function tagCounts(products: { tags: string[] }[]): { tag: string; count: number }[] {
   const counts = new Map<string, { tag: string; count: number }>();
   for (const p of products) {
     const seen = new Set<string>();
