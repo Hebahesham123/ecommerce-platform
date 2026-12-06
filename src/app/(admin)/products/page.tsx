@@ -365,8 +365,8 @@ export default function ProductsPage() {
       hideBelow: "lg",
     },
     {
-      // How a customer sees it: the live page (active only) and the theme
-      // preview, which shows drafts too. See /products/open.
+      // How a customer sees it, in the published theme, drafts too.
+      // See /products/open.
       key: "open",
       header: "",
       rank: "secondary",
@@ -374,14 +374,9 @@ export default function ProductsPage() {
       cell: (p) => {
         const id = p.items[0]?.id;
         if (!id) return null;
-        const href = (mode: "view" | "preview") => `/products/open?id=${encodeURIComponent(id)}&mode=${mode}`;
+        const href = (mode: "preview") => `/products/open?id=${encodeURIComponent(id)}&mode=${mode}`;
         return (
           <span className="inline-flex gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-            {p.status === "active" && (
-              <a href={href("view")} target="_blank" rel="noopener" className="btn-ghost h-7 px-2 text-xs">
-                {ar ? "عرض" : "View"}
-              </a>
-            )}
             <a href={href("preview")} target="_blank" rel="noopener" className="btn-ghost h-7 px-2 text-xs">
               {ar ? "معاينة" : "Preview"}
             </a>
