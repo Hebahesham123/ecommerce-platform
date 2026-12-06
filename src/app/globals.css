@@ -147,10 +147,12 @@ body {
     @apply text-[15px] font-semibold tracking-tight text-ink;
   }
   .th {
-    @apply px-3 py-2.5 text-start text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-soft;
+    @apply whitespace-nowrap px-3 py-2.5 text-start text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-soft;
   }
   .td {
-    @apply px-3 py-3 align-middle text-sm text-ink;
+    /* One line per cell, always: a wide table scrolls sideways (see DataTable)
+       instead of folding "Partially refunded" or "2 items" in two. */
+    @apply whitespace-nowrap px-3 py-3 align-middle text-sm text-ink;
   }
   .badge {
     @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;

@@ -390,9 +390,9 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       cell: (o) => {
         const w = fmtWhen(o.createdAt || o.date);
         return (
-          <span className="block whitespace-nowrap">
-            <span className="block text-ink-muted">{w.day}</span>
-            <span className="block text-xs text-ink-soft">{w.time}</span>
+          <span className="whitespace-nowrap">
+            <span className="text-ink-muted">{w.day}</span>
+            <span className="ms-1.5 text-xs text-ink-soft">{w.time}</span>
           </span>
         );
       },
@@ -409,11 +409,13 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
           >
             {(o.customer || "?").trim().charAt(0).toUpperCase()}
           </span>
-          <span className="block min-w-0">
-            <span className="block truncate font-medium text-ink">{o.customer}</span>
-            <span className="block text-xs text-ink-soft" dir="ltr">
-              {o.phone}
-            </span>
+          <span className="whitespace-nowrap">
+            <span className="font-medium text-ink">{o.customer}</span>
+            {o.phone && (
+              <span className="ms-2 text-xs text-ink-soft" dir="ltr">
+                {o.phone}
+              </span>
+            )}
           </span>
         </span>
       ),
