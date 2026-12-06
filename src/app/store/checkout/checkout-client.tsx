@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCart, type CartItem } from "../cart";
 import {
-  sendOtp, verifyOtp, placeOrder, getCustomer, previewCoupon,
-  type CustomerProfile, type CouponPreview,
+  sendOtp, verifyOtp, placeOrder, getCustomer, previewCoupon, previewAutomaticDiscounts,
+  type CustomerProfile, type CouponPreview, type AutomaticPreview,
 } from "../actions";
 import { getMyLoyalty, redeemMyReward } from "../loyalty-actions";
 import { giftCardBalance } from "../gift-card-actions";
@@ -287,6 +287,14 @@ export default function CheckoutClient({
   // reads the merchant's discounts table, so the amount is fetched, not derived.
   const [couponAmount, setCouponAmount] = useState(0);
   const [couponBusy, setCouponBusy] = useState(false);
+  /** What the applied code brought with it, named, for the summary. */
+  const [couponApplied, setCouponApplied] = useState<AutomaticPreview["applied"]>([]);
+  /**
+   * The store's automatic discounts on this cart with no code typed. Shopify
+   * shows them as soon as the cart qualifies; the server prices them again
+   * when the order is placed, so this is only what to expect.
+   */
+  const [auto, setAuto] = useState<AutomaticPreview>({ amount: 0, freeShipping: false, applied: [] });
   const [discountOpen, setDiscountOpen] = useState(false);
 
   const [giftBusy, setGiftBusy] = useState<string | null>(null);
@@ -300,7 +308,8 @@ export default function CheckoutClient({
   const shipping = 0;
   const phoneOk = phone.replace(/[^\d]/g, "").length >= 10;
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-  const discount = appliedCoupon ? Math.min(couponAmount, subtotal) : 0;
+  const discount = appliedCoupon ? Math.min(couponAmount, subtotal) : Math.min(auto.amount, subtotal);
+  const discountNames = (appliedCoupon ? couponApplied : auto.applied).map((a) => a.label).filter(Boolean);
   const total = Math.max(0, subtotal - discount + shipping);
 
   // What the card will cover, and what is left to pay. The card is a payment,
@@ -353,6 +362,23 @@ export default function CheckoutClient({
   }
 
   useEffect(() => {
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const res = await previewAutomaticDiscounts(items, phone);
+        if (!cancelled) setAuto(res);
+      } catch {
+        /* a preview that fails shows no automatic discount; the order is priced on the server */
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(items.map((i) => [i.itemId, i.quantity])), phone]);
+
+  useEffect(() => {
     if (!appliedCoupon) return;
     let cancelled = false;
     (async () => {
@@ -360,6 +386,8 @@ export default function CheckoutClient({
       if (cancelled) return;
       if (res.ok) {
         setCouponAmount(res.amount);
+    setCouponApplied(res.applied ?? []);
+        setCouponApplied(res.applied ?? []);
         setCouponErr(null);
       } else {
         clearCoupon();
@@ -424,6 +452,7 @@ export default function CheckoutClient({
   function clearCoupon() {
     setAppliedCoupon(null);
     setCouponAmount(0);
+    setCouponApplied([]);
   }
 
   /** Price a code against this basket and apply it. Returns why, if it fails. */
@@ -793,7 +822,12 @@ export default function CheckoutClient({
       </div>
       {discount > 0 && (
         <div className="flex items-center justify-between">
-          <span className="text-[var(--co-text)]">{ar ? "الخصم" : "Discount"}</span>
+          <span className="text-[var(--co-text)]">
+            {ar ? "الخصم" : "Discount"}
+            {discountNames.length > 0 && (
+              <span className="ms-1.5 text-[12px] text-[var(--co-muted)]">{discountNames.join(" + ")}</span>
+            )}
+          </span>
           <span className="font-medium text-[var(--co-text)]">−{money(discount, ar)}</span>
         </div>
       )}

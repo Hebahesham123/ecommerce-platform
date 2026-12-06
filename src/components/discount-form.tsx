@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n, egp } from "@/lib/i18n";
 import {
@@ -20,7 +20,7 @@ import {
 } from "@/lib/discounts";
 import { Card, Badge } from "@/components/ui";
 import { summaryLine } from "@/components/discount-summary";
-import { createDiscount, updateDiscount } from "@/app/(admin)/discounts/actions";
+import { createDiscount, updateDiscount, discountPickerOptions } from "@/app/(admin)/discounts/actions";
 import { IcPlus, IcDiscount } from "@/components/icons";
 
 // ---------- small primitives ----------
@@ -186,6 +186,87 @@ function TagInput({
   );
 }
 
+/**
+ * Pick products or collections from the store's own lists. The discount keeps
+ * {id,label}; the checkout matches by both. An entry typed before this picker
+ * existed and not found in the list is shown in red, to be picked again.
+ */
+function RefPicker({
+  items,
+  onChange,
+  options,
+  placeholder,
+  ar,
+}: {
+  items: RefItem[];
+  onChange: (v: RefItem[]) => void;
+  options: RefItem[];
+  placeholder: string;
+  ar: boolean;
+}) {
+  const [q, setQ] = useState("");
+  const needle = q.trim().toLowerCase();
+  const known = new Set(options.map((o) => o.id));
+  const matches = needle
+    ? options
+        .filter((o) => o.label.toLowerCase().includes(needle) && !items.some((i) => i.id === o.id))
+        .slice(0, 10)
+    : [];
+  return (
+    <div>
+      <input
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        placeholder={placeholder}
+        className={inputCls}
+      />
+      {matches.length > 0 && (
+        <div className="mt-1 max-h-60 overflow-y-auto rounded-xl border border-line bg-surface shadow-pop">
+          {matches.map((o) => (
+            <button
+              type="button"
+              key={o.id}
+              onClick={() => {
+                onChange([...items, o]);
+                setQ("");
+              }}
+              className="block w-full truncate px-3 py-2 text-start text-sm text-ink hover:bg-surface-hover"
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {needle && matches.length === 0 && (
+        <p className="mt-1 text-xs text-ink-soft">{ar ? "لا توجد نتائج" : "No matches"}</p>
+      )}
+      {items.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {items.map((it) => {
+            const lost = options.length > 0 && !known.has(it.id);
+            return (
+              <span
+                key={it.id}
+                className={`badge ${lost ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-ink-muted"}`}
+                title={lost ? (ar ? "غير موجود في المتجر — اختره من القائمة" : "Not found in the store — pick it from the list") : undefined}
+              >
+                {it.label}
+                <button
+                  type="button"
+                  onClick={() => onChange(items.filter((x) => x.id !== it.id))}
+                  className="ms-1 text-ink-soft hover:text-rose-600"
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- date helpers ----------
 function isoToLocal(iso: string | null): string {
   if (!iso) return "";
@@ -215,6 +296,16 @@ export function DiscountForm({
   const set = <K extends keyof Discount>(k: K, v: Discount[K]) =>
     setD((prev) => ({ ...prev, [k]: v }));
 
+  const ar = lang === "ar";
+  const [pick, setPick] = useState<{ products: RefItem[]; collections: RefItem[] }>({ products: [], collections: [] });
+  useEffect(() => {
+    discountPickerOptions().then((r) => {
+      if (r.ok) setPick(r.data);
+    });
+  }, []);
+  const optionsFor = (scope: AppliesTo | null) =>
+    scope === "collections" ? pick.collections : scope === "products" ? pick.products : [];
+
   const isAmount =
     d.discountType === "amount_off_products" || d.discountType === "amount_off_order";
   const isProducts = d.discountType === "amount_off_products";
@@ -226,6 +317,31 @@ export function DiscountForm({
     if (d.method === "code" && !(d.code || "").trim() && !d.title.trim()) {
       setErr(lang === "ar" ? "أدخل كود الخصم" : "Enter a discount code");
       return;
+    }
+    // Shopify refuses these too; better here than a code that does nothing.
+    if (isAmount) {
+      if (!d.value || d.value <= 0) {
+        setErr(ar ? "أدخل قيمة الخصم" : "Enter the discount value");
+        return;
+      }
+      if (d.valueType === "percentage" && d.value > 100) {
+        setErr(ar ? "النسبة لا تزيد عن 100%" : "A percentage can't be more than 100%");
+        return;
+      }
+    }
+    if (isProducts && d.appliesTo !== "all" && !d.appliesToIds.length) {
+      setErr(ar ? "اختر المنتجات أو المجموعات" : "Pick the products or collections it applies to");
+      return;
+    }
+    if (isBxgy) {
+      if (!d.buyValue || d.buyValue <= 0 || !d.getQuantity || d.getQuantity <= 0) {
+        setErr(ar ? "أدخل كمية الشراء وكمية الهدية" : "Enter what the customer buys and how many they get");
+        return;
+      }
+      if (!d.getIsFree && d.getValueType === "percentage" && (d.getValue ?? 0) > 100) {
+        setErr(ar ? "النسبة لا تزيد عن 100%" : "A percentage can't be more than 100%");
+        return;
+      }
     }
     setSaving(true);
     const payload: Discount = {
@@ -340,6 +456,7 @@ export function DiscountForm({
                 <input
                   type="number"
                   min={0}
+                  max={d.valueType === "percentage" ? 100 : undefined}
                   value={d.value ?? ""}
                   onChange={(e) =>
                     set("value", e.target.value === "" ? null : Number(e.target.value))
@@ -352,6 +469,17 @@ export function DiscountForm({
                 </span>
               </div>
             </Field>
+            {isProducts && d.valueType === "fixed_amount" && (
+              <Check
+                checked={d.appliesOncePerOrder}
+                onChange={(v) => set("appliesOncePerOrder", v)}
+                label={
+                  ar
+                    ? "يُطبَّق مرة واحدة فقط على الطلب (وإلا يُخصم من كل قطعة مؤهلة)"
+                    : "Only apply discount once per order (otherwise it comes off each eligible item)"
+                }
+              />
+            )}
           </Section>
         )}
 
@@ -369,15 +497,22 @@ export function DiscountForm({
                 <RadioRow
                   key={val}
                   checked={d.appliesTo === val}
-                  onChange={() => set("appliesTo", val as AppliesTo)}
+                  onChange={() => {
+                    if (d.appliesTo !== val) set("appliesToIds", []);
+                    set("appliesTo", val as AppliesTo);
+                  }}
                   label={t(key)}
                 >
-                  {val !== "all" && (
-                    <TagInput
+                  {val !== "all" && d.appliesTo === val && (
+                    <RefPicker
                       items={d.appliesToIds}
                       onChange={(v) => set("appliesToIds", v)}
+                      options={optionsFor(val)}
+                      ar={ar}
                       placeholder={
-                        lang === "ar" ? "اكتب اسماً ثم Enter" : "Type a name, then Enter"
+                        val === "collections"
+                          ? ar ? "ابحث عن مجموعة…" : "Search collections…"
+                          : ar ? "ابحث عن منتج…" : "Search products…"
                       }
                     />
                   )}
@@ -411,11 +546,27 @@ export function DiscountForm({
                   dir="ltr"
                 />
               </Field>
-              <TagInput
-                items={d.buyItemIds}
-                onChange={(v) => set("buyItemIds", v)}
-                placeholder={lang === "ar" ? "منتجات/مجموعات الشراء" : "Items customer buys"}
+              <Segmented<AppliesTo>
+                value={d.buyItemScope ?? "all"}
+                onChange={(v) => {
+                  set("buyItemScope", v);
+                  set("buyItemIds", []);
+                }}
+                options={[
+                  { value: "all", label: ar ? "أي منتج" : "Any product" },
+                  { value: "products", label: t("applies_products") },
+                  { value: "collections", label: t("applies_collections") },
+                ]}
               />
+              {(d.buyItemScope === "products" || d.buyItemScope === "collections") && (
+                <RefPicker
+                  items={d.buyItemIds}
+                  onChange={(v) => set("buyItemIds", v)}
+                  options={optionsFor(d.buyItemScope)}
+                  ar={ar}
+                  placeholder={ar ? "ما يشتريه العميل…" : "Items the customer buys…"}
+                />
+              )}
             </Section>
             <Section title={t("sec_bxgy_gets")}>
               <Field label={t("bxgy_gets_qty")}>
@@ -430,11 +581,27 @@ export function DiscountForm({
                   dir="ltr"
                 />
               </Field>
-              <TagInput
-                items={d.getItemIds}
-                onChange={(v) => set("getItemIds", v)}
-                placeholder={lang === "ar" ? "منتجات/مجموعات الهدية" : "Items customer gets"}
+              <Segmented<AppliesTo>
+                value={d.getItemScope ?? "all"}
+                onChange={(v) => {
+                  set("getItemScope", v);
+                  set("getItemIds", []);
+                }}
+                options={[
+                  { value: "all", label: ar ? "أي منتج" : "Any product" },
+                  { value: "products", label: t("applies_products") },
+                  { value: "collections", label: t("applies_collections") },
+                ]}
               />
+              {(d.getItemScope === "products" || d.getItemScope === "collections") && (
+                <RefPicker
+                  items={d.getItemIds}
+                  onChange={(v) => set("getItemIds", v)}
+                  options={optionsFor(d.getItemScope)}
+                  ar={ar}
+                  placeholder={ar ? "ما يحصل عليه العميل…" : "Items the customer gets…"}
+                />
+              )}
               <Check
                 checked={d.getIsFree}
                 onChange={(v) => set("getIsFree", v)}
