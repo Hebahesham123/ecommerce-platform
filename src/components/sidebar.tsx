@@ -194,19 +194,19 @@ function NavLink({ item, onNavigate }: { item: Item; onNavigate?: () => void }) 
       onClick={onNavigate}
       // No tap delay, and no double-tap zoom stealing the second tap.
       style={{ touchAction: "manipulation" }}
-      className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+      className={`group flex items-center gap-3 rounded-md px-3 py-2 text-[14.5px] transition-colors ${
         active
-          ? "bg-brand-50 text-brand-700"
-          : "text-ink-muted hover:bg-surface-hover hover:text-ink"
+          ? "font-semibold text-brand-600"
+          : "font-medium text-ink-muted hover:text-brand-600"
       }`}
     >
       <Icon
-        className={`h-5 w-5 shrink-0 ${active ? "text-brand-600" : "text-ink-soft group-hover:text-ink-muted"}`}
+        className={`h-[18px] w-[18px] shrink-0 ${active ? "text-brand-600" : "text-ink-soft group-hover:text-brand-600"}`}
       />
       <span className="flex-1 truncate">{t(item.key)}</span>
       {item.badge ? (
         <span
-          className={`badge ${active ? "bg-brand text-white" : "bg-slate-100 text-ink-muted"}`}
+          className="badge bg-emerald-500 px-1.5 text-[11px] text-white"
         >
           {item.badge}
         </span>
@@ -230,12 +230,12 @@ function CollapsibleGroup({ group, onNavigate }: { group: Group; onNavigate?: ()
   const expanded = open;
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-0.5">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         style={{ touchAction: "manipulation" }}
-        className="flex w-full items-center gap-1.5 px-3 pb-1 pt-0.5 text-[11px] font-semibold uppercase tracking-wide text-ink-soft transition-colors hover:text-ink-muted"
+        className="flex w-full items-center gap-1.5 px-3 pb-1 pt-0.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-soft transition-colors hover:text-ink-muted"
       >
         <IcChevron
           className={`h-3 w-3 transition-transform ${expanded ? "rotate-90" : "rotate-0"} rtl:-scale-x-100`}
@@ -243,7 +243,7 @@ function CollapsibleGroup({ group, onNavigate }: { group: Group; onNavigate?: ()
         <span className="flex-1 text-start">{t(group.label)}</span>
       </button>
       {expanded && (
-        <div className="space-y-1">
+        <div className="space-y-0.5">
           {group.items.map((i) => (
             <NavLink key={i.href} item={i} onNavigate={onNavigate} />
           ))}
@@ -262,18 +262,20 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   // heading — tore the drawer out from under the finger, and on a phone the
   // tap that was meant for a link went with it.
   return (
-    <div className="flex h-full flex-col gap-5 px-3 py-5">
-      <Link href="/dashboard" onClick={onNavigate} className="flex items-center gap-2.5 px-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-base font-bold text-white">
+    <div className="flex h-full flex-col gap-4 px-3 pb-5">
+      {/* The logo sits in a band as tall as the top bar, so the two line up. */}
+      <Link
+        href="/dashboard"
+        onClick={onNavigate}
+        className="-mx-3 flex h-[70px] shrink-0 items-center justify-center gap-2 border-b border-line"
+      >
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
           B
-        </div>
-        <div className="leading-tight">
-          <div className="text-sm font-bold text-ink">{t("brand")}</div>
-          <div className="text-[11px] text-ink-soft">Admin</div>
-        </div>
+        </span>
+        <span className="text-lg font-bold tracking-tight text-ink">{t("brand")}</span>
       </Link>
 
-      <nav className="flex flex-1 flex-col gap-5 overflow-y-auto">
+      <nav className="flex flex-1 flex-col gap-4 overflow-y-auto">
         {groups.map((g) => (
           <CollapsibleGroup key={g.id} group={g} onNavigate={onNavigate} />
         ))}
@@ -283,11 +285,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         href="/settings"
         onClick={onNavigate}
         style={{ touchAction: "manipulation" }}
-        className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-          pathnameSettingsActive ? "bg-brand-50 text-brand-700" : "text-ink-muted hover:bg-surface-hover hover:text-ink"
+        className={`flex items-center gap-3 rounded-md px-3 py-2 text-[14.5px] transition-colors ${
+          pathnameSettingsActive ? "font-semibold text-brand-600" : "font-medium text-ink-muted hover:text-brand-600"
         }`}
       >
-        <IcSettings className={`h-5 w-5 ${pathnameSettingsActive ? "text-brand-600" : "text-ink-soft"}`} />
+        <IcSettings className={`h-[18px] w-[18px] ${pathnameSettingsActive ? "text-brand-600" : "text-ink-soft"}`} />
         {t("nav_settings")}
       </Link>
     </div>

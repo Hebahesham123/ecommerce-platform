@@ -33,6 +33,20 @@ const tajawal = localFont({
   fallback: ["system-ui", "Segoe UI", "sans-serif"],
 });
 
+// Nunito, latin only, for the dashboard (the storefront keeps its own faces).
+// Arabic characters fall through to Tajawal, which ships Arabic; Nunito does not.
+// From disk, like the faces above, so the build never needs the network.
+const nunito = localFont({
+  src: [
+    { path: "./fonts/nunito-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/nunito-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/nunito-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
+  variable: "--font-latin",
+  display: "swap",
+  fallback: ["system-ui", "Segoe UI", "sans-serif"],
+});
+
 /**
  * The display face for app section titles.
  *
@@ -85,7 +99,7 @@ export default async function RootLayout({
     <html
       lang={lang}
       dir={dir}
-      className={`${tajawal.variable} ${playfair.variable}`}
+      className={`${tajawal.variable} ${playfair.variable} ${nunito.variable}`}
       suppressHydrationWarning
     >
       <head>
