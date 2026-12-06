@@ -10,7 +10,7 @@ import {
   type ProductDrop,
 } from "@/lib/storefront-data";
 import { aiRankSearch } from "@/lib/ai-search";
-import { buildCart, type CartLine } from "@/lib/storefront-cart";
+import { buildPricedCart, type CartLine } from "@/lib/storefront-cart";
 import { getPixelSnippet, invalidatePixelSnippet } from "@/lib/meta-pixel";
 import { getGa4Snippet, getGscMeta } from "@/lib/ga4";
 
@@ -627,7 +627,7 @@ export async function renderStorefront(
     route = notFound();
   }
 
-  route.cart = buildCart(req.cartLines, catalog, mount);
+  route.cart = await buildPricedCart(req.cartLines, catalog, mount);
 
   try {
     // Unsaved edits win over what is in storage, so the preview shows the

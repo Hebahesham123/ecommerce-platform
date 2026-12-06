@@ -12,7 +12,7 @@ import {
   CART_COOKIE,
   CART_MAX_AGE,
   addLine,
-  buildCart,
+  buildPricedCart,
   cartJson,
   lineIdAt,
   parseCart,
@@ -1124,7 +1124,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   if (path === "/cart.js" || path === "/cart.json") {
     // Personalized (this shopper's cart) — never share-cache.
     const catalog = await getStorefrontCatalog(mount);
-    return json(cartJson(buildCart(lines, catalog, mount)));
+    return json(cartJson(await buildPricedCart(lines, catalog, mount)));
   }
 
   if (path.startsWith("/products/") && path.endsWith(".js")) {
@@ -1469,7 +1469,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
       const cookie = cartCookie(next);
-      const cart = cartJson(buildCart(next, catalog, mount));
+      const cart = cartJson(await buildPricedCart(next, catalog, mount));
       const inCart = new Map((cart.items as any[]).map((i) => [String(i.id), i]));
       const added = requested.map((r) => inCart.get(r.id)).filter(Boolean);
 
@@ -1524,7 +1524,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
       const cookie = cartCookie(next);
-      return json(cartJson(buildCart(next, catalog, mount)), 200, cookie);
+      return json(cartJson(await buildPricedCart(next, catalog, mount)), 200, cookie);
     }
     next = await clampLinesToStockDirect(next);
     return redirect(`${mount}/cart`, cartCookie(next));
@@ -1534,7 +1534,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     const cookie = cartCookie([]);
     if (ajax) {
       const catalog = await catalogFor();
-      return json(cartJson(buildCart([], catalog, mount)), 200, cookie);
+      return json(cartJson(await buildPricedCart([], catalog, mount)), 200, cookie);
     }
     return redirect(`${mount}/cart`, cookie);
   }
@@ -1557,7 +1557,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     if (ajax) {
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
-      return json(cartJson(buildCart(next, catalog, mount)), 200, cartCookie(next));
+      return json(cartJson(await buildPricedCart(next, catalog, mount)), 200, cartCookie(next));
     }
     next = await clampLinesToStockDirect(next);
     const cookie = cartCookie(next);
