@@ -162,25 +162,38 @@ export function ViewTabs({
   active,
   onChange,
 }: {
-  tabs: { key: string; label: string }[];
+  tabs: { key: string; label: string; count?: number | string }[];
   active: string;
   onChange: (k: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-1">
-      {tabs.map((tb) => (
-        <button
-          key={tb.key}
-          onClick={() => onChange(tb.key)}
-          className={`rounded-lg px-2.5 py-1 text-sm font-medium transition-colors ${
-            active === tb.key
-              ? "bg-surface-page text-ink"
-              : "text-ink-muted hover:bg-surface-hover hover:text-ink"
-          }`}
-        >
-          {tb.label}
-        </button>
-      ))}
+    <div className="flex flex-wrap items-center gap-1">
+      {tabs.map((tb) => {
+        const on = active === tb.key;
+        return (
+          <button
+            key={tb.key}
+            onClick={() => onChange(tb.key)}
+            aria-pressed={on}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-medium transition-colors ${
+              on
+                ? "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-600"
+                : "text-ink-muted hover:bg-surface-hover hover:text-ink"
+            }`}
+          >
+            {tb.label}
+            {tb.count !== undefined && (
+              <span
+                className={`min-w-[1.25rem] rounded-full px-1.5 text-center text-[11px] font-semibold tabular-nums ${
+                  on ? "bg-brand-600 text-white" : "bg-surface-page text-ink-soft"
+                }`}
+              >
+                {tb.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
