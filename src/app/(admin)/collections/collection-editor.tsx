@@ -4,13 +4,22 @@ import { useEffect, useMemo, useState } from "react";
 import { useI18n, egp, num } from "@/lib/i18n";
 import {
   collectionHandle,
-  matchesRule,
-  parseRuleValues,
+  describeConditions,
+  matchesCollection,
+  needsNoValue,
+  PRODUCT_SORTS,
+  RELATION_LABELS,
+  relationsFor,
+  RULE_COLUMNS,
   ruleTypeKey,
-  serializeRuleValues,
+  sortProducts,
   tagCounts,
   type Collection,
+  type CollectionRule,
   type CollectionRuleType,
+  type MatchableVariant,
+  type ProductSort,
+  type RuleColumn,
 } from "@/lib/collections";
 import { type InventoryItem, totalAvailable } from "@/lib/inventory";
 import { saveCollection } from "./actions";
@@ -27,15 +36,21 @@ import { aiCopy } from "@/app/(admin)/ai/actions";
 /** A pickable product: the inventory items that share one product_name. */
 export type PickerProduct = {
   productName: string;
+  /** Same as productName; the field the collection matcher reads. */
+  title: string;
   itemId: string;
   image: string | null;
   category: string | null;
+  productType: string | null;
   vendor: string | null;
   tags: string[];
   status: string;
   variants: number;
+  /** Per variant, for price / compare-at / stock / variant-title conditions. */
+  variantInfo: MatchableVariant[];
   available: number;
   price: number | null;
+  createdAt: string;
 };
 
 export function groupPickerProducts(items: InventoryItem[]): PickerProduct[] {
@@ -52,21 +67,36 @@ export function groupPickerProducts(items: InventoryItem[]): PickerProduct[] {
     const withImg = group.find((g) => g.imageUrl) ?? group[0];
     out.push({
       productName,
+      title: productName,
       itemId: group[0].id,
       image: withImg.imageUrl,
       category: group[0].category,
+      // The type the shop shows: its own, else the category (storefront-data).
+      productType: group[0].productType || group[0].category,
       vendor: group[0].vendor,
       tags: [...new Set(group.flatMap((g) => g.tags))],
       status: group[0].status,
       variants: group.length,
+      variantInfo: group.map((g) => ({
+        title: g.variantTitle,
+        price: g.price,
+        compareAt: g.compareAtPrice,
+        inventory: g.tracked ? totalAvailable(g) : null,
+      })),
       available: group.reduce((s, g) => s + totalAvailable(g), 0),
       price: prices.length ? Math.min(...prices) : null,
+      createdAt: group.map((g) => g.createdAt).sort()[0] ?? "",
     });
   }
   return out.sort((a, b) => a.productName.localeCompare(b.productName));
 }
 
-const RULES: CollectionRuleType[] = ["manual", "category", "vendor", "tag"];
+const TYPES: CollectionRuleType[] = ["smart", "manual"];
+
+/** A picker product as the collection matcher reads it. */
+export function matchable(p: PickerProduct) {
+  return { ...p, variants: p.variantInfo };
+}
 
 export function CollectionEditor({
   collection,
@@ -89,8 +119,14 @@ export function CollectionEditor({
   const [description, setDescription] = useState(collection.description ?? "");
   const [imageUrl, setImageUrl] = useState(collection.imageUrl ?? "");
   const [isPublished, setIsPublished] = useState(collection.isPublished);
-  const [ruleType, setRuleType] = useState<CollectionRuleType>(collection.ruleType);
-  const [ruleValue, setRuleValue] = useState(collection.ruleValue ?? "");
+  const [ruleType, setRuleType] = useState<CollectionRuleType>(
+    collection.ruleType === "manual" ? "manual" : "smart",
+  );
+  const [rules, setRules] = useState<CollectionRule[]>(
+    collection.rules.length ? collection.rules : [{ column: "tag", relation: "equals", condition: "" }],
+  );
+  const [disjunctive, setDisjunctive] = useState(collection.disjunctive);
+  const [productsSort, setProductsSort] = useState<ProductSort>(collection.productsSort);
   const [picked, setPicked] = useState<string[]>(
     collection.products.map((p) => p.productName),
   );
@@ -110,27 +146,61 @@ export function CollectionEditor({
     [catalog],
   );
 
-  // Values available for automatic rules, taken from the real catalog.
-  const ruleOptions = useMemo(() => {
-    const set = new Set<string>();
+  /** Suggestions for a condition's value, taken from the real catalog. */
+  const suggestions = useMemo(() => {
+    const by: Partial<Record<RuleColumn, string[]>> = {};
+    const add = (k: RuleColumn, v: string | null | undefined) => {
+      const t = (v ?? "").trim();
+      if (!t) return;
+      (by[k] ??= []).push(t);
+    };
     for (const p of catalog) {
-      if (ruleType === "category" && p.category) set.add(p.category);
-      if (ruleType === "vendor" && p.vendor) set.add(p.vendor);
-      if (ruleType === "tag") for (const tag of p.tags) set.add(tag);
+      add("type", p.productType);
+      add("category", p.category);
+      add("vendor", p.vendor);
+      for (const tg of p.tags) add("tag", tg);
+      for (const v of p.variantInfo) add("variant_title", v.title);
     }
-    return [...set].sort();
-  }, [catalog, ruleType]);
+    const out: Partial<Record<RuleColumn, string[]>> = {};
+    for (const [k, list] of Object.entries(by)) out[k as RuleColumn] = [...new Set(list)].sort();
+    return out;
+  }, [catalog]);
 
-  /** Every tag with a product count, for the chip pickers. */
+  /** Every tag with a product count, for the manual "add by tag" chips. */
   const tags = useMemo(() => tagCounts(catalog), [catalog]);
-  const selectedRuleValues = useMemo(() => parseRuleValues(ruleValue), [ruleValue]);
 
-  /** What the collection will actually contain once saved. */
+  /** The conditions that are complete enough to test. */
+  const usable = useMemo(
+    () => rules.filter((r) => needsNoValue(r.relation) || r.condition.trim()),
+    [rules],
+  );
+
+  /** What the collection will actually contain once saved, in its order. */
   const preview = useMemo(() => {
-    if (ruleType === "manual")
-      return picked.map((n) => byName.get(n)).filter((p): p is PickerProduct => Boolean(p));
-    return catalog.filter((p) => matchesRule(p, ruleType, ruleValue));
-  }, [ruleType, ruleValue, picked, byName, catalog]);
+    const members =
+      ruleType === "manual"
+        ? picked.map((n) => byName.get(n)).filter((p): p is PickerProduct => Boolean(p))
+        : catalog.filter((p) =>
+            matchesCollection(matchable(p), { ruleType: "smart", rules: usable, disjunctive }),
+          );
+    return sortProducts(members, productsSort, (p) => ({
+      title: p.productName,
+      price: p.price,
+      createdAt: p.createdAt,
+    }));
+  }, [ruleType, usable, disjunctive, picked, byName, catalog, productsSort]);
+
+  function setRule(i: number, patch: Partial<CollectionRule>) {
+    setRules((cur) =>
+      cur.map((r, j) => {
+        if (j !== i) return r;
+        const next = { ...r, ...patch };
+        // A new field may not offer the old relation ("contains" on a tag).
+        if (!relationsFor(next.column).includes(next.relation)) next.relation = relationsFor(next.column)[0];
+        return next;
+      }),
+    );
+  }
 
   /** Pull every product carrying a tag into the manual selection. */
   function addByTag(tag: string) {
@@ -142,13 +212,6 @@ export function CollectionEditor({
       setJustAdded(added.length ? { tag, count: added.length } : { tag, count: 0 });
       return [...cur, ...added];
     });
-  }
-
-  function toggleRuleValue(value: string) {
-    const next = selectedRuleValues.some((v) => v.toLowerCase() === value.toLowerCase())
-      ? selectedRuleValues.filter((v) => v.toLowerCase() !== value.toLowerCase())
-      : [...selectedRuleValues, value];
-    setRuleValue(serializeRuleValues(next));
   }
 
   const shown = useMemo(() => {
@@ -198,7 +261,9 @@ export function CollectionEditor({
       isPublished,
       sortOrder: collection.sortOrder,
       ruleType,
-      ruleValue: ruleType === "manual" ? null : ruleValue,
+      rules: ruleType === "manual" ? [] : usable,
+      disjunctive,
+      productsSort,
       products: picked.map((name) => ({
         productName: name,
         itemId: byName.get(name)?.itemId ?? null,
@@ -209,7 +274,7 @@ export function CollectionEditor({
     else {
       const msgs: Record<string, string> = {
         title_required: ar ? "الاسم مطلوب" : "A title is required",
-        rule_value_required: ar ? "اختر قيمة للقاعدة" : "Pick a value for the rule",
+        rule_value_required: ar ? "أضف شرطاً واحداً على الأقل" : "Add at least one condition",
         migration_missing: ar
           ? "شغّل الترحيل 0010_collections.sql في Supabase أولاً"
           : "Run migration 0010_collections.sql in Supabase first",
@@ -283,7 +348,7 @@ export function CollectionEditor({
                       context:
                         ruleType === "manual"
                           ? preview.slice(0, 20).map((p) => p.productName).join(", ")
-                          : `${ruleType}: ${ruleValue}`,
+                          : describeConditions(usable, disjunctive, false),
                       lang: ar ? "ar" : "en",
                       instructions: ar
                         ? "اكتب وصفًا موجزًا وجذابًا للمجموعة في فقرة واحدة"
@@ -335,90 +400,127 @@ export function CollectionEditor({
             </Field>
           </div>
 
-          {/* Membership type */}
+          {/* Collection type, as Shopify asks it */}
           <div>
             <div className="mb-1.5 text-xs font-medium text-ink-muted">{t("coll_type")}</div>
-            <div className="flex flex-wrap gap-1.5">
-              {RULES.map((r) => (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {TYPES.map((r) => (
                 <button
                   key={r}
-                  onClick={() => setRuleType(r)}
-                  className={`badge px-3 py-1.5 text-sm transition-colors ${
-                    ruleType === r
-                      ? "bg-brand-600 text-white"
-                      : "bg-surface-page text-ink-muted hover:bg-surface-hover"
+                  onClick={() => {
+                    setRuleType(r);
+                    if (isNew) setProductsSort(r === "manual" ? "manual" : "best-selling");
+                  }}
+                  className={`rounded-xl border p-3 text-start transition-colors ${
+                    ruleType === r ? "border-brand-600 bg-brand-50/60" : "border-line hover:bg-surface-hover"
                   }`}
                 >
-                  {t(ruleTypeKey[r])}
+                  <span className="block text-sm font-semibold text-ink">{t(ruleTypeKey[r])}</span>
+                  <span className="block text-xs text-ink-soft">
+                    {r === "manual"
+                      ? ar ? "تختار المنتجات واحداً واحداً." : "Add products to this collection one by one."
+                      : ar ? "تُضاف المنتجات المطابقة للشروط تلقائياً، الحالية والجديدة." : "Existing and future products that match the conditions are added automatically."}
+                  </span>
                 </button>
               ))}
             </div>
-            <p className="mt-1.5 text-xs text-ink-soft">
-              {ruleType === "manual"
-                ? ar
-                  ? "اختر المنتجات يدوياً من القائمة بالأسفل."
-                  : "Pick products by hand from the list below."
-                : ar
-                  ? "تُحدَّث تلقائياً كلما طابق منتج القيمة المختارة."
-                  : "Updates itself whenever a product matches the value below."}
-            </p>
           </div>
 
           {ruleType !== "manual" && (
-            <Field label={t("coll_rule_value")}>
-              {/* Chips carry counts, so you can see the size before committing. */}
-              {(ruleType === "tag" ? tags.map((x) => x.tag) : ruleOptions).length > 0 && (
-                <div className="mb-2 flex flex-wrap gap-1.5">
-                  {(ruleType === "tag"
-                    ? tags
-                    : ruleOptions.map((o) => ({
-                        tag: o,
-                        count: catalog.filter((p) =>
-                          matchesRule(p, ruleType, o),
-                        ).length,
-                      }))
-                  ).map(({ tag, count }) => {
-                    const on = selectedRuleValues.some(
-                      (v) => v.toLowerCase() === tag.toLowerCase(),
-                    );
-                    return (
-                      <button
-                        key={tag}
-                        onClick={() => toggleRuleValue(tag)}
-                        className={`badge px-2.5 py-1 text-xs transition-colors ${
-                          on
-                            ? "bg-brand-600 text-white"
-                            : "bg-surface-page text-ink-muted hover:bg-surface-hover"
-                        }`}
+            <div className="rounded-xl border border-line p-3">
+              <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                <span className="font-medium text-ink">{ar ? "الشروط" : "Conditions"}</span>
+                <span className="text-ink-muted">{ar ? "يجب أن تطابق المنتجات:" : "Products must match:"}</span>
+                <label className="inline-flex items-center gap-1.5 text-ink">
+                  <input type="radio" checked={!disjunctive} onChange={() => setDisjunctive(false)} />
+                  {ar ? "كل الشروط" : "all conditions"}
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-ink">
+                  <input type="radio" checked={disjunctive} onChange={() => setDisjunctive(true)} />
+                  {ar ? "أي شرط" : "any condition"}
+                </label>
+              </div>
+
+              <div className="space-y-2">
+                {rules.map((r, i) => {
+                  const list = suggestions[r.column] ?? [];
+                  const numeric =
+                    r.column === "variant_price" ||
+                    r.column === "variant_compare_at_price" ||
+                    r.column === "variant_inventory";
+                  return (
+                    <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                      <select
+                        value={r.column}
+                        onChange={(e) => setRule(i, { column: e.target.value as RuleColumn })}
+                        className={inputCls}
                       >
-                        {tag}
-                        <span className={on ? "text-white/70" : "text-ink-soft"}>{count}</span>
+                        {RULE_COLUMNS.map((c) => (
+                          <option key={c.column} value={c.column}>{ar ? c.ar : c.en}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={r.relation}
+                        onChange={(e) => setRule(i, { relation: e.target.value as CollectionRule["relation"] })}
+                        className={inputCls}
+                      >
+                        {relationsFor(r.column).map((rel) => (
+                          <option key={rel} value={rel}>{RELATION_LABELS[rel][ar ? "ar" : "en"]}</option>
+                        ))}
+                      </select>
+                      {needsNoValue(r.relation) ? (
+                        <span />
+                      ) : (
+                        <span>
+                          <input
+                            value={r.condition}
+                            onChange={(e) => setRule(i, { condition: e.target.value })}
+                            type={numeric ? "number" : "text"}
+                            list={list.length ? `cond-${i}` : undefined}
+                            placeholder={numeric ? "0" : ar ? "القيمة" : "Value"}
+                            className={inputCls}
+                          />
+                          {list.length > 0 && (
+                            <datalist id={`cond-${i}`}>
+                              {list.slice(0, 300).map((o) => (
+                                <option key={o} value={o} />
+                              ))}
+                            </datalist>
+                          )}
+                        </span>
+                      )}
+                      <button
+                        className="btn-ghost h-9 px-2 text-rose-500 disabled:opacity-40"
+                        onClick={() => setRules((cur) => cur.filter((_, j) => j !== i))}
+                        disabled={rules.length === 1}
+                        title={ar ? "حذف الشرط" : "Remove condition"}
+                      >
+                        <IcTrash className="h-4 w-4" />
                       </button>
-                    );
-                  })}
-                </div>
-              )}
-              <input
-                list="rule-options"
-                value={ruleValue}
-                onChange={(e) => setRuleValue(e.target.value)}
-                placeholder={ar ? "اكتب أو اختر…" : "Type or choose…"}
-                className={`${inputCls} font-mono text-xs`}
-              />
-              <datalist id="rule-options">
-                {ruleOptions.map((o) => (
-                  <option key={o} value={o} />
-                ))}
-              </datalist>
-              {selectedRuleValues.length > 1 && (
-                <p className="mt-1 text-[11px] text-ink-soft">
-                  {ar
-                    ? "يشمل المنتج إذا طابق أي قيمة."
-                    : "A product is included if it matches any one of these."}
-                </p>
-              )}
-            </Field>
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                className="btn-outline mt-2 h-8 px-3 text-xs"
+                onClick={() => setRules((cur) => [...cur, { column: "tag", relation: "equals", condition: "" }])}
+              >
+                <IcPlus className="h-3.5 w-3.5" /> {ar ? "إضافة شرط آخر" : "Add another condition"}
+              </button>
+            </div>
           )}
+
+          <Field label={ar ? "ترتيب المنتجات" : "Sort products"}>
+            <select
+              value={productsSort}
+              onChange={(e) => setProductsSort(e.target.value as ProductSort)}
+              className={inputCls}
+            >
+              {PRODUCT_SORTS.map((o) => (
+                <option key={o.value} value={o.value}>{ar ? o.ar : o.en}</option>
+              ))}
+            </select>
+          </Field>
 
           {/* Fill the collection straight from a tag, then fine-tune by hand. */}
           {ruleType === "manual" && tags.length > 0 && (
@@ -461,8 +563,8 @@ export function CollectionEditor({
               </div>
               <p className="mt-1.5 text-[11px] text-ink-soft">
                 {ar
-                  ? "تُضاف المنتجات للقائمة ويمكنك ترتيبها أو حذف أي منها. للتحديث التلقائي اختر «حسب الوسم»."
-                  : "Products are copied into the list — reorder or remove any of them. For a collection that updates itself, use “By tag” instead."}
+                  ? "تُضاف المنتجات للقائمة ويمكنك ترتيبها أو حذف أي منها. للتحديث التلقائي اختر «تلقائية»."
+                  : "Products are copied into the list — reorder or remove any of them. For a collection that updates itself, choose Automated."}
               </p>
             </div>
           )}

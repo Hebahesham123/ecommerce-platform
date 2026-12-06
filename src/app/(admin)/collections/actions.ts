@@ -4,11 +4,16 @@ import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { invalidateCatalog } from "@/lib/storefront-data";
 import {
+  cleanRules,
   collectionHandle,
+  effectiveConditions,
+  isProductSort,
   RESERVED_HANDLES,
   type Collection,
   type CollectionMember,
+  type CollectionRule,
   type CollectionRuleType,
+  type ProductSort,
 } from "@/lib/collections";
 import { requireAdmin } from "@/lib/admin-guard";
 
@@ -27,6 +32,15 @@ function rowToCollection(r: Row): Collection {
   const members = Array.isArray(r.collection_products)
     ? (r.collection_products as Row[])
     : [];
+  const stored = String(r.rule_type ?? "manual") as CollectionRuleType;
+  // A row from before 0080 is shown as the conditions its single rule meant,
+  // so the editor always speaks one language; saving writes it as "smart".
+  const eff = effectiveConditions({
+    ruleType: stored,
+    ruleValue: str(r.rule_value),
+    rules: cleanRules(r.rules),
+    disjunctive: r.disjunctive === true,
+  });
   return {
     id: String(r.id),
     title: String(r.title ?? ""),
@@ -35,8 +49,15 @@ function rowToCollection(r: Row): Collection {
     imageUrl: str(r.image_url),
     isPublished: r.is_published !== false,
     sortOrder: Number(r.sort_order ?? 0),
-    ruleType: (String(r.rule_type ?? "manual") as CollectionRuleType),
+    ruleType: eff ? "smart" : "manual",
     ruleValue: str(r.rule_value),
+    rules: eff?.rules ?? [],
+    disjunctive: eff?.disjunctive ?? false,
+    productsSort: isProductSort(r.products_sort)
+      ? r.products_sort
+      : stored === "manual"
+        ? "manual"
+        : "created-ascending",
     products: members
       .map(
         (m): CollectionMember => ({
@@ -90,8 +111,11 @@ export type CollectionInput = {
   isPublished?: boolean;
   sortOrder?: number;
   ruleType?: CollectionRuleType;
-  ruleValue?: string | null;
-  /** Manual membership. Ignored for automatic (rule-based) collections. */
+  /** Automated collections: the conditions, and whether ANY (true) or ALL must match. */
+  rules?: CollectionRule[];
+  disjunctive?: boolean;
+  productsSort?: ProductSort;
+  /** Manual membership. Ignored for automated collections. */
   products?: { itemId: string | null; productName: string }[];
 };
 
@@ -125,9 +149,12 @@ export async function saveCollection(
 
   try {
     const supabase = getServerSupabase();
-    const ruleType = input.ruleType ?? "manual";
-    if (ruleType !== "manual" && !str(input.ruleValue))
-      return { ok: false, error: "rule_value_required" };
+    const ruleType: CollectionRuleType = input.ruleType === "manual" ? "manual" : "smart";
+    const rules = cleanRules(input.rules);
+    if (ruleType === "smart" && !rules.length) return { ok: false, error: "rule_value_required" };
+    const productsSort: ProductSort = isProductSort(input.productsSort)
+      ? input.productsSort
+      : ruleType === "manual" ? "manual" : "best-selling";
 
     const handle = await uniqueHandle(supabase, input.handle || title, input.id);
     const row = {
@@ -138,7 +165,10 @@ export async function saveCollection(
       is_published: input.isPublished !== false,
       sort_order: Number(input.sortOrder ?? 0),
       rule_type: ruleType,
-      rule_value: ruleType === "manual" ? null : str(input.ruleValue),
+      rule_value: null,
+      rules: ruleType === "smart" ? rules : [],
+      disjunctive: ruleType === "smart" && input.disjunctive === true,
+      products_sort: productsSort,
     };
 
     let id = input.id;
