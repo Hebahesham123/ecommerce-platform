@@ -31,7 +31,8 @@ import { aiCopy } from "@/app/(admin)/ai/actions";
 
 type TFn = ReturnType<typeof useI18n>["t"];
 type ProductOption = { name: string; values: string[] };
-type Override = { sku: string; price: string; qty: string };
+/** `compare` is the variant's own "before" price; empty means it takes the product's. */
+type Override = { sku: string; price: string; compare: string; qty: string };
 
 const MAX_OPTIONS = 3;
 
@@ -155,7 +156,7 @@ export function ProductEditor({
     return draft.images.filter((u) => usedBy(u).includes(key));
   }
   function ov(key: string): Override {
-    return overrides[key] ?? { sku: "", price: "", qty: "" };
+    return { sku: "", price: "", compare: "", qty: "", ...overrides[key] };
   }
   function setOv(key: string, patch: Partial<Override>) {
     setOverrides((o) => ({ ...o, [key]: { ...ov(key), ...patch } }));
@@ -251,6 +252,7 @@ export function ProductEditor({
           variantTitle: key,
           sku: o.sku.trim() || (draft.sku?.trim() ? `${draft.sku.trim()}-${i + 1}` : null),
           price: o.price.trim() ? Number(o.price) : draft.price,
+          compareAtPrice: o.compare.trim() ? Number(o.compare) : draft.compareAtPrice,
           levels:
             qty > 0 && defaultLoc
               ? [
@@ -530,7 +532,7 @@ export function ProductEditor({
                     />
                     {multiVariant && (
                       <div className="mt-3 overflow-x-auto">
-                        <table className="w-full min-w-[420px] text-sm">
+                        <table className="w-full min-w-[500px] text-sm">
                           <thead>
                             <tr className="text-xs text-ink-soft">
                               <th className="px-2 py-2 text-start font-medium">
@@ -541,6 +543,9 @@ export function ProductEditor({
                               </th>
                               <th className="px-2 py-2 text-end font-medium">
                                 {t("fld_price")}
+                              </th>
+                              <th className="px-2 py-2 text-end font-medium">
+                                {t("fld_compare_at")}
                               </th>
                               <th className="px-2 py-2 text-end font-medium">
                                 {t("col_on_hand")}
@@ -573,6 +578,18 @@ export function ProductEditor({
                                       value={o.price}
                                       onChange={(e) => setOv(key, { price: e.target.value })}
                                       placeholder={draft.price != null ? String(draft.price) : ""}
+                                      className="inp h-8 w-20 text-end"
+                                    />
+                                  </td>
+                                  <td className="px-2 py-2">
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      value={o.compare}
+                                      onChange={(e) => setOv(key, { compare: e.target.value })}
+                                      placeholder={
+                                        draft.compareAtPrice != null ? String(draft.compareAtPrice) : ""
+                                      }
                                       className="inp h-8 w-20 text-end"
                                     />
                                   </td>
