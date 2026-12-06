@@ -52,6 +52,7 @@ type Product = {
   image: string | null;
   category: string;
   vendor: string | null;
+  productType: string | null;
   status: ProductStatus;
   variants: number;
   available: number;
@@ -78,6 +79,7 @@ function groupProducts(items: InventoryItem[]): Product[] {
       image: first.imageUrl ?? null,
       category: group[0].category ?? "—",
       vendor: group[0].vendor ?? null,
+      productType: group[0].productType ?? null,
       status: group[0].status ?? "active",
       variants: group.length,
       available,
@@ -185,7 +187,7 @@ export default function ProductsPage() {
       if (category !== "all" && p.category !== category) return false;
       if (stock !== "all" && withStatus(p) !== stock) return false;
       if (needle) {
-        const hay = `${p.name} ${p.category} ${p.vendor ?? ""}`.toLowerCase();
+        const hay = `${p.name} ${p.category} ${p.vendor ?? ""} ${p.productType ?? ""}`.toLowerCase();
         if (!hay.includes(needle)) return false;
       }
       return true;
@@ -305,17 +307,15 @@ export default function ProductsPage() {
           </span>
           <span className="min-w-0">
             <span className="block truncate font-medium text-ink">{p.name}</span>
-            {p.vendor && <span className="block truncate text-xs font-normal text-ink-soft">{p.vendor}</span>}
           </span>
         </span>
       ),
     },
     {
-      key: "price",
-      header: t("col_price"),
-      rank: "primary",
-      align: "end",
-      cell: (p) => <span className="font-semibold text-ink">{priceLabel(p)}</span>,
+      key: "status",
+      header: t("col_status"),
+      rank: "secondary",
+      cell: (p) => <StatusPill label={t(`st_${p.status}`)} tone={statusPill[p.status]} />,
     },
     {
       key: "inventory",
@@ -324,10 +324,11 @@ export default function ProductsPage() {
       cell: (p) => <span className={invTone(withStatus(p))}>{invLabel(p)}</span>,
     },
     {
-      key: "status",
-      header: t("col_status"),
-      rank: "secondary",
-      cell: (p) => <StatusPill label={t(`st_${p.status}`)} tone={statusPill[p.status]} />,
+      key: "price",
+      header: t("col_price"),
+      rank: "primary",
+      align: "end",
+      cell: (p) => <span className="font-semibold text-ink">{priceLabel(p)}</span>,
     },
     {
       key: "category",
@@ -347,6 +348,20 @@ export default function ProductsPage() {
         ) : (
           <Badge className="bg-slate-100 text-ink-muted">{p.category}</Badge>
         ),
+      hideBelow: "lg",
+    },
+    {
+      key: "type",
+      header: t("fld_product_type"),
+      rank: "secondary",
+      cell: (p) => <span className="text-ink-muted">{p.productType?.trim() || "—"}</span>,
+      hideBelow: "lg",
+    },
+    {
+      key: "vendor",
+      header: t("fld_vendor"),
+      rank: "secondary",
+      cell: (p) => <span className="text-ink-muted">{p.vendor?.trim() || "—"}</span>,
       hideBelow: "lg",
     },
   ];
