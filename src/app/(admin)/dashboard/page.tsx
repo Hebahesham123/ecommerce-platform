@@ -230,8 +230,8 @@ export default function DashboardPage() {
                     ) : null
                   }
                 />
-                <Bar yAxisId="n" dataKey="orders" fill="#0ea5e9" fillOpacity={0.35} radius={[3, 3, 0, 0]} maxBarSize={22} />
-                <Area yAxisId="egp" type="monotone" dataKey="sales" stroke="#7a67e8" strokeWidth={2.5} fill="#7a67e8" fillOpacity={0.12} activeDot={{ r: 4 }} />
+                <Bar yAxisId="n" dataKey="orders" isAnimationActive={false} fill="#0ea5e9" fillOpacity={0.35} radius={[3, 3, 0, 0]} maxBarSize={22} />
+                <Area yAxisId="egp" type="monotone" dataKey="sales" isAnimationActive={false} stroke="#7a67e8" strokeWidth={2.5} fill="#7a67e8" fillOpacity={0.12} activeDot={{ r: 4 }} />
               </ComposedChart>
             </ResponsiveContainer>
           </ChartFrame>

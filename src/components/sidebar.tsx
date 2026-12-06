@@ -199,7 +199,7 @@ function useIsActive(href: string): boolean {
   return !ALL_HREFS.some((other) => other !== href && matches(other) && other.length > href.length);
 }
 
-function NavLink({ item, onNavigate }: { item: Item; onNavigate?: () => void }) {
+function NavLink({ item, onNavigate, nested }: { item: Item; onNavigate?: () => void; nested?: boolean }) {
   const { t } = useI18n();
   const active = useIsActive(item.href);
   const Icon = item.icon;
@@ -207,24 +207,25 @@ function NavLink({ item, onNavigate }: { item: Item; onNavigate?: () => void }) 
     <Link
       href={item.href}
       onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
       // No tap delay, and no double-tap zoom stealing the second tap.
       style={{ touchAction: "manipulation" }}
-      className={`group flex items-center gap-3 rounded-md px-3 py-2 text-[14.5px] transition-colors ${
+      className={`group flex items-center gap-3 rounded-lg px-3 transition-colors ${
+        nested ? "py-1.5 text-[13.5px]" : "py-2.5 text-[14.5px]"
+      } ${
         active
-          ? "font-semibold text-brand-600"
-          : "font-medium text-ink-muted hover:text-brand-600"
+          ? "bg-brand-600 font-semibold text-white shadow-[0_6px_18px_-6px_rgb(var(--brand-600)/0.75)]"
+          : "font-medium text-[#b9b6d3] hover:bg-white/[0.06] hover:text-white"
       }`}
     >
-      <Icon
-        className={`h-[18px] w-[18px] shrink-0 ${active ? "text-brand-600" : "text-ink-soft group-hover:text-brand-600"}`}
-      />
+      {nested ? (
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-white" : "bg-[#6f6b91] group-hover:bg-white"}`} />
+      ) : (
+        <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? "text-white" : "text-[#8f8bb3] group-hover:text-white"}`} />
+      )}
       <span className="flex-1 truncate">{t(item.key)}</span>
       {item.badge ? (
-        <span
-          className="badge bg-emerald-500 px-1.5 text-[11px] text-white"
-        >
-          {item.badge}
-        </span>
+        <span className="badge bg-emerald-500 px-1.5 text-[11px] text-white">{item.badge}</span>
       ) : null}
     </Link>
   );
@@ -259,24 +260,30 @@ function CollapsibleGroup({ group, onNavigate }: { group: Group; onNavigate?: ()
     });
   }
 
+  const Icon = group.items[0].icon;
   return (
-    <div className="space-y-0.5">
+    <div>
+      {/* A group heading reads as a menu row of its own: an icon, the name,
+          and a chevron that says whether it is open. */}
       <button
         type="button"
         onClick={flip}
         aria-expanded={expanded}
         style={{ touchAction: "manipulation" }}
-        className="flex w-full items-center gap-1.5 px-3 pb-1 pt-0.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-soft transition-colors hover:text-ink-muted"
+        className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[14.5px] font-medium transition-colors ${
+          hasActive ? "text-white" : "text-[#b9b6d3] hover:bg-white/[0.06] hover:text-white"
+        }`}
       >
-        <IcChevron
-          className={`h-3 w-3 transition-transform ${expanded ? "rotate-90" : "rotate-0"} rtl:-scale-x-100`}
-        />
+        <Icon className={`h-[18px] w-[18px] shrink-0 ${hasActive ? "text-brand-500" : "text-[#8f8bb3] group-hover:text-white"}`} />
         <span className="flex-1 text-start">{t(group.label)}</span>
+        <IcChevron
+          className={`h-3.5 w-3.5 opacity-60 transition-transform ${expanded ? "rotate-90" : "rotate-0 rtl:rotate-180"}`}
+        />
       </button>
       {expanded && (
-        <div className="space-y-0.5">
+        <div className="mt-0.5 space-y-0.5 border-s border-white/10 ps-2 ms-[1.4rem]">
           {group.items.map((i) => (
-            <NavLink key={i.href} item={i} onNavigate={onNavigate} />
+            <NavLink key={i.href} item={i} onNavigate={onNavigate} nested />
           ))}
         </div>
       )}
@@ -293,37 +300,47 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   // heading — tore the drawer out from under the finger, and on a phone the
   // tap that was meant for a link went with it.
   return (
-    <div className="flex h-full flex-col gap-4 px-3 pb-5">
+    // Always the dark menu, in the light theme as well: the content is the
+    // bright part of the screen, the menu frames it.
+    <div className="flex h-full flex-col bg-[#1c1a33] px-3 pb-4 text-[#b9b6d3]">
       {/* The logo sits in a band as tall as the top bar, so the two line up. */}
       <Link
         href="/dashboard"
         onClick={onNavigate}
-        className="-mx-3 flex h-[70px] shrink-0 items-center justify-center gap-2 border-b border-line"
+        className="-mx-3 flex h-[70px] shrink-0 items-center justify-center gap-2.5 border-b border-white/10"
       >
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand text-sm font-bold text-white">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white shadow-[0_0_14px_rgb(var(--brand-600)/0.7)]">
           B
         </span>
-        <span className="text-lg font-bold tracking-tight text-ink">{t("brand")}</span>
+        <span className="text-lg font-bold tracking-tight text-white">{t("brand")}</span>
       </Link>
 
-      <nav className="flex flex-1 flex-col gap-4 overflow-y-auto">
+      <div className="px-3 pb-2 pt-5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6f6b91]">
+        {t("menu_title")}
+      </div>
+      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto pb-2">
         <NavLink item={TOP} onNavigate={onNavigate} />
         {groups.map((g) => (
           <CollapsibleGroup key={g.id} group={g} onNavigate={onNavigate} />
         ))}
       </nav>
 
-      <Link
-        href="/settings"
-        onClick={onNavigate}
-        style={{ touchAction: "manipulation" }}
-        className={`flex items-center gap-3 rounded-md px-3 py-2 text-[14.5px] transition-colors ${
-          pathnameSettingsActive ? "font-semibold text-brand-600" : "font-medium text-ink-muted hover:text-brand-600"
-        }`}
-      >
-        <IcSettings className={`h-[18px] w-[18px] ${pathnameSettingsActive ? "text-brand-600" : "text-ink-soft"}`} />
-        {t("nav_settings")}
-      </Link>
+      <div className="-mx-3 border-t border-white/10 px-3 pt-3">
+        <Link
+          href="/settings"
+          onClick={onNavigate}
+          aria-current={pathnameSettingsActive ? "page" : undefined}
+          style={{ touchAction: "manipulation" }}
+          className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-[14.5px] transition-colors ${
+            pathnameSettingsActive
+              ? "bg-brand-600 font-semibold text-white"
+              : "font-medium text-[#b9b6d3] hover:bg-white/[0.06] hover:text-white"
+          }`}
+        >
+          <IcSettings className={`h-[18px] w-[18px] ${pathnameSettingsActive ? "text-white" : "text-[#8f8bb3]"}`} />
+          {t("nav_settings")}
+        </Link>
+      </div>
     </div>
   );
 }

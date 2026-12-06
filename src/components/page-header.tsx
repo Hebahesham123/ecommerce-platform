@@ -85,23 +85,23 @@ export function PageHeader({
 }) {
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-lg font-semibold tracking-tight text-ink md:text-xl">{title}</h1>
-          {subtitle && <p className="mt-0.5 text-sm text-ink-muted">{subtitle}</p>}
+      <div className="mb-6">
+        <div className="mb-2 hidden sm:block">
+          <Breadcrumb />
         </div>
-        <div className="flex flex-col items-end gap-2">
-          <div className="hidden sm:block">
-            <Breadcrumb />
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight text-ink md:text-2xl">{title}</h1>
+            {subtitle && <p className="mt-1 text-sm text-ink-muted">{subtitle}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-          {actions}
-          {primary && (
-            // The phone gets this same action in the bottom bar instead.
-            <span className="hidden sm:inline-flex">
-              <PrimaryButton {...primary} />
-            </span>
-          )}
+            {actions}
+            {primary && (
+              // The phone gets this same action in the bottom bar instead.
+              <span className="hidden sm:inline-flex">
+                <PrimaryButton {...primary} />
+              </span>
+            )}
           </div>
         </div>
       </div>

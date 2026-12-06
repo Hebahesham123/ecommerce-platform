@@ -11,12 +11,13 @@
   /* Dashboard palette: white sheets on a cool grey page, slate text, one
      lavender for everything you can act on. */
   --surface: 255 255 255;
-  --surface-page: 243 244 248;
+  --surface-page: 244 243 250;
   --surface-hover: 246 247 251;
   --ink: 49 55 66;
   --ink-muted: 108 117 125;
   --ink-soft: 152 160 170;
   --line: 230 233 239;
+  --grid-line: 214 218 228;
   --brand-50: 243 241 254;
   --brand-100: 232 228 253;
   --brand-500: 150 134 245;
@@ -35,6 +36,7 @@
   --ink-muted: 156 164 176;
   --ink-soft: 116 124 137;
   --line: 56 61 73;
+  --grid-line: 70 76 90;
   --brand-50: 46 41 77; /* lavender-tinted dark (active nav) */
   --brand-100: 58 51 98;
   --brand-500: 172 160 250;
@@ -60,6 +62,7 @@
   --ink-muted: 124 100 80;       /* #7C6450 */
   --ink-soft: 160 137 114;       /* #A08972 */
   --line: 228 215 197;           /* #E4D7C5 */
+  --grid-line: 228 215 197;
   --brand-50: 246 237 227;       /* #F6EDE3 */
   --brand-100: 234 219 200;      /* #EADBC8 */
   --brand-500: 164 108 60;       /* #A46C3C caramel */
@@ -210,18 +213,37 @@ body {
 }
 .admin-ui table:not(.sheet):not(.no-grid) > thead > tr > th {
   background: rgb(var(--surface-page));
-  border-bottom: 1px solid rgb(var(--line));
   color: rgb(var(--ink-muted));
   font-weight: 600;
   white-space: nowrap;
 }
 .admin-ui table:not(.sheet):not(.no-grid) > tbody > tr > td {
-  border-bottom: 1px solid rgb(var(--line));
+  border-bottom: 1px solid rgb(var(--grid-line));
   vertical-align: middle;
   font-variant-numeric: tabular-nums;
 }
 .admin-ui table:not(.sheet):not(.no-grid) > tbody > tr:last-child > td {
   border-bottom: 0;
+}
+/* A full grid: a rule between every column as well as every row, so a value
+   can be followed across a wide row without losing its column. The outer edge
+   is left to the card around the table. */
+.admin-ui table:not(.sheet):not(.no-grid) > thead > tr > th,
+.admin-ui table:not(.sheet):not(.no-grid) > tbody > tr > td,
+.admin-ui table:not(.sheet):not(.no-grid) > tfoot > tr > td {
+  border-inline-end: 1px solid rgb(var(--grid-line));
+}
+.admin-ui table:not(.sheet):not(.no-grid) > thead > tr > th:last-child,
+.admin-ui table:not(.sheet):not(.no-grid) > tbody > tr > td:last-child,
+.admin-ui table:not(.sheet):not(.no-grid) > tfoot > tr > td:last-child {
+  border-inline-end: 0;
+}
+.admin-ui table:not(.sheet):not(.no-grid) > thead > tr > th {
+  border-bottom: 2px solid rgb(var(--grid-line));
+}
+/* Faint banding on alternate rows. */
+.admin-ui table:not(.sheet):not(.no-grid) > tbody > tr:nth-child(even) > td {
+  background: rgb(var(--surface-page) / 0.55);
 }
 .admin-ui table:not(.sheet):not(.no-grid) > tbody > tr:hover > td {
   background: rgb(var(--surface-hover));
@@ -879,3 +901,36 @@ table.sheet tbody tr:hover { background: #eef6ff; }
     display: none;
   }
 }
+
+/* =============================================================================
+ * Status chips. One colour per status: a light wash of that colour, its deep
+ * shade for the text, and a thin border of it, so each status is easy to tell
+ * apart at a glance without shouting. The dark theme swaps the deep text for
+ * a lighter shade so it stays readable on graphite.
+ * ========================================================================== */
+.chip {
+  --c: 100 116 139;   /* the status colour */
+  --t: 51 65 85;      /* its deep shade, for the text */
+  background-color: rgb(var(--c) / 0.12) !important;
+  color: rgb(var(--t)) !important;
+  border: 1px solid rgb(var(--c) / 0.35) !important;
+  font-weight: 600;
+}
+.chip-green  { --c: 16 185 129;  --t: 4 120 87; }
+.chip-yellow { --c: 234 179 8;   --t: 133 77 14; }
+.chip-amber  { --c: 245 158 11;  --t: 180 83 9; }
+.chip-orange { --c: 249 115 22;  --t: 194 65 12; }
+.chip-blue   { --c: 14 165 233;  --t: 3 105 161; }
+.chip-indigo { --c: 99 102 241;  --t: 67 56 202; }
+.chip-violet { --c: 139 92 246;  --t: 109 40 217; }
+.chip-rose   { --c: 244 63 94;   --t: 190 18 60; }
+.chip-slate  { --c: 100 116 139; --t: 51 65 85; }
+.dark .chip-green  { --t: 110 231 183; }
+.dark .chip-yellow { --t: 253 224 71; }
+.dark .chip-amber  { --t: 252 211 77; }
+.dark .chip-orange { --t: 253 186 116; }
+.dark .chip-blue   { --t: 125 211 252; }
+.dark .chip-indigo { --t: 165 180 252; }
+.dark .chip-violet { --t: 196 181 253; }
+.dark .chip-rose   { --t: 253 164 175; }
+.dark .chip-slate  { --t: 203 213 225; }

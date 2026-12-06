@@ -69,6 +69,7 @@ const dict = {
   dt_select_all: { ar: "تحديد الكل", en: "Select all" },
   group_store: { ar: "المتجر", en: "Store" },
   group_orders: { ar: "الطلبات", en: "Orders" },
+  menu_title: { ar: "القائمة", en: "Menu" },
   group_products: { ar: "المنتجات", en: "Products" },
   group_customers: { ar: "العملاء", en: "Customers" },
   group_delivery: { ar: "الشحن والتوصيل", en: "Delivery" },
