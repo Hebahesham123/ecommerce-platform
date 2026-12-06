@@ -33,7 +33,7 @@ function rowToCollection(r: Row): Collection {
     ? (r.collection_products as Row[])
     : [];
   const stored = String(r.rule_type ?? "manual") as CollectionRuleType;
-  // A row from before 0080 is shown as the conditions its single rule meant,
+  // A row from before 0082 is shown as the conditions its single rule meant,
   // so the editor always speaks one language; saving writes it as "smart".
   const eff = effectiveConditions({
     ruleType: stored,

@@ -13,7 +13,7 @@ import { tone } from "./data";
  *
  * The three older rule types (one category / vendor / tag, matching any of
  * several comma-separated values) are still understood when read, as the
- * conditions they always meant, so a row the 0080 migration has not reached
+ * conditions they always meant, so a row the 0082 migration has not reached
  * behaves exactly as it did. Saving writes the new shape.
  *
  * One matcher for every caller: the dashboard preview, the shop, the app,
@@ -186,7 +186,7 @@ export function cleanRules(raw: unknown): CollectionRule[] {
 // ---- Legacy single-rule collections -----------------------------------------
 /**
  * A rule can name several values ("sale, new-in") and matches a product that
- * has ANY of them. Stored comma-separated. Kept for rows written before 0080.
+ * has ANY of them. Stored comma-separated. Kept for rows written before 0082.
  */
 export function parseRuleValues(value: string | null | undefined): string[] {
   return String(value ?? "")
