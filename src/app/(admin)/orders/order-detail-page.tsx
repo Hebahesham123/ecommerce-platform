@@ -1,5 +1,6 @@
 "use client";
 
+import { Breadcrumb } from "@/components/page-header";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n, egp, num } from "@/lib/i18n";
@@ -135,16 +136,19 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
     : d?.fulfillmentHold === "on_hold" ? (ar ? "معلّق" : "On hold") : null;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-5" dir={ar ? "rtl" : "ltr"}>
+    <div className="mx-auto max-w-6xl" dir={ar ? "rtl" : "ltr"}>
       {/* Header */}
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Link href={basePath} className="inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink">
+          <div className="no-print hidden sm:block">
+            <Breadcrumb />
+          </div>
+          <Link href={basePath} className="inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink sm:hidden">
             <IcChevron className={`h-4 w-4 ${ar ? "rotate-0" : "rotate-180"}`} />
             {t("nav_orders")}
           </Link>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold text-ink">#{orderNumber}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-ink md:text-2xl">#{orderNumber}</h1>
             <StatusPill label={ar ? pm.ar : pm.en} tone={pm.tone} hollow={pm.hollow} />
             <StatusPill label={ar ? fm.ar : fm.en} tone={fm.tone} hollow={fm.hollow} />
             {holdLabel && <StatusPill label={holdLabel} tone="warning" />}

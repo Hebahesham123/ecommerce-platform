@@ -33,6 +33,20 @@ const tajawal = localFont({
   fallback: ["system-ui", "Segoe UI", "sans-serif"],
 });
 
+// Nunito, latin only, for the dashboard (the storefront keeps its own faces).
+// Arabic characters fall through to Tajawal, which ships Arabic; Nunito does not.
+// From disk, like the faces above, so the build never needs the network.
+const nunito = localFont({
+  src: [
+    { path: "./fonts/nunito-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/nunito-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/nunito-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
+  variable: "--font-latin",
+  display: "swap",
+  fallback: ["system-ui", "Segoe UI", "sans-serif"],
+});
+
 /**
  * The display face for app section titles.
  *
@@ -65,12 +79,12 @@ export default async function RootLayout({
   // The storefront records the shopper's language in `sf_locale`. Resolving it
   // here means the first paint — html dir/lang included — is already correct,
   // instead of rendering Arabic and correcting it after hydration.
-  // No cookie means the admin, which reads English by default; a merchant who
-  // switches to Arabic is remembered by that same cookie.
+  // No cookie means Arabic, the team's language; someone who switches to
+  // English is remembered (the cookie, or localStorage on the client).
   const locale = (await cookies()).get("sf_locale")?.value;
   const initialLang: Lang | undefined =
     locale === "ar" || locale === "en" ? locale : undefined;
-  const lang: Lang = initialLang ?? "en";
+  const lang: Lang = initialLang ?? "ar";
   const dir = lang === "ar" ? "rtl" : "ltr";
 
   // Whichever pixel the merchant configured, or nothing at all. Hardcoding an
@@ -85,7 +99,7 @@ export default async function RootLayout({
     <html
       lang={lang}
       dir={dir}
-      className={`${tajawal.variable} ${playfair.variable}`}
+      className={`${tajawal.variable} ${playfair.variable} ${nunito.variable}`}
       suppressHydrationWarning
     >
       <head>

@@ -248,7 +248,7 @@ export default function DiscountsPage() {
                 onClick={() => setTab(f.key)}
                 className={`badge gap-1.5 px-3 py-1.5 text-sm transition-colors ${
                   tab === f.key
-                    ? "bg-ink text-white"
+                    ? "bg-brand-600 text-white"
                     : "bg-surface-page text-ink-muted hover:bg-surface-hover"
                 }`}
               >

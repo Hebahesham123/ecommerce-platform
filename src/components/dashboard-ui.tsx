@@ -10,13 +10,15 @@ import { IcSearch, IcChevron, IcUp, IcDown } from "@/components/icons";
 // checkboxes, sortable headers.
 // =============================================================================
 
-type SparkTone = "emerald" | "rose" | "sky" | "slate" | "brand";
+export type SparkTone = "emerald" | "rose" | "sky" | "slate" | "brand" | "amber" | "indigo";
 const SPARK_HEX: Record<SparkTone, string> = {
   emerald: "#10b981",
   rose: "#f43f5e",
   sky: "#0ea5e9",
   slate: "#94a3b8",
-  brand: "#8b5cf6", // violet (was the old rose/pink)
+  brand: "#7a67e8", // lavender, the dashboard's primary
+  amber: "#f59e0b",
+  indigo: "#6366f1",
 };
 
 /** Tiny dependency-free SVG sparkline (area + line). */
@@ -124,14 +126,14 @@ export type PillTone =
   | "attention"
   | "critical";
 
-// Subtle color-tinted fills that read well on BOTH light and dark surfaces.
+// Same status colours as every badge (see .chip in globals.css).
 const PILL: Record<PillTone, { wrap: string; dot: string }> = {
-  neutral: { wrap: "bg-slate-500/10 text-slate-600 dark:text-slate-300", dot: "bg-slate-400" },
-  info: { wrap: "bg-sky-500/10 text-sky-600 dark:text-sky-400", dot: "bg-sky-500" },
-  success: { wrap: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400", dot: "bg-emerald-500" },
-  warning: { wrap: "bg-amber-500/10 text-amber-600 dark:text-amber-400", dot: "bg-amber-500" },
-  attention: { wrap: "bg-yellow-500/10 text-yellow-600 dark:text-yellow-400", dot: "bg-yellow-500" },
-  critical: { wrap: "bg-rose-500/10 text-rose-600 dark:text-rose-400", dot: "bg-rose-500" },
+  neutral: { wrap: "chip chip-slate", dot: "bg-current" },
+  info: { wrap: "chip chip-blue", dot: "bg-current" },
+  success: { wrap: "chip chip-green", dot: "bg-current" },
+  warning: { wrap: "chip chip-amber", dot: "bg-current" },
+  attention: { wrap: "chip chip-yellow", dot: "bg-current" },
+  critical: { wrap: "chip chip-rose", dot: "bg-current" },
 };
 
 export function StatusPill({
@@ -145,7 +147,7 @@ export function StatusPill({
 }) {
   const s = PILL[tone];
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${s.wrap}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs ${s.wrap}`}>
       <span
         className={`h-1.5 w-1.5 rounded-full ${hollow ? `border-[1.5px] border-current bg-transparent` : s.dot}`}
       />
@@ -160,25 +162,38 @@ export function ViewTabs({
   active,
   onChange,
 }: {
-  tabs: { key: string; label: string }[];
+  tabs: { key: string; label: string; count?: number | string }[];
   active: string;
   onChange: (k: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-1">
-      {tabs.map((tb) => (
-        <button
-          key={tb.key}
-          onClick={() => onChange(tb.key)}
-          className={`rounded-lg px-2.5 py-1 text-sm font-medium transition-colors ${
-            active === tb.key
-              ? "bg-surface-page text-ink"
-              : "text-ink-muted hover:bg-surface-hover hover:text-ink"
-          }`}
-        >
-          {tb.label}
-        </button>
-      ))}
+    <div className="flex flex-wrap items-center gap-1">
+      {tabs.map((tb) => {
+        const on = active === tb.key;
+        return (
+          <button
+            key={tb.key}
+            onClick={() => onChange(tb.key)}
+            aria-pressed={on}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-medium transition-colors ${
+              on
+                ? "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-600"
+                : "text-ink-muted hover:bg-surface-hover hover:text-ink"
+            }`}
+          >
+            {tb.label}
+            {tb.count !== undefined && (
+              <span
+                className={`min-w-[1.25rem] rounded-full px-1.5 text-center text-[11px] font-semibold tabular-nums ${
+                  on ? "bg-brand-600 text-white" : "bg-surface-page text-ink-soft"
+                }`}
+              >
+                {tb.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -311,7 +326,7 @@ export function SearchInput({
   placeholder: string;
 }) {
   return (
-    <div className="relative min-w-[200px] flex-1">
+    <div className="relative min-w-[200px] flex-1 basis-full">
       <IcSearch className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
       <input
         value={value}

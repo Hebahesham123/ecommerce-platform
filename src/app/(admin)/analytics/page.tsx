@@ -436,7 +436,7 @@ export default function AnalyticsOverviewPage() {
                 [ar ? "رسوم الشحن" : "Shipping charges", bd?.shipping ?? 0, ""],
                 [ar ? "رسوم المرتجعات" : "Return fees", null, ""],
                 [ar ? "الضرائب" : "Taxes", null, ""],
-                [ar ? "إجمالي المبيعات" : "Total sales", bd?.total ?? 0, "strong"],
+                [ar ? "صافي إجمالي المبيعات" : "Total sales", bd?.total ?? 0, "strong"],
               ] as [string, number | null, string][]
             ).map(([k, v, note]) => (
               <div key={k} className={"flex items-center justify-between rounded-lg px-2 py-1.5 " + (note === "strong" ? "bg-surface-hover font-semibold" : "")}>

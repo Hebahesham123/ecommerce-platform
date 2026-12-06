@@ -8,36 +8,41 @@
    (so light mode is unchanged); .dark supplies the analytics dark theme. */
 :root {
   color-scheme: light;
+  /* Dashboard palette: white sheets on a cool grey page, slate text, one
+     lavender for everything you can act on. */
   --surface: 255 255 255;
-  --surface-page: 246 247 249;
-  --surface-hover: 241 245 249;
-  --ink: 15 23 42;
-  --ink-muted: 100 116 139;
-  --ink-soft: 148 163 184;
-  --line: 231 234 238;
-  --brand-50: 245 243 255;
-  --brand-100: 237 233 254;
-  --brand-500: 139 92 246;
-  --brand-600: 124 58 237; /* violet-600 primary */
-  --brand-700: 109 40 217;
+  --surface-page: 244 243 250;
+  --surface-hover: 246 247 251;
+  --ink: 49 55 66;
+  --ink-muted: 108 117 125;
+  --ink-soft: 152 160 170;
+  --line: 230 233 239;
+  --grid-line: 214 218 228;
+  --brand-50: 243 241 254;
+  --brand-100: 232 228 253;
+  --brand-500: 150 134 245;
+  --brand-600: 122 103 232; /* primary lavender */
+  --brand-700: 101 82 214;
   --brand-ink: 255 255 255; /* text on primary buttons */
+  --font-ui: var(--font-app);
 }
 
 .dark {
   color-scheme: dark;
-  --surface: 22 22 30; /* card — dark navy-slate */
-  --surface-page: 11 11 17; /* near-black navy app background */
-  --surface-hover: 32 32 44;
-  --ink: 245 245 250; /* near-white text */
-  --ink-muted: 154 154 172;
-  --ink-soft: 106 106 124;
-  --line: 40 40 54; /* subtle navy borders */
-  --brand-50: 30 27 46; /* violet-tinted dark (active nav) */
-  --brand-100: 42 36 64;
-  --brand-500: 167 139 250;
-  --brand-600: 139 124 246; /* violet primary button on dark */
-  --brand-700: 124 108 240;
-  --brand-ink: 255 255 255; /* white text on the violet button */
+  --surface: 39 43 52; /* card: graphite */
+  --surface-page: 31 34 41; /* page: deeper graphite */
+  --surface-hover: 47 52 63;
+  --ink: 222 226 232;
+  --ink-muted: 156 164 176;
+  --ink-soft: 116 124 137;
+  --line: 56 61 73;
+  --grid-line: 70 76 90;
+  --brand-50: 46 41 77; /* lavender-tinted dark (active nav) */
+  --brand-100: 58 51 98;
+  --brand-500: 172 160 250;
+  --brand-600: 150 134 245; /* primary lavender on dark */
+  --brand-700: 132 114 240;
+  --brand-ink: 255 255 255;
 }
 
 /* The storefront wears Beauty Bar's own colours - cream paper, roast-brown
@@ -57,6 +62,7 @@
   --ink-muted: 124 100 80;       /* #7C6450 */
   --ink-soft: 160 137 114;       /* #A08972 */
   --line: 228 215 197;           /* #E4D7C5 */
+  --grid-line: 228 215 197;
   --brand-50: 246 237 227;       /* #F6EDE3 */
   --brand-100: 234 219 200;      /* #EADBC8 */
   --brand-500: 164 108 60;       /* #A46C3C caramel */
@@ -165,6 +171,125 @@ body {
   .inp {
     @apply h-10 w-full rounded-xl border border-line bg-surface-page px-3 text-sm text-ink outline-none focus:border-brand-600 focus:bg-surface;
   }
+}
+
+/* =============================================================================
+ * Dashboard look (admin only). Scoped to .admin-ui on the admin layout, so the
+ * storefront, the courier portal and printed pages are untouched.
+ * ========================================================================== */
+.admin-ui {
+  --font-ui: var(--font-latin), var(--font-app);
+  font-family: var(--font-latin), var(--font-app), system-ui, sans-serif;
+}
+
+/* Tighter corners everywhere: utilities, and the component classes that
+   @apply them (those compile to their own border-radius, so they're named). */
+.admin-ui .rounded-xl { border-radius: 0.375rem; }
+.admin-ui .rounded-2xl { border-radius: 0.5rem; }
+.admin-ui .btn,
+.admin-ui .btn-primary,
+.admin-ui .btn-ghost,
+.admin-ui .btn-outline,
+.admin-ui .inp { border-radius: 0.375rem; }
+/* Every badge and status chip has one shape: the same corners, weight and a
+   thin border in its own colour, whatever page it is on. */
+.admin-ui .badge,
+.admin-ui .chip {
+  border-radius: 0.375rem !important;
+  font-weight: 600;
+}
+.admin-ui .badge {
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+}
+
+/* Every card's section title carries the same short lavender mark at its
+   start, so the eye finds where each block begins. */
+.admin-ui .section-title,
+.admin-ui .card h2,
+.admin-ui .card > h3:first-child,
+.admin-ui .card > div:first-child > h3:first-child {
+  font-size: 15px;
+  font-weight: 700;
+  color: rgb(var(--ink));
+  letter-spacing: -0.01em;
+}
+.admin-ui .section-title,
+.admin-ui .card h2:not(.truncate),
+.admin-ui .card > h3:first-child,
+.admin-ui .card > div:first-child > h3:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.admin-ui .section-title::before,
+.admin-ui .card h2:not(.truncate)::before,
+.admin-ui .card > h3:first-child::before,
+.admin-ui .card > div:first-child > h3:first-child::before {
+  content: "";
+  width: 3px;
+  height: 1em;
+  flex-shrink: 0;
+  border-radius: 2px;
+  background: rgb(var(--brand-600));
+}
+
+/* A card is a white sheet with a soft lift and no hard outline. */
+.admin-ui .card {
+  border-radius: 0.5rem;
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 2px 8px rgba(16, 24, 40, 0.05);
+}
+.dark .admin-ui .card {
+  border-color: rgb(var(--line));
+  box-shadow: none;
+}
+
+/* Every table in the dashboard reads the same way: a grey header row, a rule
+   under every row, a light tint under the pointer, and figures in fixed-width
+   digits so they line up down a column. Padding is left to each table.
+   .sheet (the accounting grid) and .no-grid opt out. */
+.admin-ui table:not(.sheet):not(.no-grid) {
+  border-collapse: collapse;
+}
+.admin-ui table:not(.sheet):not(.no-grid) > thead > tr > th {
+  background: rgb(var(--surface-page));
+  color: rgb(var(--ink-muted));
+  font-weight: 600;
+  white-space: nowrap;
+}
+.admin-ui table:not(.sheet):not(.no-grid) > tbody > tr > td {
+  border-bottom: 1px solid rgb(var(--grid-line));
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+.admin-ui table:not(.sheet):not(.no-grid) > tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+/* A full grid: a rule between every column as well as every row, so a value
+   can be followed across a wide row without losing its column. The outer edge
+   is left to the card around the table. */
+.admin-ui table:not(.sheet):not(.no-grid) > thead > tr > th,
+.admin-ui table:not(.sheet):not(.no-grid) > tbody > tr > td,
+.admin-ui table:not(.sheet):not(.no-grid) > tfoot > tr > td {
+  border-inline-end: 1px solid rgb(var(--grid-line));
+}
+.admin-ui table:not(.sheet):not(.no-grid) > thead > tr > th:last-child,
+.admin-ui table:not(.sheet):not(.no-grid) > tbody > tr > td:last-child,
+.admin-ui table:not(.sheet):not(.no-grid) > tfoot > tr > td:last-child {
+  border-inline-end: 0;
+}
+.admin-ui table:not(.sheet):not(.no-grid) > thead > tr > th {
+  border-bottom: 2px solid rgb(var(--grid-line));
+}
+/* Faint banding on alternate rows. */
+.admin-ui table:not(.sheet):not(.no-grid) > tbody > tr:nth-child(even) > td {
+  background: rgb(var(--surface-page) / 0.55);
+}
+.admin-ui table:not(.sheet):not(.no-grid) > tbody > tr:hover > td {
+  background: rgb(var(--surface-hover));
+}
+@media print {
+  .admin-ui table > tbody > tr:hover > td { background: transparent; }
 }
 
 /* =============================================================================
@@ -816,3 +941,36 @@ table.sheet tbody tr:hover { background: #eef6ff; }
     display: none;
   }
 }
+
+/* =============================================================================
+ * Status chips. One colour per status: a light wash of that colour, its deep
+ * shade for the text, and a thin border of it, so each status is easy to tell
+ * apart at a glance without shouting. The dark theme swaps the deep text for
+ * a lighter shade so it stays readable on graphite.
+ * ========================================================================== */
+.chip {
+  --c: 100 116 139;   /* the status colour */
+  --t: 51 65 85;      /* its deep shade, for the text */
+  background-color: rgb(var(--c) / 0.12) !important;
+  color: rgb(var(--t)) !important;
+  border: 1px solid rgb(var(--c) / 0.35) !important;
+  font-weight: 600;
+}
+.chip-green  { --c: 16 185 129;  --t: 4 120 87; }
+.chip-yellow { --c: 234 179 8;   --t: 133 77 14; }
+.chip-amber  { --c: 245 158 11;  --t: 180 83 9; }
+.chip-orange { --c: 249 115 22;  --t: 194 65 12; }
+.chip-blue   { --c: 14 165 233;  --t: 3 105 161; }
+.chip-indigo { --c: 99 102 241;  --t: 67 56 202; }
+.chip-violet { --c: 139 92 246;  --t: 109 40 217; }
+.chip-rose   { --c: 244 63 94;   --t: 190 18 60; }
+.chip-slate  { --c: 100 116 139; --t: 51 65 85; }
+.dark .chip-green  { --t: 110 231 183; }
+.dark .chip-yellow { --t: 253 224 71; }
+.dark .chip-amber  { --t: 252 211 77; }
+.dark .chip-orange { --t: 253 186 116; }
+.dark .chip-blue   { --t: 125 211 252; }
+.dark .chip-indigo { --t: 165 180 252; }
+.dark .chip-violet { --t: 196 181 253; }
+.dark .chip-rose   { --t: 253 164 175; }
+.dark .chip-slate  { --t: 203 213 225; }

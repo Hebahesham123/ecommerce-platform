@@ -24,6 +24,13 @@ export function Topbar() {
     setDark(wantDark);
   }, []);
 
+  function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) void document.exitFullscreen();
+      else void document.documentElement.requestFullscreen();
+    } catch {}
+  }
+
   function toggleTheme() {
     const next = !document.documentElement.classList.contains("dark");
     document.documentElement.classList.toggle("dark", next);
@@ -35,7 +42,7 @@ export function Topbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-surface/85 px-4 backdrop-blur md:px-6">
+      <header className="no-print sticky top-0 z-30 flex h-[70px] items-center gap-3 bg-surface px-4 shadow-[0_1px_2px_rgba(16,24,40,0.05)] md:px-6">
         <button
           className="btn-ghost -ms-2 p-2 lg:hidden"
           onClick={() => setMobileOpen(true)}
@@ -47,7 +54,7 @@ export function Topbar() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="relative hidden h-10 max-w-md flex-1 items-center rounded-xl border border-line bg-surface-page ps-10 pe-3 text-start text-sm text-ink-soft transition hover:border-brand-600 hover:bg-surface sm:flex"
+          className="relative hidden h-10 w-full max-w-xs items-center rounded-md bg-surface-page ps-10 pe-3 text-start text-sm text-ink-soft transition hover:text-ink-muted sm:flex"
         >
           <IcSearch className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
           <span className="flex-1 truncate">{t("search")}</span>
@@ -56,7 +63,17 @@ export function Topbar() {
           </kbd>
         </button>
 
-        <div className="ms-auto flex items-center gap-1.5">
+        <div className="ms-auto flex items-center gap-1">
+          <button
+            onClick={toggleFullscreen}
+            className="btn-ghost hidden p-2.5 md:inline-flex"
+            aria-label="Full screen"
+            title="Full screen"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
+              <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+            </svg>
+          </button>
           <button
             onClick={toggleTheme}
             className="btn-ghost p-2.5"
@@ -86,7 +103,7 @@ export function Topbar() {
             <IcBell />
             <span className="absolute end-2 top-2 h-2 w-2 rounded-full bg-brand ring-2 ring-surface" />
           </button>
-          <div className="ms-1 flex items-center gap-2.5 ps-1">
+          <div className="ms-2 flex h-[70px] items-center gap-2.5 border-s border-line bg-surface-page/60 px-3">
             <div className="hidden text-end leading-tight sm:block">
               <div className="text-sm font-semibold text-ink">{t("greeting")}</div>
               <div className="text-[11px] text-ink-soft">{t("nav_settings")}</div>

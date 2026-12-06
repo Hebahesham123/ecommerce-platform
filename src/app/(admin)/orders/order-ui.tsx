@@ -38,7 +38,7 @@ export function fulfillMeta(status: string): StatusMeta {
     case "partial": return { tone: "warning", hollow: false, ar: "مُنفّذ جزئياً", en: "Partially fulfilled" };
     case "delivered": return { tone: "success", hollow: false, ar: "تم التسليم", en: "Delivered" };
     case "returned": return { tone: "critical", hollow: false, ar: "مرتجع", en: "Returned" };
-    default: return { tone: "neutral", hollow: true, ar: "غير مُنفّذ", en: "Unfulfilled" };
+    default: return { tone: "attention", hollow: true, ar: "غير مُنفّذ", en: "Unfulfilled" };
   }
 }
 

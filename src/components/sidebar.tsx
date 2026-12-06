@@ -51,54 +51,101 @@ type Item = {
 
 type Group = { id: string; label: DictKey; items: Item[] };
 
+// Overview stands alone at the top; everything else is grouped by the job it
+// does, in the order a day in the shop runs: orders come in, products go out,
+// customers come back, couriers deliver, marketing brings the next ones.
+const TOP: Item = { href: "/dashboard", key: "nav_overview", icon: IcOverview };
+
 const groups: Group[] = [
   {
-    id: "store",
-    label: "group_store",
+    id: "orders",
+    label: "group_orders",
     items: [
-      { href: "/dashboard", key: "nav_overview", icon: IcOverview },
       { href: "/orders", key: "nav_orders", icon: IcOrders },
       { href: "/draft-orders", key: "nav_draft_orders", icon: IcDraft },
       { href: "/returns", key: "nav_returns", icon: IcRefresh },
+    ],
+  },
+  {
+    id: "products",
+    label: "group_products",
+    items: [
       { href: "/products", key: "nav_products", icon: IcProducts },
       { href: "/collections", key: "nav_collections", icon: IcCollection },
-      { href: "/customers", key: "nav_customers", icon: IcCustomers },
-      { href: "/discounts", key: "nav_discounts", icon: IcDiscount },
-      { href: "/gift-cards", key: "nav_gift_cards", icon: IcGift },
-      { href: "/couriers", key: "nav_couriers", icon: IcCourier },
-      { href: "/payments", key: "nav_payments", icon: IcCash },
-    ],
-  },
-  {
-    id: "inventory",
-    label: "group_inventory",
-    items: [
       { href: "/inventory", key: "nav_inventory", icon: IcInventory },
       { href: "/inventory/locations", key: "nav_locations", icon: IcLocation },
+      { href: "/gift-cards", key: "nav_gift_cards", icon: IcGift },
     ],
   },
   {
-    id: "operations",
-    label: "group_operations",
+    id: "customers",
+    label: "group_customers",
     items: [
-      { href: "/accounting", key: "nav_accounting", icon: IcAccounting },
+      { href: "/customers", key: "nav_customers", icon: IcCustomers },
+      { href: "/inbox", key: "nav_inbox", icon: IcInbox },
+      { href: "/requests", key: "nav_requests", icon: IcClipboard },
+      { href: "/reviews", key: "nav_reviews", icon: IcStar },
+    ],
+  },
+  // Couriers (the people) and the courier system (the dispatch board) used to
+  // sit in two different groups; it is one job.
+  {
+    id: "delivery",
+    label: "group_delivery",
+    items: [
+      { href: "/couriers", key: "nav_couriers", icon: IcCourier },
       { href: "/courier-system", key: "nav_courier_system", icon: IcCourier },
     ],
   },
   {
-    id: "content",
-    label: "group_content",
-    items: [{ href: "/content/files", key: "nav_files", icon: IcFile }],
+    id: "marketing",
+    label: "group_marketing",
+    items: [
+      { href: "/marketing", key: "nav_marketing", icon: IcMarketing },
+      { href: "/discounts", key: "nav_discounts", icon: IcDiscount },
+      { href: "/nudges", key: "nav_nudges", icon: IcBell },
+      { href: "/email", key: "nav_email", icon: IcMail },
+    ],
   },
+  {
+    id: "loyalty",
+    label: "group_loyalty",
+    items: [
+      { href: "/loyalty", key: "nav_loyalty", icon: IcSignature },
+      { href: "/loyalty/rewards", key: "nav_loyalty_rewards", icon: IcStar },
+      { href: "/loyalty/members", key: "nav_loyalty_members", icon: IcCustomers },
+      { href: "/loyalty/theme", key: "nav_loyalty_theme", icon: IcTheme },
+    ],
+  },
+  // Files live with the website they are uploaded for, not in a group of one.
   {
     id: "online_store",
     label: "group_online_store",
     items: [
+      { href: "/online-store/themes", key: "nav_themes", icon: IcTheme },
       { href: "/pages", key: "nav_pages", icon: IcEye },
       { href: "/blog", key: "nav_blog", icon: IcContent },
-      { href: "/online-store/themes", key: "nav_themes", icon: IcTheme },
       { href: "/navigation", key: "nav_navigation", icon: IcMenu },
+      { href: "/content/files", key: "nav_files", icon: IcFile },
       { href: "/seo", key: "nav_seo", icon: IcSearch },
+    ],
+  },
+  // The app keeps its own section: same stock, same till, but its own
+  // decisions (ad spend, returns running hot), hard to make from a number
+  // averaged with the website's.
+  {
+    id: "app",
+    label: "group_app",
+    items: [
+      { href: "/app", key: "nav_app_home", icon: IcMobile },
+      { href: "/app/orders", key: "nav_app_orders", icon: IcOrders },
+      { href: "/app/requests", key: "nav_app_requests", icon: IcClipboard },
+      { href: "/app/notifications", key: "nav_app_notifications", icon: IcBell },
+      { href: "/app/reels", key: "nav_app_reels", icon: IcVideo },
+      { href: "/lives", key: "nav_lives", icon: IcVideo },
+      { href: "/app/theme", key: "nav_app_theme", icon: IcTheme },
+      { href: "/app/connect", key: "nav_app_connect", icon: IcCode },
+      { href: "/app-preview", key: "nav_app_preview", icon: IcEye },
     ],
   },
   {
@@ -106,31 +153,6 @@ const groups: Group[] = [
     label: "group_channels",
     items: [{ href: "/channels/meta", key: "nav_meta", icon: IcMeta }],
   },
-  // The app gets a section rather than a filter chip. It sells the same stock
-  // through the same till, but it is a business the merchant runs decisions
-  // about on its own — whether it is worth the ad spend, whether its returns
-  // are running hot — and those decisions are hard to make from a number that
-  // is averaged with the website's.
-  {
-    id: "app",
-    label: "group_app",
-    items: [
-      { href: "/app", key: "nav_app_home", icon: IcMobile },
-      { href: "/app/theme", key: "nav_app_theme", icon: IcTheme },
-      { href: "/app/reels", key: "nav_app_reels", icon: IcVideo },
-      { href: "/app/notifications", key: "nav_app_notifications", icon: IcBell },
-      { href: "/lives", key: "nav_lives", icon: IcVideo },
-      { href: "/app/orders", key: "nav_app_orders", icon: IcOrders },
-      // Returns, exchanges and enquiries are one entry: on the storefront the
-      // shopper fills in one form and picks between them, so two menu items
-      // here made the merchant reassemble what was never split.
-      { href: "/app/requests", key: "nav_app_requests", icon: IcClipboard },
-      { href: "/app/connect", key: "nav_app_connect", icon: IcCode },
-      { href: "/app-preview", key: "nav_app_preview", icon: IcEye },
-    ],
-  },
-  // Figures live together: the website and the app are two halves of the same
-  // question, and a merchant comparing them should not have to hunt.
   {
     id: "analytics",
     label: "group_analytics",
@@ -142,26 +164,11 @@ const groups: Group[] = [
     ],
   },
   {
-    id: "engage",
-    label: "group_engage",
+    id: "finance",
+    label: "group_finance",
     items: [
-      { href: "/inbox", key: "nav_inbox", icon: IcInbox },
-      { href: "/marketing", key: "nav_marketing", icon: IcMarketing },
-      { href: "/nudges", key: "nav_nudges", icon: IcBell },
-      { href: "/email", key: "nav_email", icon: IcMail },
-      { href: "/reviews", key: "nav_reviews", icon: IcStar },
-      { href: "/requests", key: "nav_requests", icon: IcClipboard },
-    ],
-  },
-  // Beauty Bar Society — the loyalty program. Sits after Engage, as requested.
-  {
-    id: "loyalty",
-    label: "group_loyalty",
-    items: [
-      { href: "/loyalty", key: "nav_loyalty", icon: IcSignature },
-      { href: "/loyalty/rewards", key: "nav_loyalty_rewards", icon: IcStar },
-      { href: "/loyalty/members", key: "nav_loyalty_members", icon: IcCustomers },
-      { href: "/loyalty/theme", key: "nav_loyalty_theme", icon: IcTheme },
+      { href: "/accounting", key: "nav_accounting", icon: IcAccounting },
+      { href: "/payments", key: "nav_payments", icon: IcCash },
     ],
   },
 ];
@@ -175,7 +182,15 @@ const groups: Group[] = [
  * nest (/app, /inventory, /channels), that is every visit rather than an edge
  * case.
  */
-const ALL_HREFS = groups.flatMap((g) => g.items.map((i) => i.href));
+const ALL_HREFS = [TOP.href, ...groups.flatMap((g) => g.items.map((i) => i.href))];
+
+/** The menu's own name for a page, so the breadcrumb says what the sidebar says. */
+export function navLabelKey(href: string): DictKey | null {
+  if (href === "/settings") return "nav_settings";
+  if (href === TOP.href) return TOP.key;
+  for (const g of groups) for (const i of g.items) if (i.href === href) return i.key;
+  return null;
+}
 
 function useIsActive(href: string): boolean {
   const pathname = usePathname();
@@ -184,7 +199,7 @@ function useIsActive(href: string): boolean {
   return !ALL_HREFS.some((other) => other !== href && matches(other) && other.length > href.length);
 }
 
-function NavLink({ item, onNavigate }: { item: Item; onNavigate?: () => void }) {
+function NavLink({ item, onNavigate, nested }: { item: Item; onNavigate?: () => void; nested?: boolean }) {
   const { t } = useI18n();
   const active = useIsActive(item.href);
   const Icon = item.icon;
@@ -192,24 +207,25 @@ function NavLink({ item, onNavigate }: { item: Item; onNavigate?: () => void }) 
     <Link
       href={item.href}
       onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
       // No tap delay, and no double-tap zoom stealing the second tap.
       style={{ touchAction: "manipulation" }}
-      className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+      className={`group flex items-center gap-3 rounded-lg px-3 transition-colors ${
+        nested ? "py-1.5 text-[13.5px]" : "py-2.5 text-[14.5px]"
+      } ${
         active
-          ? "bg-brand-50 text-brand-700"
-          : "text-ink-muted hover:bg-surface-hover hover:text-ink"
+          ? "bg-brand-600 font-semibold text-white shadow-[0_6px_18px_-6px_rgb(var(--brand-600)/0.75)]"
+          : "font-medium text-[#b9b6d3] hover:bg-white/[0.06] hover:text-white"
       }`}
     >
-      <Icon
-        className={`h-5 w-5 shrink-0 ${active ? "text-brand-600" : "text-ink-soft group-hover:text-ink-muted"}`}
-      />
+      {nested ? (
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-white" : "bg-[#6f6b91] group-hover:bg-white"}`} />
+      ) : (
+        <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? "text-white" : "text-[#8f8bb3] group-hover:text-white"}`} />
+      )}
       <span className="flex-1 truncate">{t(item.key)}</span>
       {item.badge ? (
-        <span
-          className={`badge ${active ? "bg-brand text-white" : "bg-slate-100 text-ink-muted"}`}
-        >
-          {item.badge}
-        </span>
+        <span className="badge bg-emerald-500 px-1.5 text-[11px] text-white">{item.badge}</span>
       ) : null}
     </Link>
   );
@@ -221,31 +237,53 @@ function CollapsibleGroup({ group, onNavigate }: { group: Group; onNavigate?: ()
   const hasActive = group.items.some(
     (i) => pathname === i.href || pathname.startsWith(i.href + "/"),
   );
+  const storeKey = `nav-open:${group.id}`;
   const [open, setOpen] = useState(hasActive);
 
-  // Auto-open the group when you navigate into it, but let the chevron collapse it.
+  // A group you opened stays open on the next page and the next visit; the
+  // group you are in always opens; the chevron can still close it.
   useEffect(() => {
-    if (hasActive) setOpen(true);
-  }, [hasActive]);
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(storeKey);
+    } catch {}
+    setOpen(hasActive || saved === "1");
+  }, [hasActive, storeKey]);
   const expanded = open;
+  function flip() {
+    setOpen((o) => {
+      const next = !o;
+      try {
+        localStorage.setItem(storeKey, next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  }
 
+  const Icon = group.items[0].icon;
   return (
-    <div className="space-y-1">
+    <div>
+      {/* A group heading reads as a menu row of its own: an icon, the name,
+          and a chevron that says whether it is open. */}
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={flip}
+        aria-expanded={expanded}
         style={{ touchAction: "manipulation" }}
-        className="flex w-full items-center gap-1.5 px-3 pb-1 pt-0.5 text-[11px] font-semibold uppercase tracking-wide text-ink-soft transition-colors hover:text-ink-muted"
+        className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[14.5px] font-medium transition-colors ${
+          hasActive ? "text-white" : "text-[#b9b6d3] hover:bg-white/[0.06] hover:text-white"
+        }`}
       >
-        <IcChevron
-          className={`h-3 w-3 transition-transform ${expanded ? "rotate-90" : "rotate-0"} rtl:-scale-x-100`}
-        />
+        <Icon className={`h-[18px] w-[18px] shrink-0 ${hasActive ? "text-brand-500" : "text-[#8f8bb3] group-hover:text-white"}`} />
         <span className="flex-1 text-start">{t(group.label)}</span>
+        <IcChevron
+          className={`h-3.5 w-3.5 opacity-60 transition-transform ${expanded ? "rotate-90" : "rotate-0 rtl:rotate-180"}`}
+        />
       </button>
       {expanded && (
-        <div className="space-y-1">
+        <div className="mt-0.5 space-y-0.5 border-s border-white/10 ps-2 ms-[1.4rem]">
           {group.items.map((i) => (
-            <NavLink key={i.href} item={i} onNavigate={onNavigate} />
+            <NavLink key={i.href} item={i} onNavigate={onNavigate} nested />
           ))}
         </div>
       )}
@@ -262,34 +300,47 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   // heading — tore the drawer out from under the finger, and on a phone the
   // tap that was meant for a link went with it.
   return (
-    <div className="flex h-full flex-col gap-5 px-3 py-5">
-      <Link href="/dashboard" onClick={onNavigate} className="flex items-center gap-2.5 px-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-base font-bold text-white">
+    // Always the dark menu, in the light theme as well: the content is the
+    // bright part of the screen, the menu frames it.
+    <div className="flex h-full flex-col bg-[#1c1a33] px-3 pb-4 text-[#b9b6d3]">
+      {/* The logo sits in a band as tall as the top bar, so the two line up. */}
+      <Link
+        href="/dashboard"
+        onClick={onNavigate}
+        className="-mx-3 flex h-[70px] shrink-0 items-center justify-center gap-2.5 border-b border-white/10"
+      >
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white shadow-[0_0_14px_rgb(var(--brand-600)/0.7)]">
           B
-        </div>
-        <div className="leading-tight">
-          <div className="text-sm font-bold text-ink">{t("brand")}</div>
-          <div className="text-[11px] text-ink-soft">Admin</div>
-        </div>
+        </span>
+        <span className="text-lg font-bold tracking-tight text-white">{t("brand")}</span>
       </Link>
 
-      <nav className="flex flex-1 flex-col gap-5 overflow-y-auto">
+      <div className="px-3 pb-2 pt-5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6f6b91]">
+        {t("menu_title")}
+      </div>
+      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto pb-2">
+        <NavLink item={TOP} onNavigate={onNavigate} />
         {groups.map((g) => (
           <CollapsibleGroup key={g.id} group={g} onNavigate={onNavigate} />
         ))}
       </nav>
 
-      <Link
-        href="/settings"
-        onClick={onNavigate}
-        style={{ touchAction: "manipulation" }}
-        className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-          pathnameSettingsActive ? "bg-brand-50 text-brand-700" : "text-ink-muted hover:bg-surface-hover hover:text-ink"
-        }`}
-      >
-        <IcSettings className={`h-5 w-5 ${pathnameSettingsActive ? "text-brand-600" : "text-ink-soft"}`} />
-        {t("nav_settings")}
-      </Link>
+      <div className="-mx-3 border-t border-white/10 px-3 pt-3">
+        <Link
+          href="/settings"
+          onClick={onNavigate}
+          aria-current={pathnameSettingsActive ? "page" : undefined}
+          style={{ touchAction: "manipulation" }}
+          className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-[14.5px] transition-colors ${
+            pathnameSettingsActive
+              ? "bg-brand-600 font-semibold text-white"
+              : "font-medium text-[#b9b6d3] hover:bg-white/[0.06] hover:text-white"
+          }`}
+        >
+          <IcSettings className={`h-[18px] w-[18px] ${pathnameSettingsActive ? "text-white" : "text-[#8f8bb3]"}`} />
+          {t("nav_settings")}
+        </Link>
+      </div>
     </div>
   );
 }
