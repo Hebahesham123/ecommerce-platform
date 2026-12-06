@@ -400,6 +400,12 @@ function sortProducts(products: ProductDrop[], sortBy: string): ProductDrop[] {
     case "title-descending":
       return out.sort((a, b) => String(b.title).localeCompare(String(a.title)));
     case "best-selling":
+      return out.sort((a, b) => Number(b.sold_count ?? 0) - Number(a.sold_count ?? 0));
+    case "created-descending":
+      return out.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+    case "created-ascending":
+      return out.sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
+    // "manual" is the collection's own order, which is how it arrives.
     case "manual":
     default:
       return out;

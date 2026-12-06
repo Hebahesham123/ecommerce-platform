@@ -1,7 +1,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { matchesRule } from "@/lib/collections";
+import {
+  matchesCollection,
+  sortProducts as sortCollection,
+  isProductSort,
+  cleanRules,
+  type CollectionRule,
+  type MatchableProduct,
+  type ProductSort,
+} from "@/lib/collections";
 
 /**
  * Turns the dashboard's inventory into the Shopify-shaped drops a Liquid theme
@@ -305,6 +313,7 @@ function buildCollection(
   title: string,
   products: ProductDrop[],
   mount: string,
+  defaultSort: ProductSort = "manual",
 ): CollectionDrop {
   const featured = (products.find((p) => p.featured_image)?.featured_image ??
     null) as ImageDrop | null;
@@ -327,13 +336,19 @@ function buildCollection(
     all_vendors: [...new Set(products.map((p) => String(p.vendor)).filter(Boolean))],
     current_type: null,
     current_vendor: null,
-    default_sort_by: "manual",
+    // The collection's own order (set in the dashboard), and Shopify's list
+    // of the orders a shopper can switch to. "manual" is that default order.
+    default_sort_by: defaultSort,
     sort_by: null,
     sort_options: [
       { value: "manual", name: "Featured" },
+      { value: "best-selling", name: "Best selling" },
+      { value: "title-ascending", name: "Alphabetically, A-Z" },
+      { value: "title-descending", name: "Alphabetically, Z-A" },
       { value: "price-ascending", name: "Price, low to high" },
       { value: "price-descending", name: "Price, high to low" },
-      { value: "title-ascending", name: "Alphabetically, A-Z" },
+      { value: "created-ascending", name: "Date, old to new" },
+      { value: "created-descending", name: "Date, new to old" },
     ],
     filters: [],
     template_suffix: "",
@@ -411,33 +426,53 @@ export type CollectionDef = {
   title: string;
   description: string | null;
   imageUrl: string | null;
-  ruleType: "manual" | "category" | "vendor" | "tag";
+  ruleType: "manual" | "smart" | "category" | "vendor" | "tag";
   ruleValue: string | null;
+  rules: CollectionRule[];
+  disjunctive: boolean;
+  productsSort: ProductSort;
   /** Product names, in the order the merchant arranged them (manual only). */
   productNames: string[];
 };
 
-/** Resolve which products belong to a dashboard-defined collection. */
+/** A storefront product as the collection matcher reads it (prices in EGP). */
+export function matchableDrop(p: ProductDrop): MatchableProduct {
+  return {
+    title: String(p.title ?? ""),
+    productType: (p.type as string | null) || null,
+    category: (p.category as string | null) ?? null,
+    vendor: (p.vendor as string | null) ?? null,
+    tags: p.tags ?? [],
+    variants: (p.variants ?? []).map((v) => ({
+      title: v.title === "Default Title" ? "" : v.title,
+      price: Number(v.price ?? 0) / 100,
+      compareAt: v.compare_at_price == null ? null : Number(v.compare_at_price) / 100,
+      inventory: v.inventory_management === "shopify" ? Number(v.inventory_quantity ?? 0) : null,
+    })),
+  };
+}
+
+/**
+ * Resolve which products belong to a dashboard-defined collection, in the
+ * collection's own order. Same matcher the dashboard uses, so the preview
+ * count always equals what the storefront renders.
+ */
 function membersOf(def: CollectionDef, products: ProductDrop[]): ProductDrop[] {
+  let members: ProductDrop[];
   if (def.ruleType === "manual") {
     const byName = new Map(products.map((p) => [String(p.title).trim().toLowerCase(), p]));
-    return def.productNames
+    members = def.productNames
       .map((n) => byName.get(n.trim().toLowerCase()))
       .filter((p): p is ProductDrop => Boolean(p));
+  } else {
+    members = products.filter((p) => matchesCollection(matchableDrop(p), def));
   }
-  // Same matcher the admin uses, so the preview count always equals what the
-  // storefront renders.
-  return products.filter((p) =>
-    matchesRule(
-      {
-        category: (p.category as string | null) ?? null,
-        vendor: (p.vendor as string | null) ?? null,
-        tags: p.tags ?? [],
-      },
-      def.ruleType,
-      def.ruleValue,
-    ),
-  );
+  return sortCollection(members, def.productsSort, (p) => ({
+    title: String(p.title ?? ""),
+    price: Number(p.price_min ?? 0) / 100,
+    createdAt: String(p.created_at ?? ""),
+    sold: Number(p.sold_count ?? 0),
+  }));
 }
 
 /**
@@ -459,6 +494,8 @@ export function buildCatalog(
   mount: string,
   defs: CollectionDef[] = [],
   menus: MenuDef[] = [],
+  /** Units sold per product title (lower-cased), for "Best selling". */
+  sold: Map<string, number> = new Map(),
 ): Catalog {
   // Only sellable rows reach the theme: active status and a real price.
   //
@@ -503,13 +540,15 @@ export function buildCatalog(
     products.push(buildProduct(group, handle, mount));
   }
 
+  for (const p of products) p.sold_count = sold.get(String(p.title ?? "").trim().toLowerCase()) ?? 0;
+
   // Merchant-defined collections win; categories are the automatic fallback.
   let defined: CollectionDrop[];
   if (defs.length) {
     defined = defs
       .filter((d) => d.handle && d.handle !== "all")
       .map((d) => {
-        const c = buildCollection(d.handle, d.title, membersOf(d, products), mount);
+        const c = buildCollection(d.handle, d.title, membersOf(d, products), mount, d.productsSort);
         c.description = d.description ?? "";
         if (d.imageUrl) {
           const img = imageDrop(d.imageUrl, d.title, 1);
@@ -605,6 +644,13 @@ async function loadCollectionDefs(): Promise<CollectionDef[]> {
       imageUrl: str(r.image_url),
       ruleType: (String(r.rule_type ?? "manual") as CollectionDef["ruleType"]),
       ruleValue: str(r.rule_value),
+      rules: cleanRules(r.rules),
+      disjunctive: r.disjunctive === true,
+      productsSort: isProductSort(r.products_sort)
+        ? r.products_sort
+        : String(r.rule_type ?? "manual") === "manual"
+          ? "manual"
+          : "created-ascending",
       productNames: (Array.isArray(r.collection_products)
         ? (r.collection_products as Row[])
         : []
@@ -617,6 +663,44 @@ async function loadCollectionDefs(): Promise<CollectionDef[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * Units sold per product, for a collection sorted "Best selling" (Shopify's
+ * default). Counted from the last 5,000 orders that were not cancelled, keyed
+ * by product title the way order lines name what was bought. Cached apart from
+ * the catalog because it changes slowly and reads every order line.
+ */
+let soldCache: { at: number; value: Map<string, number> } | null = null;
+async function loadSoldByTitle(): Promise<Map<string, number>> {
+  if (soldCache && Date.now() - soldCache.at < 5 * 60_000) return soldCache.value;
+  const out = new Map<string, number>();
+  try {
+    const supabase = getServerSupabase();
+    const { data: orders } = await supabase
+      .from("store_orders")
+      .select("id,lifecycle")
+      .order("created_at", { ascending: false })
+      .limit(5000);
+    const kept = (orders ?? [])
+      .filter((o: Row) => !/cancel|void/i.test(String(o.lifecycle ?? "")))
+      .map((o: Row) => String(o.id));
+    for (let i = 0; i < kept.length; i += 500) {
+      const { data: lines } = await supabase
+        .from("store_order_items")
+        .select("product_name,quantity")
+        .in("order_id", kept.slice(i, i + 500));
+      for (const l of (lines ?? []) as Row[]) {
+        const k = String(l.product_name ?? "").trim().toLowerCase();
+        const n = Math.trunc(Number(l.quantity ?? 0));
+        if (k && n > 0) out.set(k, (out.get(k) ?? 0) + n);
+      }
+    }
+  } catch {
+    /* best-selling falls back to the catalog order */
+  }
+  soldCache = { at: Date.now(), value: out };
+  return out;
 }
 
 /**
@@ -736,8 +820,8 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     return buildCatalog([], shop, mount);
   }
 
-  const [collectionDefs, menus] = await Promise.all([loadCollectionDefs(), loadMenus()]);
-  const value = buildCatalog(rows, shop, mount, collectionDefs, menus);
+  const [collectionDefs, menus, sold] = await Promise.all([loadCollectionDefs(), loadMenus(), loadSoldByTitle()]);
+  const value = buildCatalog(rows, shop, mount, collectionDefs, menus, sold);
   cache.set(mount, { at: Date.now(), value });
   return value;
 }

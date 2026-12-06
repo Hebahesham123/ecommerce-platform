@@ -587,6 +587,7 @@ const dict = {
   coll_rule_category: { ar: "حسب الفئة", en: "By category" },
   coll_rule_vendor: { ar: "حسب المورّد", en: "By vendor" },
   coll_rule_tag: { ar: "حسب الوسم", en: "By tag" },
+  coll_rule_smart: { ar: "تلقائية (شروط)", en: "Automated" },
   coll_rule_value: { ar: "القيمة", en: "Value" },
   coll_select_all: { ar: "تحديد الكل", en: "Select all" },
   coll_deselect_all: { ar: "إلغاء التحديد", en: "Deselect all" },
