@@ -345,7 +345,7 @@ export function CollectionEditor({
                   onClick={() => setRuleType(r)}
                   className={`badge px-3 py-1.5 text-sm transition-colors ${
                     ruleType === r
-                      ? "bg-ink text-white"
+                      ? "bg-brand-600 text-white"
                       : "bg-surface-page text-ink-muted hover:bg-surface-hover"
                   }`}
                 >

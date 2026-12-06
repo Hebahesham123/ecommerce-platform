@@ -642,7 +642,7 @@ export function Customizer({ themeId }: { themeId: string }) {
                 onClick={() => setPath(r.path)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                   path === r.path
-                    ? "bg-ink text-white"
+                    ? "bg-brand-600 text-white"
                     : "bg-surface-page text-ink-muted hover:bg-surface-hover"
                 }`}
               >

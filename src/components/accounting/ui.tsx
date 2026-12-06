@@ -125,14 +125,14 @@ export function Spinner() {
 
 export function Badge({ children, color = "slate" }: { children: React.ReactNode; color?: string }) {
   const map: Record<string, string> = {
-    slate: "bg-slate-100 text-slate-600",
-    green: "bg-emerald-100 text-emerald-700",
-    red: "bg-red-100 text-red-700",
-    blue: "bg-brand-100 text-brand-700",
-    amber: "bg-amber-100 text-amber-700",
+    slate: "chip chip-slate",
+    green: "chip chip-green",
+    red: "chip chip-rose",
+    blue: "chip chip-violet",
+    amber: "chip chip-amber",
   };
   return (
-    <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${map[color] ?? map.slate}`}>
+    <span className={`inline-block px-2 py-0.5 text-xs ${map[color] ?? map.slate}`}>
       {children}
     </span>
   );

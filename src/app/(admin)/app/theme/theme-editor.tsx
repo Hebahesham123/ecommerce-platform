@@ -1498,7 +1498,7 @@ export function ThemeEditor() {
                 }}
                 className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                   page === key
-                    ? "bg-ink text-white"
+                    ? "bg-brand-600 text-white"
                     : "bg-surface-page text-ink-muted hover:bg-surface-hover"
                 }`}
               >

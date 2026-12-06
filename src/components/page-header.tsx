@@ -23,7 +23,7 @@ function crumbsFor(pathname: string): { label: string; href: string }[] {
   });
 }
 
-function Breadcrumb() {
+export function Breadcrumb() {
   const { t } = useI18n();
   const pathname = usePathname() || "/";
   // Pages the menu knows take the menu's name, in the reader's language.
