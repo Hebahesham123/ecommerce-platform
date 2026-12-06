@@ -156,7 +156,8 @@ export function ProductEditor({
     return draft.images.filter((u) => usedBy(u).includes(key));
   }
   function ov(key: string): Override {
-    return { sku: "", price: "", compare: "", qty: "", ...overrides[key] };
+    const o = overrides[key];
+    return { sku: o?.sku ?? "", price: o?.price ?? "", compare: o?.compare ?? "", qty: o?.qty ?? "" };
   }
   function setOv(key: string, patch: Partial<Override>) {
     setOverrides((o) => ({ ...o, [key]: { ...ov(key), ...patch } }));
