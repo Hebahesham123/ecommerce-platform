@@ -20,7 +20,8 @@ import {
   setLine,
   type CartLine,
 } from "@/lib/storefront-cart";
-import { type ProductDrop } from "@/lib/storefront-data";
+import { type ProductDrop, type Catalog } from "@/lib/storefront-data";
+import { trackShopper } from "@/lib/shopper-tracking";
 import { aiRankSearch } from "@/lib/ai-search";
 import { aiEnabled } from "@/lib/ai";
 import { aiRelatedFromCatalog } from "@/lib/ai-recommend";
@@ -1063,6 +1064,41 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
 }
 
 // ---- GET --------------------------------------------------------------------
+/**
+ * "Added to bag" on the theme shop, recorded on the server. The theme's own
+ * add-to-bag is a form or an AJAX post to /cart/add, which no browser script
+ * sees reliably, so the cart route records it against the shopper's bb_vid
+ * cookie (the id the shop's tracking script already uses). Never awaited and
+ * never allowed to fail the add itself.
+ */
+function recordAdds(req: Request, catalog: Catalog, adds: { id: string; quantity: number }[]): void {
+  const m = (req.headers.get("cookie") ?? "").match(/(?:^|;\s*)bb_vid=([^;]+)/);
+  const visitorId = m ? decodeURIComponent(m[1]).slice(0, 80) : "";
+  if (!visitorId) return;
+  for (const a of adds) {
+    const hit = catalog.variantById.get(a.id);
+    if (!hit) continue;
+    void trackShopper({
+      visitorId,
+      phone: null,
+      channel: "shop",
+      platform: "web",
+      event: {
+        type: "add_to_cart",
+        path: String(hit.product.url ?? ""),
+        productId: a.id,
+        productName: String(hit.product.title ?? ""),
+        imageUrl: (() => {
+          const fi = hit.product.featured_image as unknown;
+          return typeof fi === "string" ? fi : ((fi as { src?: string } | null)?.src ?? null);
+        })(),
+        value: Number(hit.variant.price) / 100,
+        quantity: a.quantity,
+      },
+    }).catch(() => {});
+  }
+}
+
 export async function handleStorefrontGet(
   req: Request,
   config: MountConfig,
@@ -1116,6 +1152,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // checkout, so the shopper sees what actually happened.
     const added = next.find((l) => l.id === id)?.quantity ?? 0;
     if (id && added === 0) return redirect(`${mount}/cart`, cookie);
+    if (id) recordAdds(req, catalog, [{ id, quantity: qty }]);
     const dest = safeReturnTo(String(query.return_to ?? ""), mount);
     return redirect(dest ?? `${mount}/cart`, cookie);
   }
@@ -1463,6 +1500,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     const id = requested[0]?.id ?? "";
 
     for (const it of requested) next = addLine(next, it.id, it.quantity);
+    void catalogFor().then((c) => recordAdds(req, c, requested)).catch(() => {});
 
     // Only an AJAX reply needs the catalog, because it answers with cart JSON.
     if (ajax) {

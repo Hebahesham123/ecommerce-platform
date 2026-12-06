@@ -1,5 +1,6 @@
 "use client";
 
+import { ProductAnalyticsPanel } from "./product-analytics";
 import {
   useMemo,
   useState,
@@ -412,6 +413,13 @@ export function ProductEditor({
               </button>
             </div>
           </div>
+
+          {/* How the product is doing: seen, added, bought, returned. */}
+          {!isNew && item.productName.trim() && (
+            <div className="px-4 pt-4 xl:px-6 xl:pt-6">
+              <ProductAnalyticsPanel productName={item.productName} ar={ar} lang={lang} />
+            </div>
+          )}
 
           {/* Wider screens get more gap and padding as well as more width:
               a 1500px panel with 16px gutters reads as a spreadsheet. */}
