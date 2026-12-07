@@ -2,6 +2,7 @@
 
 import { ProductAnalyticsPanel } from "./product-analytics";
 import {
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -28,7 +29,8 @@ import {
 import { ImagePicker } from "@/components/image-picker";
 import { IcX, IcPlus, IcImage, IcTrash, IcLocation, IcUpload } from "@/components/icons";
 import { AiGenerateButton } from "@/components/ai-generate-button";
-import { aiCopy } from "@/app/(admin)/ai/actions";
+import { aiProductCopy } from "@/app/(admin)/ai/actions";
+import { getProductSeo, saveProductSeo } from "./seo-actions";
 
 type TFn = ReturnType<typeof useI18n>["t"];
 type ProductOption = { name: string; values: string[] };
@@ -117,6 +119,37 @@ export function ProductEditor({
   function set<K extends keyof InventoryItem>(k: K, v: InventoryItem[K]) {
     setDraft((d) => ({ ...d, [k]: v }));
   }
+
+  // ---- Description & SEO -------------------------------------------------------
+  const [seo, setSeo] = useState<{ seoTitle: string; seoDescription: string }>({ seoTitle: "", seoDescription: "" });
+  const [seoLoaded, setSeoLoaded] = useState<{ seoTitle: string; seoDescription: string } | null>(null);
+  const [aiLang, setAiLang] = useState<"both" | "ar" | "en">("both");
+  useEffect(() => {
+    if (!item.id) return;
+    getProductSeo(item.id).then((r) => {
+      if (r.ok) {
+        setSeo(r.data);
+        setSeoLoaded(r.data);
+      }
+    });
+  }, [item.id]);
+  /** The options the AI is told about: the ones being created, or this product's variants. */
+  const optionsText = isNew
+    ? validOptions.map((o) => `${o.name}: ${o.values.join(", ")}`)
+    : (() => {
+        const titles = [...new Set(family.map((f) => (f.variantTitle ?? "").trim()).filter((x) => x && x !== "Default Title"))];
+        return titles.length ? [`Variants: ${titles.join(", ")}`] : [];
+      })();
+  const aiInputs = [
+    { label: ar ? "الاسم" : "Name", ok: Boolean(draft.productName.trim()), required: true },
+    { label: ar ? "صورة" : "Photo", ok: draft.images.length > 0, required: true },
+    { label: ar ? "السعر" : "Price", ok: draft.price != null, required: false },
+    { label: ar ? "الماركة/المورّد" : "Brand / vendor", ok: Boolean(draft.vendor?.trim()), required: false },
+    { label: ar ? "الفئة أو النوع" : "Category or type", ok: Boolean(draft.category?.trim() || draft.productType?.trim()), required: false },
+    { label: ar ? "الوسوم" : "Tags", ok: (draft.tags ?? []).length > 0, required: false },
+    { label: ar ? "التنويعات" : "Options", ok: optionsText.length > 0, required: false },
+  ];
+  const aiReady = aiInputs.filter((c) => c.required).every((c) => c.ok);
 
   // ---- which variants show which picture ------------------------------------
   // Two shapes of the same question. A product being created has no variant
@@ -241,6 +274,7 @@ export function ProductEditor({
       imageUrl: draft.images[0] ?? draft.imageUrl ?? "",
     };
 
+    let savedId: string | null = isNew ? null : draft.id;
     if (isNew && multiVariant) {
       const items: InventoryItem[] = combos.map((combo, i) => {
         const key = combo.join(" / ");
@@ -271,6 +305,7 @@ export function ProductEditor({
       });
       const res = await createItems(items);
       if (!res.ok) return fail(res.error);
+      savedId = res.data.ids[0] ?? null;
       // The pictures are stored on the product and linked to the variants
       // that show them, which is also what makes images/image_url above the
       // database's own projection rather than two copies that can disagree.
@@ -285,6 +320,7 @@ export function ProductEditor({
           : withMedia;
       const res = await createItem(single);
       if (!res.ok) return fail(res.error);
+      savedId = res.data.id;
       const linked = await setVariantImages([
         { itemId: res.data.id, urls: single.images },
       ]);
@@ -336,6 +372,14 @@ export function ProductEditor({
           await setLevel(draft.id, l.locationId, { onHand: l.onHand });
         }
       }
+    }
+    // The search snippet lives on the product, so it is written once the
+    // product exists. Skipped when nothing changed.
+    const seoChanged =
+      seo.seoTitle !== (seoLoaded?.seoTitle ?? "") || seo.seoDescription !== (seoLoaded?.seoDescription ?? "");
+    if (savedId && seoChanged) {
+      const s = await saveProductSeo(savedId, seo);
+      if (!s.ok) return fail(s.error);
     }
     setSaving(false);
     onSaved();
@@ -434,41 +478,6 @@ export function ProductEditor({
                     onChange={(e) => set("productName", e.target.value)}
                     className="inp"
                   />
-                </Field>
-                <Field label={t("fld_description")}>
-                  <div className="space-y-1.5">
-                    <div className="flex justify-end">
-                      <AiGenerateButton
-                        ar={ar}
-                        disabled={!draft.productName.trim()}
-                        disabledHint={ar ? "أدخل اسم المنتج أولاً" : "Enter a product name first"}
-                        run={() =>
-                          aiCopy({
-                            kind: "product",
-                            title: draft.productName,
-                            context: [
-                              draft.category,
-                              draft.vendor,
-                              (draft.tags ?? []).join(", "),
-                            ]
-                              .filter(Boolean)
-                              .join(" · "),
-                            lang: ar ? "ar" : "en",
-                            instructions: ar
-                              ? "اكتب وصفًا جذابًا للمنتج من فقرتين قصيرتين"
-                              : "an engaging product description of 2–3 short paragraphs",
-                          })
-                        }
-                        onResult={(text) => set("description", text)}
-                      />
-                    </div>
-                    <textarea
-                      value={draft.description ?? ""}
-                      onChange={(e) => set("description", e.target.value)}
-                      rows={4}
-                      className="inp h-auto resize-y py-2"
-                    />
-                  </div>
                 </Field>
               </SectionCard>
 
@@ -654,6 +663,128 @@ export function ProductEditor({
                     />
                   </Field>
                 )}
+              </SectionCard>
+
+              {/* Description & SEO, after everything the AI can read */}
+              <SectionCard title={ar ? "الوصف ومحركات البحث" : "Description & SEO"}>
+                <div className="space-y-3">
+                  {/* What the AI will use: photos and name are needed, the rest makes it better. */}
+                  <div className="rounded-xl bg-surface-page p-3">
+                    <div className="mb-2 text-xs font-medium text-ink-muted">
+                      {ar ? "يستخدم الذكاء الاصطناعي ما أدخلته أعلاه:" : "The AI writes from what you entered above:"}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {aiInputs.map((c) => (
+                        <span
+                          key={c.label}
+                          className={`badge ${c.ok ? "bg-emerald-50 text-emerald-700" : c.required ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-ink-muted"}`}
+                        >
+                          {c.ok ? "✓" : "○"} {c.label}
+                          {!c.ok && c.required ? (ar ? " (مطلوب)" : " (required)") : ""}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <select
+                        value={aiLang}
+                        onChange={(e) => setAiLang(e.target.value as "both" | "ar" | "en")}
+                        className="h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink"
+                      >
+                        <option value="both">{ar ? "عربي + English" : "Arabic + English"}</option>
+                        <option value="ar">{ar ? "العربية فقط" : "Arabic only"}</option>
+                        <option value="en">{ar ? "الإنجليزية فقط" : "English only"}</option>
+                      </select>
+                      <AiGenerateButton
+                        ar={ar}
+                        disabled={!aiReady}
+                        disabledHint={
+                          ar ? "أضيفي اسم المنتج وصورة واحدة على الأقل أولاً" : "Add the product name and at least one photo first"
+                        }
+                        label={ar ? "✨ اكتب الوصف وبيانات البحث" : "✨ Write description & SEO"}
+                        run={async () => {
+                          const filled = (draft.description ?? "").trim() || seo.seoTitle.trim() || seo.seoDescription.trim();
+                          if (filled && !window.confirm(ar ? "سيُستبدل الوصف وبيانات البحث الحالية. متابعة؟" : "This replaces the current description and SEO. Continue?"))
+                            return "";
+                          const res = await aiProductCopy({
+                            name: draft.productName,
+                            vendor: draft.vendor,
+                            productType: draft.productType,
+                            category: draft.category,
+                            tags: draft.tags ?? [],
+                            price: draft.price,
+                            compareAt: draft.compareAtPrice,
+                            options: optionsText,
+                            images: draft.images.slice(0, 4),
+                            lang: aiLang,
+                          });
+                          return res ? JSON.stringify(res) : null;
+                        }}
+                        onResult={(text) => {
+                          if (!text) return;
+                          try {
+                            const r = JSON.parse(text) as { description?: string; seoTitle?: string; seoDescription?: string };
+                            if (r.description) set("description", r.description);
+                            setSeo({ seoTitle: r.seoTitle ?? "", seoDescription: r.seoDescription ?? "" });
+                          } catch {
+                            /* nothing usable came back */
+                          }
+                        }}
+                      />
+                    </div>
+                    <p className="mt-2 text-[11px] text-ink-soft">
+                      {ar
+                        ? "يكتب فقط ما أدخلتِه وما يظهر في الصور، ولا يخترع خامات أو مقاسات. راجعي النص قبل الحفظ."
+                        : "It only states what you entered and what the photos show - no invented materials or sizes. Read it before saving."}
+                    </p>
+                  </div>
+
+                  <Field label={t("fld_description")}>
+                    <textarea
+                      value={draft.description ?? ""}
+                      onChange={(e) => set("description", e.target.value)}
+                      rows={8}
+                      dir="auto"
+                      className="inp h-auto resize-y py-2"
+                    />
+                  </Field>
+
+                  <Field label={ar ? "عنوان الصفحة في جوجل (SEO title)" : "Page title (SEO title)"}>
+                    <input
+                      value={seo.seoTitle}
+                      onChange={(e) => setSeo((x) => ({ ...x, seoTitle: e.target.value }))}
+                      placeholder={draft.productName}
+                      dir="auto"
+                      className="inp"
+                    />
+                    <span className={`mt-1 block text-[11px] ${seo.seoTitle.length > 70 ? "text-rose-600" : "text-ink-soft"}`}>
+                      {seo.seoTitle.length} / 70
+                    </span>
+                  </Field>
+                  <Field label={ar ? "الوصف في جوجل (Meta description)" : "Meta description"}>
+                    <textarea
+                      value={seo.seoDescription}
+                      onChange={(e) => setSeo((x) => ({ ...x, seoDescription: e.target.value }))}
+                      rows={3}
+                      dir="auto"
+                      className="inp h-auto resize-y py-2"
+                    />
+                    <span className={`mt-1 block text-[11px] ${seo.seoDescription.length > 160 ? "text-rose-600" : "text-ink-soft"}`}>
+                      {seo.seoDescription.length} / 160
+                    </span>
+                  </Field>
+
+                  {/* How it looks in Google */}
+                  <div className="rounded-xl border border-line p-3" dir="auto">
+                    <div className="text-[11px] text-ink-soft">{ar ? "معاينة نتيجة البحث" : "Search result preview"}</div>
+                    <div className="mt-1 truncate text-[15px] text-[#1a0dab]">
+                      {(seo.seoTitle || draft.productName || (ar ? "عنوان المنتج" : "Product title")).slice(0, 70)}
+                    </div>
+                    <div className="line-clamp-2 text-xs text-ink-muted">
+                      {(seo.seoDescription || (draft.description ?? "")).replace(/\s+/g, " ").slice(0, 160) ||
+                        (ar ? "سيظهر الوصف هنا." : "The description shows here.")}
+                    </div>
+                  </div>
+                </div>
               </SectionCard>
 
               {/* Inventory (single variant) */}

@@ -818,7 +818,11 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
 
   const canonicalPath = `${mount}${route.path === "/" ? "/" : route.path}`;
   const pageTitleFor = (): string => {
-    if (route.type === "product" && route.product) return `${route.product.title} — ${shopName}`;
+    if (route.type === "product" && route.product) {
+      // The product's own SEO title when it has one, as Shopify does.
+      const seo = String((route.product as any).seo_title ?? "").trim();
+      return seo || `${route.product.title} — ${shopName}`;
+    }
     if (route.type === "collection" && route.collection) return `${route.collection.title} — ${shopName}`;
     if (route.type === "search") return `Search — ${shopName}`;
     if (route.type === "cart") return `Cart — ${shopName}`;
@@ -935,7 +939,10 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     current_tags: [],
     current_page: route.page,
     page_title: pageTitleFor(),
-    page_description: catalog.shop.description,
+    page_description:
+      route.type === "product" && route.product && String((route.product as any).seo_description ?? "").trim()
+        ? String((route.product as any).seo_description).trim()
+        : catalog.shop.description,
     canonical_url: canonicalPath,
     powered_by_link: "",
     content_for_header: "",
