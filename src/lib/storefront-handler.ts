@@ -25,6 +25,7 @@ import { trackShopper } from "@/lib/shopper-tracking";
 import { aiRankSearch } from "@/lib/ai-search";
 import { aiEnabled } from "@/lib/ai";
 import { aiRelatedFromCatalog } from "@/lib/ai-recommend";
+import { similarProducts } from "@/lib/similar-products";
 import { getServerSupabase } from "@/lib/supabase/server";
 import { recordNudgeEvent } from "@/lib/nudge-service";
 import { offerScript } from "@/lib/offer-script";
@@ -428,18 +429,18 @@ function productForId(catalog: any, id: string): any | undefined {
 /** AI related products when a key is set and they resolve in time; otherwise the
  *  existing random-buyable pick. Best-effort — never throws into the response. */
 async function relatedProducts(catalog: any, excludeId: string, limit: number): Promise<any[]> {
+  const current = productForId(catalog, excludeId);
   try {
-    if (await aiEnabled()) {
-      const current = productForId(catalog, excludeId);
-      if (current) {
-        const ai = await aiRelatedFromCatalog(catalog, String(current.handle), limit);
-        if (ai && ai.length) return ai;
-      }
+    if (current && (await aiEnabled())) {
+      const ai = await aiRelatedFromCatalog(catalog, String(current.handle), limit);
+      if (ai && ai.length) return ai;
     }
   } catch {
-    /* fall back to the rule-based pick below */
+    /* fall back to the similar products below */
   }
-  return recommendationProducts(catalog, excludeId, limit);
+  // The products most like this one; random buyable products only when the
+  // product itself is unknown (a bundle widget asking with no product).
+  return current ? similarProducts(catalog, current, limit) : recommendationProducts(catalog, excludeId, limit);
 }
 
 // ---- Account entry point (injected on every page) ---------------------------
@@ -451,6 +452,68 @@ async function relatedProducts(catalog: any, excludeId: string, limit: number): 
  * theme can't drop it, and a theme without `.site-header__icons` simply gets
  * nothing instead of broken markup.
  */
+/**
+ * "You may also like" at the bottom of every product page.
+ *
+ * The uploaded theme has no recommendations section, so one is added here,
+ * the same way as the account link: a theme re-upload cannot drop it, and a
+ * page that already has one (data-bb-also) is left alone. It asks
+ * /recommendations/products?handle= for the most similar products
+ * (lib/similar-products, AI-ordered when a key is set) and draws a row of
+ * cards that inherit the theme's fonts and colours.
+ */
+function alsoLikeScript(mount: string): string {
+  return `<script>(function(){
+  try {
+    var m = location.pathname.match(/\\/products\\/([^\\/?#]+)/);
+    if (!m || document.querySelector("[data-bb-also]")) return;
+    var MOUNT = ${JSON.stringify(mount)};
+    var handle = decodeURIComponent(m[1]);
+    fetch(MOUNT + "/recommendations/products?handle=" + encodeURIComponent(handle) + "&limit=8", { headers: { accept: "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.products || !d.products.length || document.querySelector("[data-bb-also]")) return;
+        var ar = (document.documentElement.lang || "").toLowerCase().indexOf("ar") === 0 || document.documentElement.dir === "rtl";
+        function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+        function money(c) { return "EGP " + (Number(c || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+        var cards = d.products.map(function (p) {
+          var sale = p.compare_at_price && p.compare_at_price > p.price;
+          return '<a class="bb-also__card" href="' + esc(p.url) + '">' +
+            '<span class="bb-also__img">' + (p.featured_image ? '<img loading="lazy" src="' + esc(p.featured_image) + '" alt="' + esc(p.title) + '">' : "") + "</span>" +
+            (p.vendor ? '<span class="bb-also__vendor">' + esc(p.vendor) + "</span>" : "") +
+            '<span class="bb-also__title">' + esc(p.title) + "</span>" +
+            '<span class="bb-also__price">' + money(p.price) + (sale ? ' <s>' + money(p.compare_at_price) + "</s>" : "") + "</span></a>";
+        }).join("");
+        var sec = document.createElement("section");
+        sec.setAttribute("data-bb-also", "1");
+        sec.className = "bb-also";
+        sec.innerHTML =
+          "<style>" +
+          ".bb-also{max-width:1200px;margin:32px auto 24px;padding:0 16px;color:var(--bb-ink,inherit)}" +
+          ".bb-also__h{font-size:22px;font-weight:600;margin:0 0 14px;font-family:inherit}" +
+          ".bb-also__row{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px;-webkit-overflow-scrolling:touch}" +
+          ".bb-also__card{flex:0 0 46%;max-width:220px;scroll-snap-align:start;text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:4px}" +
+          "@media(min-width:750px){.bb-also__card{flex-basis:220px}}" +
+          ".bb-also__img{display:block;aspect-ratio:1/1;border-radius:14px;overflow:hidden;background:#f6f2ee}" +
+          ".bb-also__img img{width:100%;height:100%;object-fit:cover;display:block}" +
+          ".bb-also__vendor{font-size:10px;letter-spacing:.12em;text-transform:uppercase;opacity:.65;margin-top:6px}" +
+          ".bb-also__title{font-size:14px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}" +
+          ".bb-also__price{font-size:14px;font-weight:700;color:var(--bb-rose,inherit)}" +
+          ".bb-also__price s{font-weight:400;opacity:.55;margin-inline-start:4px}" +
+          "</style>" +
+          '<h2 class="bb-also__h">' + (ar ? "قد يعجبك أيضاً" : "You may also like") + "</h2>" +
+          '<div class="bb-also__row">' + cards + "</div>";
+        var host = document.querySelector("main") || document.getElementById("MainContent");
+        var footer = document.querySelector("footer, .site-footer, #shopify-section-footer");
+        if (host) host.appendChild(sec);
+        else if (footer && footer.parentNode) footer.parentNode.insertBefore(sec, footer);
+        else document.body.appendChild(sec);
+      })
+      .catch(function () {});
+  } catch (e) {}
+})();</script>`;
+}
+
 function accountLinkScript(mount: string): string {
   return `<script>(function(){
   try {
@@ -1192,7 +1255,9 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // bundle widget with real, random products so no collection is required.
   if (path.startsWith("/recommendations/products")) {
     const catalog = await getStorefrontCatalog(mount);
-    const excludeId = String(query.product_id ?? "");
+    // Shopify asks by product_id; the "You may also like" row asks by handle.
+    const byHandle = query.handle ? catalog.productByHandle.get(String(query.handle)) : null;
+    const excludeId = String(query.product_id ?? (byHandle ? byHandle.id : ""));
     const limit = Math.max(1, Math.min(12, Number(query.limit) || 4));
     // Prefer AI related products when a key is set; otherwise the random pick.
     const recs = (await relatedProducts(catalog, excludeId, limit)).map((p: any) => ({
@@ -1322,7 +1387,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // browser once the page is open.
   const nudge = previewing ? "" : offerScript(mount);
   const counter = previewing ? "" : analyticsScript(mount);
-  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount)}${cartSync}${accountLinkScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
+  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount)}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
   const withLoc = res.html.includes("</body>")
     ? res.html.replace(/<\/body>/i, `${inject}</body>`)
     : res.html + inject;

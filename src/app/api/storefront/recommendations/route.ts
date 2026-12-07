@@ -1,6 +1,5 @@
 import { recommendationsFor, type Recommendations } from "@/lib/recommendations";
 import { aiRelatedProducts } from "@/lib/ai-recommend";
-import { aiEnabled } from "@/lib/ai";
 import { toCard } from "@/lib/api/catalog";
 import { ok, viewerOf } from "@/lib/api/http";
 
@@ -25,14 +24,14 @@ export async function GET(request: Request) {
   const handle = (url.searchParams.get("handle") ?? "").trim();
 
   if (handle) {
+    // "You may also like" for this product: the most similar products, put
+    // in order by the AI when a key is set (lib/similar-products).
     try {
-      if (await aiEnabled()) {
-        const limit = Math.max(1, Math.min(12, Number(url.searchParams.get("limit")) || 4));
-        const products = (await aiRelatedProducts(handle, limit)).map(toCard);
-        if (products.length) {
-          const res: Recommendations = { mode: "pairs", basedOn: null, products };
-          return ok(res);
-        }
+      const limit = Math.max(1, Math.min(12, Number(url.searchParams.get("limit")) || 4));
+      const products = (await aiRelatedProducts(handle, limit)).map(toCard);
+      if (products.length) {
+        const res: Recommendations = { mode: "pairs", basedOn: null, products };
+        return ok(res);
       }
     } catch {
       /* fall through to the purchase-based recommendations */

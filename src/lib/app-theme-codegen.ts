@@ -725,7 +725,8 @@ export function trackCart(lines: { itemId: string; name: string; imageUrl: strin
  * list rather than an error, and the section is then not drawn.
  */
 export type Recommendations = { mode: "pairs" | "fallback" | "none"; basedOn: string | null; products: Card[] };
-export const fetchRecommendations = () => api<Recommendations>("/recommendations");
+export const fetchRecommendations = (handle?: string, limit = 10) =>
+  api<Recommendations>(handle ? "/recommendations?handle=" + encodeURIComponent(handle) + "&limit=" + limit : "/recommendations");
 
 /**
  * Search the catalogue.
@@ -11175,7 +11176,7 @@ import {
 } from "react-native-gesture-handler";
 import { theme } from "../theme";
 import { screens, say } from "../screens";
-import { fetchProduct, searchProducts, track, type Card, type Product } from "../api";
+import { fetchProduct, fetchRecommendations, searchProducts, track, type Card, type Product } from "../api";
 import { money } from "./Pieces";${placed ? '\nimport { ProductSections } from "../HomeScreen";' : ""}
 
 const NL = String.fromCharCode(10);
@@ -11288,10 +11289,19 @@ export function ProductScreen({
         track("product_view", { productId: d.id, productName: d.name, imageUrl: d.image, value: d.priceMin });
         const first = d.variants.find((v) => v.available > 0) ?? d.variants[0];
         setChosen(first ? first.id : null);
-        if (d.vendor && p.showRelated) {
-          searchProducts(d.vendor, 12)
-            .then((r) => live && setRelated(r.products.filter((x) => x.id !== d.id && x.handle !== d.handle).slice(0, 10)))
-            .catch(() => {});
+        if (p.showRelated) {
+          // You may also like: the most similar products, chosen on the server;
+          // the same brand's products if that comes back empty.
+          const others = (list: Card[]) => list.filter((x) => x.id !== d.id && x.handle !== d.handle);
+          fetchRecommendations(d.handle, 10)
+            .then((r) => others(r.products))
+            .catch(() => [] as Card[])
+            .then((list) =>
+              list.length || !d.vendor
+                ? list
+                : searchProducts(d.vendor, 12).then((r) => others(r.products)).catch(() => [] as Card[]),
+            )
+            .then((list) => live && setRelated(list.slice(0, 10)));
         }
       })
       .catch((e) => live && setError(String(e.message ?? e)));
