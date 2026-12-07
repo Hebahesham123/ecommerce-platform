@@ -79,7 +79,9 @@ export async function catalogRows(site: string): Promise<CatalogRow[]> {
     // The stored handle, not one computed from the name: these links live in
     // Meta for a long time, and a renamed product keeps its handle (or redirects).
     const handle = it.products?.handle || handleize(it.product_name ?? "");
-    const title = [it.product_name, it.variant_title].filter(Boolean).join(" - ");
+    // "Default Title" is what a product without options calls its only variant: not part of a name.
+    const variant = it.variant_title && !/^default title$/i.test(it.variant_title.trim()) ? it.variant_title : null;
+    const title = [it.product_name, variant].filter(Boolean).join(" - ");
     const desc = String(it.products?.description || `${it.product_name ?? ""}${it.category ? " — " + it.category : ""} من ${CATALOG_BRAND}`)
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ")
