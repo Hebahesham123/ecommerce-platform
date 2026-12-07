@@ -171,11 +171,28 @@ class _ProductScreenState extends State<ProductScreen> with SingleTickerProvider
         _chosen = first?.id;
       });
       final vendor = d.vendor ?? '';
-      if (vendor.isNotEmpty && p.b('showRelated')) {
-        searchProducts(vendor, limit: 12).then((r) {
+      if (p.b('showRelated')) {
+        bool others(ProductCard x) => x.id != d.id && x.handle != d.handle;
+        void show(List<ProductCard> list) {
           if (gen != _gen || !mounted) return;
-          setState(() => _related = r.products.where((x) => x.id != d.id && x.handle != d.handle).take(10).toList());
-        }).catchError((_) {});
+          setState(() => _related = list.take(10).toList());
+        }
+
+        void sameBrand() {
+          if (vendor.isEmpty) return;
+          searchProducts(vendor, limit: 12).then((r) => show(r.products.where(others).toList())).catchError((_) {});
+        }
+
+        // You may also like: the most similar products, chosen on the server;
+        // the same brand's products if that comes back empty.
+        fetchRecommendations(handle: d.handle, limit: 10).then((r) {
+          final list = r.products.where(others).toList();
+          if (list.isNotEmpty) {
+            show(list);
+          } else {
+            sameBrand();
+          }
+        }).catchError((_) => sameBrand());
       }
     }).catchError((Object e) {
       if (gen != _gen || !mounted) return;

@@ -669,8 +669,14 @@ class Recommendations {
   Recommendations(this.mode, this.basedOn, this.products);
 }
 
-Future<Recommendations> fetchRecommendations() async {
-  final d = J.from(await api('/recommendations'));
+/// Without a handle: what goes with the shopper's past orders (the home
+/// screen). With one: "You may also like" for that product - the most similar
+/// products, chosen on the server.
+Future<Recommendations> fetchRecommendations({String? handle, int limit = 10}) async {
+  final path = (handle == null || handle.isEmpty)
+      ? '/recommendations'
+      : '/recommendations?handle=${Uri.encodeQueryComponent(handle)}&limit=$limit';
+  final d = J.from(await api(path));
   return Recommendations(d.s('mode', 'none'), d['basedOn']?.toString(), ProductCard.list(d['products']));
 }
 
