@@ -4,6 +4,7 @@ import { Liquid } from "liquidjs";
 import {
   fromShopifyUri,
   handleOf,
+  shopImageUrl,
   isBuiltinPagePath,
   menuFor as pickMenu,
 } from "@/lib/theme-links";
@@ -129,6 +130,8 @@ function withVersion(url: string, version: string): string {
 function makeUrlResolver(assetBase: string, mount: string, version = "") {
   return (raw: string): string => {
     let u = raw.trim();
+    const shopImg = shopImageUrl(u);
+    if (shopImg) return shopImg;
     // A shopify:// pointer is ours to resolve, not an external URL.
     const fromUri = fromShopifyUri(u);
     if (fromUri) u = fromUri;
@@ -567,6 +570,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const shopName = input.shopName || catalog.shop.name || "Store";
 
   const asset = (name: unknown) =>
+    shopImageUrl(name) ??
     withVersion(`${assetBase}assets/${String(name ?? "").replace(/^\//, "")}`, assetVersion);
 
   // ---- Theme settings -------------------------------------------------------
@@ -1015,7 +1019,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const imgUrl = (v: any): string => {
     if (!v) return "";
     if (typeof v === "string")
-      return /^https?:\/\//.test(v) || v.startsWith("//") ? v : asset(v);
+      return /^https?:\/\//.test(v) || v.startsWith("//") ? v : shopImageUrl(v) ?? asset(v);
     return String(v.src || v.url || v.preview_image?.src || v || "");
   };
   const withinUrl = (url: any, col: any): string => {
