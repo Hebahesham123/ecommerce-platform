@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useI18n, num } from "@/lib/i18n";
+import { useI18n, num, egp } from "@/lib/i18n";
 import { PageHeader } from "@/components/page-header";
 import { Card, Badge } from "@/components/ui";
 import {
@@ -11,7 +11,7 @@ import {
   Pagination,
   usePagination,
 } from "@/components/dashboard-ui";
-import { IcInbox, IcCustomers, IcSend, IcCopy, IcX, IcUp } from "@/components/icons";
+import { IcInbox, IcCustomers, IcSend, IcCopy, IcX } from "@/components/icons";
 import {
   starterTemplates,
   renderEmailHtml,
@@ -26,10 +26,29 @@ import {
   type SegmentRule,
   type RuleField,
 } from "@/lib/segments";
-import { useTemplates, useSegments, useCampaigns, type Campaign } from "@/lib/email-store";
+import { useTemplates, useSegments } from "@/lib/email-store";
 import { listEmailAudience } from "./audience-actions";
+import {
+  audienceCountAction,
+  cancelCampaignAction,
+  deleteCampaignAction,
+  getSenderAction,
+  listCampaignsAction,
+  resubscribeAction,
+  saveTemplateAction,
+  saveCampaignDraftAction,
+  saveSenderAction,
+  sendCampaignAction,
+  sendTestAction,
+  suppressionsAction,
+  testSenderAction,
+  type CampaignInput,
+  type CampaignStatus,
+  type CampaignView,
+  type SenderView,
+} from "./actions";
 
-type Tab = "campaigns" | "templates" | "audiences";
+type Tab = "campaigns" | "templates" | "audiences" | "sender";
 
 function uuid(): string {
   try {
@@ -52,7 +71,14 @@ function EmailInner() {
   const ar = lang === "ar";
   const search = useSearchParams();
   const initialTab = (search.get("tab") as Tab) || "campaigns";
-  const [tab, setTab] = useState<Tab>(["campaigns", "templates", "audiences"].includes(initialTab) ? initialTab : "campaigns");
+  const [tab, setTab] = useState<Tab>(["campaigns", "templates", "audiences", "sender"].includes(initialTab) ? initialTab : "campaigns");
+  const [sender, setSender] = useState<SenderView | null>(null);
+  const loadSender = useCallback(() => {
+    getSenderAction().then((r) => r.ok && setSender(r.data));
+  }, []);
+  useEffect(() => {
+    loadSender();
+  }, [loadSender]);
 
   const [audience, setAudience] = useState<AudienceCustomer[]>([]);
   const [audienceLoaded, setAudienceLoaded] = useState(false);
@@ -70,6 +96,7 @@ function EmailInner() {
     { id: "campaigns", label: ar ? "الحملات" : "Campaigns" },
     { id: "templates", label: ar ? "القوالب" : "Templates" },
     { id: "audiences", label: ar ? "الجماهير" : "Audiences" },
+    { id: "sender", label: ar ? "المُرسِل" : "Sender" },
   ];
 
   return (
@@ -83,7 +110,12 @@ function EmailInner() {
         <KpiRow cols={3}>
           <StatTile icon={IcCustomers} label={ar ? "عملاء" : "Customers"} value={num(audience.length, lang)} accent="brand" />
           <StatTile icon={IcInbox} label={ar ? "لديهم بريد" : "Reachable by email"} value={num(emailable, lang)} accent="sky" />
-          <StatTile icon={IcSend} label={ar ? "قابل للإرسال" : "Provider"} value={ar ? "غير مُفعّل" : "Not connected"} accent="amber" />
+          <StatTile
+            icon={IcSend}
+            label={ar ? "بريد الإرسال" : "Sending from"}
+            value={sender?.configured ? sender.fromEmail || sender.user : ar ? "غير متصل" : "Not connected"}
+            accent={sender?.configured ? "emerald" : "amber"}
+          />
         </KpiRow>
       </div>
 
@@ -102,8 +134,14 @@ function EmailInner() {
       </div>
 
       {tab === "templates" && <TemplatesTab ar={ar} />}
-      {tab === "audiences" && <AudiencesTab ar={ar} audience={audience} loaded={audienceLoaded} />}
-      {tab === "campaigns" && <CampaignsTab ar={ar} audience={audience} />}
+      {tab === "audiences" && (
+        <>
+          <AudiencesTab ar={ar} audience={audience} loaded={audienceLoaded} />
+          <UnsubscribedCard ar={ar} />
+        </>
+      )}
+      {tab === "campaigns" && <CampaignsTab ar={ar} senderReady={Boolean(sender?.configured)} />}
+      {tab === "sender" && <SenderTab ar={ar} sender={sender} onSaved={loadSender} />}
     </>
   );
 }
@@ -116,11 +154,14 @@ function TemplatesTab({ ar }: { ar: boolean }) {
   // Each card mounts a rendering iframe, so keep the mounted count bounded.
   const pg = usePagination(templates, { perPage: 12 });
 
-  function createFrom(starterId: string) {
+  async function createFrom(starterId: string) {
     const starter = starterTemplates().find((t) => t.id === starterId) ?? starterTemplates()[0];
     const id = uuid();
     const t: EmailTemplate = { ...starter, id, name: `${starter.name} copy`, updatedAt: Date.now() };
-    setTemplates((prev) => [t, ...prev]);
+    // Saved before the editor opens it, so the editor finds it.
+    const r = await saveTemplateAction(t);
+    if (!r.ok) return;
+    setTemplates((prev) => [r.data, ...prev]);
     setPicking(false);
     router.push(`/email/editor/${id}`);
   }
@@ -406,159 +447,320 @@ function SegmentBuilder({
 }
 
 // ---- Campaigns --------------------------------------------------------------
-function CampaignsTab({ ar, audience }: { ar: boolean; audience: AudienceCustomer[] }) {
-  const [campaigns, setCampaigns] = useCampaigns();
+const ERRORS: Record<string, { ar: string; en: string }> = {
+  smtp_not_configured: { ar: "أضيفي بريد الإرسال أولاً من تبويب «المُرسِل».", en: "Set up the sending mailbox first, in the Sender tab." },
+  choose_template: { ar: "اختاري قالباً.", en: "Choose a template." },
+  subject_required: { ar: "اكتبي موضوع الرسالة.", en: "Write a subject line." },
+  discount_code_required: { ar: "القالب يستخدم {{discount_code}} — اكتبي كود الخصم.", en: "The template uses {{discount_code}} — enter the discount code." },
+  unsubscribe_link_required: { ar: "القالب يحتاج رابط إلغاء الاشتراك في التذييل.", en: "The template needs an unsubscribe link (footer block with Unsubscribe on)." },
+  no_recipients: { ar: "لا يوجد مستلمون لديهم بريد صالح في هذا الجمهور.", en: "Nobody in this audience has a valid, subscribed email." },
+  schedule_in_past: { ar: "وقت الجدولة في الماضي.", en: "The scheduled time is in the past." },
+  bad_email: { ar: "عنوان البريد غير صالح.", en: "That email address isn't valid." },
+  campaign_already_sent: { ar: "هذه الحملة أُرسلت بالفعل.", en: "This campaign has already been sent." },
+  only_drafts_can_be_deleted: { ar: "يمكن حذف المسودات فقط.", en: "Only drafts can be deleted." },
+};
+const errText = (e: string, ar: boolean) => (ERRORS[e] ? ERRORS[e][ar ? "ar" : "en"] : e);
+
+const STATUS: Record<CampaignStatus, { ar: string; en: string; tone: string }> = {
+  draft: { ar: "مسودة", en: "Draft", tone: "bg-slate-100 text-slate-600" },
+  scheduled: { ar: "مجدولة", en: "Scheduled", tone: "bg-sky-50 text-sky-700" },
+  sending: { ar: "جارٍ الإرسال", en: "Sending", tone: "bg-amber-50 text-amber-700" },
+  sent: { ar: "مُرسلة", en: "Sent", tone: "bg-emerald-50 text-emerald-700" },
+  failed: { ar: "فشلت", en: "Failed", tone: "bg-rose-50 text-rose-700" },
+  cancelled: { ar: "أُلغيت", en: "Cancelled", tone: "bg-slate-100 text-slate-500" },
+};
+
+const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 1000) / 10}%` : "—");
+
+const EMPTY_INPUT: CampaignInput = { id: null, name: "", subject: "", preheader: "", templateId: null, segmentId: null, discountCode: "" };
+
+function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }) {
+  const lang = ar ? "ar" : "en";
   const [templates] = useTemplates();
   const [segments] = useSegments();
-  const [creating, setCreating] = useState(false);
-
-  const [name, setName] = useState("");
-  const [subject, setSubject] = useState("");
-  const [templateId, setTemplateId] = useState("");
-  const [segmentId, setSegmentId] = useState("__all");
+  const [campaigns, setCampaigns] = useState<CampaignView[]>([]);
+  const [days, setDays] = useState(7);
+  const [loaded, setLoaded] = useState(false);
+  const [form, setForm] = useState<CampaignInput | null>(null);
+  const [when, setWhen] = useState("");
+  const [testTo, setTestTo] = useState("");
+  const [count, setCount] = useState<{ recipients: number; audience: number; suppressed: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [preview, setPreview] = useState<EmailTemplate | null>(null);
 
-  const seg = segments.find((s) => s.id === segmentId) ?? null;
-  const recipients = segmentId === "__all" ? audience : seg ? filterAudience(audience, seg) : audience;
-  const emailable = recipients.filter((c) => c.email).length;
+  const reload = useCallback(async () => {
+    const r = await listCampaignsAction();
+    if (r.ok) {
+      setCampaigns(r.data.campaigns);
+      setDays(r.data.attributionDays);
+    }
+    setLoaded(true);
+  }, []);
+  useEffect(() => {
+    reload();
+  }, [reload]);
+  // While something is going out, keep the numbers moving.
+  const live = campaigns.some((c) => c.status === "sending" || c.status === "scheduled");
+  useEffect(() => {
+    if (!live) return;
+    const t = setInterval(reload, 8000);
+    return () => clearInterval(t);
+  }, [live, reload]);
+
+  const segmentId = form?.segmentId ?? null;
+  useEffect(() => {
+    if (!form) return;
+    setCount(null);
+    audienceCountAction(segmentId).then((r) => r.ok && setCount(r.data));
+  }, [form ? "open" : "closed", segmentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pg = usePagination(campaigns, { perPage: 20 });
+  const tpl = templates.find((t) => t.id === form?.templateId) ?? null;
+  const patch = (p: Partial<CampaignInput>) => setForm((f) => (f ? { ...f, ...p } : f));
 
-  function resetForm() {
-    setName(""); setSubject(""); setTemplateId(""); setSegmentId("__all");
-  }
-  function send(status: "draft" | "sent") {
-    const tpl = templates.find((t) => t.id === templateId);
-    const c: Campaign = {
-      id: uuid(),
-      name: name.trim() || (ar ? "حملة بدون اسم" : "Untitled campaign"),
-      subject: subject.trim() || tpl?.subject || "",
-      templateId: templateId || null,
-      segmentId: segmentId === "__all" ? null : segmentId,
-      status,
-      recipients: status === "sent" ? emailable : 0,
-      sentAt: status === "sent" ? Date.now() : null,
-      createdAt: Date.now(),
-    };
-    setCampaigns((prev) => [c, ...prev]);
-    setCreating(false);
-    resetForm();
+  function open(c?: CampaignView) {
+    setNote(null);
+    setWhen(c?.scheduledAt ? toLocalInput(c.scheduledAt) : "");
+    setForm(
+      c
+        ? { id: c.id, name: c.name, subject: c.subject, preheader: c.preheader, templateId: c.templateId, segmentId: c.segmentId, discountCode: c.discountCode }
+        : { ...EMPTY_INPUT },
+    );
   }
 
-  const templateOf = (id: string | null) => templates.find((t) => t.id === id);
-  const segName = (id: string | null) => (id ? segments.find((s) => s.id === id)?.name ?? "—" : ar ? "كل العملاء" : "All customers");
+  async function run(kind: "draft" | "send" | "schedule" | "test") {
+    if (!form) return;
+    setBusy(true);
+    setNote(null);
+    const input = { ...form, subject: form.subject || tpl?.subject || "", preheader: form.preheader || tpl?.preheader || "" };
+    try {
+      if (kind === "test") {
+        const r = await sendTestAction(input, testTo);
+        setNote(r.ok ? { ok: true, text: ar ? `أُرسلت رسالة تجريبية إلى ${testTo}` : `Test sent to ${testTo}` } : { ok: false, text: errText(r.error, ar) });
+        return;
+      }
+      if (kind === "draft") {
+        const r = await saveCampaignDraftAction(input);
+        if (!r.ok) return setNote({ ok: false, text: errText(r.error, ar) });
+        setForm(null);
+        await reload();
+        return;
+      }
+      const at = kind === "schedule" ? (when ? new Date(when).toISOString() : "") : null;
+      if (kind === "schedule" && !at) return setNote({ ok: false, text: ar ? "اختاري وقت الإرسال." : "Pick a send time." });
+      const n = count?.recipients ?? 0;
+      const sure = window.confirm(
+        kind === "send"
+          ? ar ? `إرسال «${input.name || input.subject}» الآن إلى ${n} مستلم؟` : `Send "${input.name || input.subject}" now to ${n} recipients?`
+          : ar ? `جدولة الإرسال إلى ${n} مستلم؟` : `Schedule this campaign for ${n} recipients?`,
+      );
+      if (!sure) return;
+      const r = await sendCampaignAction(input, at);
+      if (!r.ok) return setNote({ ok: false, text: errText(r.error, ar) });
+      setForm(null);
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancel(id: string) {
+    if (!window.confirm(ar ? "إيقاف هذه الحملة؟ من لم تصله الرسالة بعد لن تصله." : "Stop this campaign? Anyone not sent to yet won't get it.")) return;
+    await cancelCampaignAction(id);
+    reload();
+  }
+  async function remove(id: string) {
+    if (!window.confirm(ar ? "حذف هذه المسودة؟" : "Delete this draft?")) return;
+    await deleteCampaignAction(id);
+    reload();
+  }
+
+  const segName = (id: string | null) => (id ? segments.find((s) => s.id === id)?.name ?? "—" : ar ? "كل المشتركين" : "All subscribers");
+  const input = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600";
 
   return (
     <>
-      {creating && (
+      {!senderReady && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {ar
+            ? "لم يتم إعداد بريد الإرسال بعد. يمكنك تجهيز الحملات والقوالب الآن، والإرسال يعمل بمجرد إضافة البريد في تبويب «المُرسِل»."
+            : "No sending mailbox yet. You can prepare campaigns and templates now; sending works as soon as you add the mailbox in the Sender tab."}
+        </div>
+      )}
+
+      {form && (
         <Card className="mb-4 p-4">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-ink">{ar ? "حملة جديدة" : "New campaign"}</h3>
-            <button onClick={() => setCreating(false)} className="btn-ghost h-8 w-8 p-0 text-ink-muted"><IcX className="h-4 w-4" /></button>
+            <h3 className="text-sm font-semibold text-ink">{form.id ? (ar ? "تعديل الحملة" : "Edit campaign") : ar ? "حملة جديدة" : "New campaign"}</h3>
+            <button onClick={() => setForm(null)} className="btn-ghost h-8 w-8 p-0 text-ink-muted"><IcX className="h-4 w-4" /></button>
           </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "اسم الحملة" : "Campaign name"}</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600" />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "الموضوع" : "Subject"}</span>
-              <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={templateOf(templateId)?.subject || ""} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600" />
+              <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "اسم الحملة (داخلي)" : "Campaign name (internal)"}</span>
+              <input value={form.name} onChange={(e) => patch({ name: e.target.value })} className={input} />
             </label>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "القالب" : "Template"}</span>
-              <select value={templateId} onChange={(e) => setTemplateId(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm">
-                <option value="">{ar ? "اختر قالباً" : "Choose a template"}</option>
+              <select value={form.templateId ?? ""} onChange={(e) => patch({ templateId: e.target.value || null })} className={input}>
+                <option value="">{ar ? "اختاري قالباً" : "Choose a template"}</option>
                 {templates.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
               </select>
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "الشريحة" : "Audience"}</span>
-              <select value={segmentId} onChange={(e) => setSegmentId(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm">
-                <option value="__all">{ar ? "كل العملاء" : "All customers"}</option>
+              <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "الموضوع" : "Subject"}</span>
+              <input value={form.subject} onChange={(e) => patch({ subject: e.target.value })} placeholder={tpl?.subject || ""} className={input} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "نص المعاينة (يظهر بعد الموضوع)" : "Preview text (shown after the subject)"}</span>
+              <input value={form.preheader} onChange={(e) => patch({ preheader: e.target.value })} placeholder={tpl?.preheader || ""} className={input} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "الجمهور" : "Audience"}</span>
+              <select value={form.segmentId ?? ""} onChange={(e) => patch({ segmentId: e.target.value || null })} className={input}>
+                <option value="">{ar ? "كل المشتركين" : "All subscribers"}</option>
                 {segments.map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}
               </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "كود الخصم ({{discount_code}})" : "Discount code ({{discount_code}})"}</span>
+              <input value={form.discountCode} onChange={(e) => patch({ discountCode: e.target.value.toUpperCase() })} placeholder="WELCOME10" className={input} dir="ltr" />
             </label>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-surface-page p-3">
-            <Badge className="bg-emerald-50 text-emerald-700">{num(emailable, ar ? "ar" : "en")} {ar ? "مستلم بالبريد" : "email recipients"}</Badge>
-            <span className="text-xs text-ink-soft">{ar ? `من ${num(recipients.length, "ar")} في الشريحة` : `of ${recipients.length} in this audience`}</span>
-            {templateId && (
-              <button onClick={() => setPreview(templateOf(templateId) ?? null)} className="btn-outline ms-auto h-8 px-3 text-xs">{ar ? "معاينة" : "Preview"}</button>
+            <Badge className="bg-emerald-50 text-emerald-700">
+              {count ? num(count.recipients, lang) : "…"} {ar ? "مستلم" : "recipients"}
+            </Badge>
+            {count && (
+              <span className="text-xs text-ink-soft">
+                {ar
+                  ? `من ${num(count.audience, lang)} في الجمهور · المستبعدون: بدون بريد أو ألغوا الاشتراك (${num(count.suppressed, lang)})`
+                  : `of ${count.audience} in the audience · left out: no email, or unsubscribed (${count.suppressed})`}
+              </span>
+            )}
+            {tpl && (
+              <button onClick={() => setPreview(tpl)} className="btn-outline ms-auto h-8 px-3 text-xs">{ar ? "معاينة" : "Preview"}</button>
             )}
           </div>
 
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <div className="flex items-center gap-2">
+              <input value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder={ar ? "بريدك لرسالة تجريبية" : "Your email, for a test"} className={input} dir="ltr" />
+              <button onClick={() => run("test")} disabled={busy || !testTo || !form.templateId || !senderReady} className="btn-outline h-9 shrink-0 px-3 text-xs">
+                {ar ? "إرسال تجربة" : "Send test"}
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} className={input} />
+              <button onClick={() => run("schedule")} disabled={busy || !senderReady} className="btn-outline h-9 shrink-0 px-3 text-xs">
+                {ar ? "جدولة" : "Schedule"}
+              </button>
+            </div>
+          </div>
+
+          {note && <p className={`mt-3 text-sm ${note.ok ? "text-emerald-700" : "text-rose-600"}`}>{note.text}</p>}
+
           <div className="mt-3 flex items-center justify-end gap-2">
-            <button onClick={() => send("draft")} className="btn-outline h-9 px-3 text-sm">{ar ? "حفظ كمسودة" : "Save draft"}</button>
-            <button
-              onClick={() => send("sent")}
-              disabled={!templateId || emailable === 0}
-              className="btn-primary h-9 gap-1.5 px-4 text-sm disabled:opacity-40"
-              title={emailable === 0 ? (ar ? "لا يوجد مستلمون بالبريد" : "No email recipients") : ""}
-            >
-              <IcSend className="h-4 w-4" /> {ar ? "إرسال" : "Send"}
+            <button onClick={() => run("draft")} disabled={busy} className="btn-outline h-9 px-3 text-sm">{ar ? "حفظ كمسودة" : "Save draft"}</button>
+            <button onClick={() => run("send")} disabled={busy || !senderReady || !form.templateId || !count?.recipients} className="btn-primary h-9 gap-1.5 px-4 text-sm disabled:opacity-40">
+              <IcSend className="h-4 w-4" /> {busy ? (ar ? "جارٍ…" : "Working…") : ar ? "إرسال الآن" : "Send now"}
             </button>
           </div>
-          <p className="mt-2 text-center text-[11px] text-ink-soft">
-            {ar
-              ? "الإرسال معطّل حتى تربط مزوّد بريد (Resend/SMTP). حتى ذلك الحين تُسجَّل الحملة كمُرسلة للتتبّع."
-              : "Sending is stubbed until an email provider (Resend/SMTP) is connected. Until then the campaign is recorded as sent for tracking."}
-          </p>
         </Card>
       )}
 
       <Card className="overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3">
           <h3 className="text-sm font-semibold text-ink">{ar ? "الحملات" : "Campaigns"}</h3>
-          {!creating && (
-            <button onClick={() => setCreating(true)} className="btn-primary h-9 px-3 text-sm">+ {ar ? "حملة جديدة" : "New campaign"}</button>
-          )}
+          <div className="flex items-center gap-2">
+            <button onClick={reload} className="btn-ghost h-9 px-2 text-xs text-ink-muted">{ar ? "تحديث" : "Refresh"}</button>
+            {!form && <button onClick={() => open()} className="btn-primary h-9 px-3 text-sm">+ {ar ? "حملة جديدة" : "New campaign"}</button>}
+          </div>
         </div>
-        {campaigns.length === 0 ? (
+        {!loaded ? (
+          <p className="py-12 text-center text-sm text-ink-soft">{ar ? "جارٍ التحميل…" : "Loading…"}</p>
+        ) : campaigns.length === 0 ? (
           <div className="flex flex-col items-center gap-3 py-16 text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-600"><IcInbox className="h-6 w-6" /></span>
             <div>
               <div className="font-semibold text-ink">{ar ? "لا توجد حملات بعد" : "No campaigns yet"}</div>
-              <p className="mt-1 text-sm text-ink-soft">{ar ? "أنشئ قالباً ثم أرسل حملتك الأولى." : "Create a template, then send your first campaign."}</p>
+              <p className="mt-1 text-sm text-ink-soft">{ar ? "اختاري قالباً وجمهوراً وأرسلي حملتك الأولى." : "Pick a template and an audience, and send your first campaign."}</p>
             </div>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-sm">
+            <table className="w-full min-w-[980px] text-sm">
               <thead>
                 <tr className="border-b border-line text-xs text-ink-soft">
-                  <th className="px-4 py-3 text-start font-medium">{ar ? "الحملة" : "Campaign"}</th>
-                  <th className="px-3 py-3 text-start font-medium">{ar ? "الشريحة" : "Audience"}</th>
-                  <th className="px-3 py-3 text-start font-medium">{ar ? "القالب" : "Template"}</th>
-                  <th className="px-3 py-3 text-start font-medium">{ar ? "مستلمون" : "Recipients"}</th>
-                  <th className="px-3 py-3 text-start font-medium">{ar ? "الحالة" : "Status"}</th>
+                  <th className="th text-start">{ar ? "الحملة" : "Campaign"}</th>
+                  <th className="th text-start">{ar ? "الحالة" : "Status"}</th>
+                  <th className="th text-start">{ar ? "الجمهور" : "Audience"}</th>
+                  <th className="th text-end">{ar ? "أُرسلت" : "Delivered"}</th>
+                  <th className="th text-end">{ar ? "فُتحت" : "Opened"}</th>
+                  <th className="th text-end">{ar ? "نُقرت" : "Clicked"}</th>
+                  <th className="th text-end">{ar ? "طلبات" : "Orders"}</th>
+                  <th className="th text-end">{ar ? "مبيعات" : "Sales"}</th>
+                  <th className="th"></th>
                 </tr>
               </thead>
               <tbody>
-                {pg.items.map((c) => (
-                  <tr key={c.id} className="border-b border-line last:border-0 hover:bg-surface-page">
-                    <td className="px-4 py-3">
-                      <div className="font-medium text-ink">{c.name}</div>
-                      <div className="truncate text-xs text-ink-soft">{c.subject}</div>
-                    </td>
-                    <td className="px-3 py-3 text-ink-muted">{segName(c.segmentId)}</td>
-                    <td className="px-3 py-3 text-ink-muted">{templateOf(c.templateId)?.name ?? "—"}</td>
-                    <td className="px-3 py-3 text-ink">{num(c.recipients, ar ? "ar" : "en")}</td>
-                    <td className="px-3 py-3">
-                      {c.status === "sent" ? (
-                        <Badge className="bg-emerald-50 text-emerald-700"><IcUp className="h-3 w-3" /> {ar ? "مُرسلة" : "Sent"}</Badge>
-                      ) : (
-                        <Badge className="bg-slate-100 text-slate-600">{ar ? "مسودة" : "Draft"}</Badge>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {pg.items.map((c) => {
+                  const s = c.stats;
+                  const st = STATUS[c.status] ?? STATUS.draft;
+                  return (
+                    <tr key={c.id} className="border-b border-line last:border-0 hover:bg-surface-page">
+                      <td className="td">
+                        <div className="max-w-[16rem] truncate font-medium text-ink">{c.name}</div>
+                        <div className="max-w-[16rem] truncate text-xs text-ink-soft">{c.subject}</div>
+                      </td>
+                      <td className="td">
+                        <Badge className={st.tone}>{st[ar ? "ar" : "en"]}</Badge>
+                        <div className="mt-0.5 text-[11px] text-ink-soft">
+                          {c.status === "scheduled" && c.scheduledAt
+                            ? new Date(c.scheduledAt).toLocaleString(ar ? "ar-EG" : "en-GB", { dateStyle: "medium", timeStyle: "short" })
+                            : c.status === "sending"
+                              ? `${num(s.delivered + s.failed, lang)} / ${num(s.recipients, lang)}`
+                              : c.sentAt
+                                ? new Date(c.sentAt).toLocaleDateString(ar ? "ar-EG" : "en-GB", { dateStyle: "medium" })
+                                : ""}
+                        </div>
+                        {c.lastError && (c.status === "failed" || c.status === "sending") && (
+                          <div className="max-w-[14rem] truncate text-[11px] text-rose-600" title={c.lastError}>{errText(c.lastError, ar)}</div>
+                        )}
+                      </td>
+                      <td className="td text-ink-muted">{segName(c.segmentId)}</td>
+                      <td className="td text-end text-ink">
+                        {num(s.delivered, lang)}
+                        {s.failed > 0 && <span className="ms-1 text-[11px] text-rose-600">({num(s.failed, lang)} {ar ? "فشل" : "failed"})</span>}
+                      </td>
+                      <td className="td text-end">{pct(s.opened, s.delivered)}</td>
+                      <td className="td text-end">{pct(s.clicked, s.delivered)}</td>
+                      <td className="td text-end">{num(s.orders, lang)}</td>
+                      <td className="td text-end font-medium text-ink">{egp(s.sales, lang)}</td>
+                      <td className="td text-end">
+                        {(c.status === "draft" || c.status === "failed" || c.status === "cancelled") && (
+                          <button onClick={() => open(c)} className="btn-outline h-8 px-2 text-xs">{ar ? "تعديل" : "Edit"}</button>
+                        )}
+                        {(c.status === "scheduled" || c.status === "sending") && (
+                          <button onClick={() => cancel(c.id)} className="btn-outline h-8 px-2 text-xs">{ar ? "إيقاف" : "Stop"}</button>
+                        )}
+                        {(c.status === "draft" || c.status === "cancelled" || c.status === "failed") && (
+                          <button onClick={() => remove(c.id)} className="btn-ghost h-8 w-8 p-0 text-rose-500" aria-label="Delete"><IcX className="h-3.5 w-3.5" /></button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
-
+        <div className="border-t border-line px-4 py-2 text-[11px] text-ink-soft">
+          {ar
+            ? `«فُتحت» تُحسب عند تحميل الصور أو النقر. «الطلبات والمبيعات» = طلبات من نقروا على الرسالة خلال ${days} أيام من النقر (آخر نقرة).`
+            : `Opens count when images load or a link is clicked. Orders & sales = orders by people who clicked, within ${days} days of their last click.`}
+        </div>
         <Pagination {...pg} />
       </Card>
 
@@ -569,10 +771,194 @@ function CampaignsTab({ ar, audience }: { ar: boolean; audience: AudienceCustome
               <span className="text-sm font-semibold text-ink">{preview.name}</span>
               <button onClick={() => setPreview(null)} className="btn-ghost h-8 w-8 p-0"><IcX className="h-4 w-4" /></button>
             </div>
-            <iframe title="preview" srcDoc={renderEmailHtml(preview, SAMPLE_CONTEXT)} className="flex-1 border-0 bg-white" />
+            <iframe
+              title="preview"
+              srcDoc={renderEmailHtml(preview, { ...SAMPLE_CONTEXT, discount_code: form?.discountCode || SAMPLE_CONTEXT.discount_code })}
+              className="flex-1 border-0 bg-white"
+            />
           </div>
         </div>
       )}
     </>
+  );
+}
+
+function toLocalInput(iso: string): string {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// ---- Sender (the store's mailbox) -------------------------------------------
+const PRESETS = [
+  { id: "outlook", label: "Outlook / Microsoft 365", host: "smtp.office365.com", port: 587 },
+  { id: "gmail", label: "Gmail / Google Workspace", host: "smtp.gmail.com", port: 587 },
+  { id: "hostinger", label: "Hostinger email", host: "smtp.hostinger.com", port: 465 },
+  { id: "zoho", label: "Zoho Mail", host: "smtp.zoho.com", port: 587 },
+  { id: "other", label: "Other (SMTP)", host: "", port: 587 },
+];
+
+function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | null; onSaved: () => void }) {
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState(587);
+  const [user, setUser] = useState("");
+  const [pass, setPass] = useState("");
+  const [fromEmail, setFromEmail] = useState("");
+  const [fromName, setFromName] = useState("");
+  const [testTo, setTestTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!sender) return;
+    setHost(sender.host);
+    setPort(sender.port);
+    setUser(sender.user);
+    setFromEmail(sender.fromEmail);
+    setFromName(sender.fromName);
+  }, [sender]);
+
+  const preset = PRESETS.find((p) => p.host === host)?.id ?? "other";
+  const input = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600";
+
+  async function save() {
+    setBusy(true);
+    setNote(null);
+    const r = await saveSenderAction({ host, port, user, pass, fromEmail: fromEmail || user, fromName });
+    setBusy(false);
+    if (!r.ok) return setNote({ ok: false, text: r.error });
+    setPass("");
+    setNote({ ok: true, text: ar ? "تم الحفظ. أرسلي رسالة تجريبية للتأكد." : "Saved. Send a test to make sure it works." });
+    onSaved();
+  }
+  async function test() {
+    setBusy(true);
+    setNote(null);
+    const r = await testSenderAction(testTo);
+    setBusy(false);
+    setNote(r.ok ? { ok: true, text: ar ? `وصلت؟ أُرسلت إلى ${testTo}` : `Sent to ${testTo} — check the inbox (and spam).` } : { ok: false, text: errText(r.error, ar) });
+  }
+
+  return (
+    <Card className="p-4">
+      <div className="mb-1 flex items-center gap-2">
+        <h3 className="text-sm font-semibold text-ink">{ar ? "بريد الإرسال" : "Sending mailbox"}</h3>
+        {sender?.configured ? (
+          <Badge className="bg-emerald-50 text-emerald-700">{ar ? "متصل" : "Connected"}</Badge>
+        ) : (
+          <Badge className="bg-amber-50 text-amber-700">{ar ? "غير متصل" : "Not connected"}</Badge>
+        )}
+      </div>
+      <p className="mb-4 text-xs leading-relaxed text-ink-soft">
+        {ar
+          ? "الرسائل تُرسل من بريد المتجر نفسه. لـ Gmail أو Outlook مع التحقق بخطوتين استخدمي «كلمة مرور التطبيق» وليس كلمة مرور الحساب."
+          : "Emails go out from the store's own mailbox. For Gmail, or Outlook with two-step sign-in, use an app password, not the account password."}
+      </p>
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="block md:col-span-2">
+          <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "مزوّد البريد" : "Email provider"}</span>
+          <select
+            value={preset}
+            onChange={(e) => {
+              const p = PRESETS.find((x) => x.id === e.target.value)!;
+              setHost(p.host);
+              setPort(p.port);
+            }}
+            className={input}
+          >
+            {PRESETS.map((p) => (<option key={p.id} value={p.id}>{p.label}</option>))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-ink-muted">SMTP host</span>
+          <input value={host} onChange={(e) => setHost(e.target.value.trim())} className={input} dir="ltr" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-ink-muted">Port</span>
+          <select value={port} onChange={(e) => setPort(Number(e.target.value))} className={input}>
+            <option value={587}>587 (STARTTLS)</option>
+            <option value={465}>465 (SSL)</option>
+            <option value={2525}>2525</option>
+            <option value={25}>25</option>
+          </select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "البريد (اسم المستخدم)" : "Email address (username)"}</span>
+          <input value={user} onChange={(e) => setUser(e.target.value.trim())} placeholder="hello@yourstore.com" className={input} dir="ltr" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "كلمة المرور" : "Password"}</span>
+          <input
+            type="password"
+            value={pass}
+            onChange={(e) => setPass(e.target.value)}
+            placeholder={sender?.hasPassword ? (ar ? "محفوظة — اتركيها فارغة للإبقاء عليها" : "Saved — leave empty to keep it") : ""}
+            className={input}
+            autoComplete="new-password"
+            dir="ltr"
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "اسم المُرسِل" : "Sender name"}</span>
+          <input value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="BeautyBar" className={input} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "بريد المُرسِل (إن كان مختلفاً)" : "From address (if different)"}</span>
+          <input value={fromEmail} onChange={(e) => setFromEmail(e.target.value.trim())} placeholder={user || "hello@yourstore.com"} className={input} dir="ltr" />
+        </label>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button onClick={save} disabled={busy || !host || !user} className="btn-primary h-9 px-4 text-sm">{ar ? "حفظ" : "Save"}</button>
+        <div className="ms-auto flex items-center gap-2">
+          <input value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder={ar ? "أرسلي تجربة إلى…" : "Send a test to…"} className={`${input} w-56`} dir="ltr" />
+          <button onClick={test} disabled={busy || !testTo || !sender?.configured} className="btn-outline h-9 px-3 text-sm">{ar ? "اختبار" : "Test"}</button>
+        </div>
+      </div>
+      {note && <p className={`mt-3 text-sm ${note.ok ? "text-emerald-700" : "text-rose-600"}`} dir="auto">{note.text}</p>}
+      <div className="mt-4 rounded-xl bg-surface-page p-3 text-xs leading-relaxed text-ink-muted">
+        {ar
+          ? "كل رسالة تسويقية فيها رابط إلغاء اشتراك، وزر «إلغاء الاشتراك» الذي تعرضه Gmail وOutlook. من يلغي الاشتراك أو يرتد بريده لا تصله أي حملة بعدها. الإرسال بمعدل ٣٠ رسالة في الدقيقة لحماية سمعة البريد."
+          : "Every marketing email carries an unsubscribe link and the one-click Unsubscribe that Gmail and Outlook show. Anyone who unsubscribes, or whose address bounces, gets no further campaigns. Sending runs at 30 emails a minute to protect the mailbox's reputation."}
+      </div>
+    </Card>
+  );
+}
+
+function UnsubscribedCard({ ar }: { ar: boolean }) {
+  const [rows, setRows] = useState<{ email: string; reason: string; at: string }[] | null>(null);
+  const load = useCallback(() => {
+    suppressionsAction().then((r) => setRows(r.ok ? r.data : []));
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  if (!rows || rows.length === 0) return null;
+  return (
+    <Card className="mt-4 overflow-hidden">
+      <div className="border-b border-line px-4 py-3 text-sm font-semibold text-ink">
+        {ar ? "لا تُرسل لهم حملات" : "Not sent marketing email"} <span className="text-xs font-normal text-ink-soft">({rows.length})</span>
+      </div>
+      <ul className="max-h-72 divide-y divide-line overflow-auto">
+        {rows.map((r) => (
+          <li key={r.email} className="flex items-center gap-3 px-4 py-2 text-sm">
+            <span className="min-w-0 flex-1 truncate text-ink" dir="ltr">{r.email}</span>
+            <Badge className="bg-slate-100 text-slate-600">
+              {r.reason === "unsubscribed" ? (ar ? "ألغى الاشتراك" : "Unsubscribed") : r.reason === "bounced" ? (ar ? "بريد مرتد" : "Bounced") : r.reason}
+            </Badge>
+            {r.reason !== "unsubscribed" && (
+              <button
+                onClick={async () => {
+                  await resubscribeAction(r.email);
+                  load();
+                }}
+                className="btn-ghost h-7 px-2 text-xs text-brand-600"
+              >
+                {ar ? "إعادة" : "Restore"}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
