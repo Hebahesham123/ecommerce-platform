@@ -246,7 +246,9 @@ function buildProduct(rows: Row[], handle: string, mount: string): ProductDrop {
     variants.length === 1 && variants[0].title === "Default Title";
 
   const first = rows[0];
-  const description = String(rows.find((r) => str(r.description))?.description ?? "");
+  const description = descriptionHtml(String(rows.find((r) => str(r.description))?.description ?? ""));
+  // The product's search snippet (0084); empty means its own title/description.
+  const seoOf = (rows.find((r) => r.products)?.products ?? null) as Record<string, unknown> | null;
   // Product-level facts, as in Shopify: the first variant that has one. Some
   // products carry the vendor or type on one variant and a blank on another,
   // and reading only the first variant dropped them out of their collections.
@@ -264,6 +266,8 @@ function buildProduct(rows: Row[], handle: string, mount: string): ProductDrop {
     url,
     description,
     content: description,
+    seo_title: str(seoOf?.seo_title) ?? "",
+    seo_description: str(seoOf?.seo_description) ?? "",
     published_at: String(first.created_at ?? ""),
     created_at: String(first.created_at ?? ""),
     updated_at: String(first.updated_at ?? ""),
@@ -490,6 +494,49 @@ function membersOf(def: CollectionDef, products: ProductDrop[]): ProductDrop[] {
 /** The dashboard's theme preview, which only the dashboard login can open. */
 export function isPreviewMount(mount: string): boolean {
   return mount.startsWith("/online-store/themes/");
+}
+
+/**
+ * A plain-text description as HTML. Every description in the store is plain
+ * text, and a theme prints it as HTML, which runs paragraphs and "•" lists
+ * together into one block. Text that already holds tags is left alone.
+ */
+export function descriptionHtml(text: string): string {
+  const t = text.trim();
+  if (!t || /<[a-z][\s\S]*>/i.test(t) || !t.includes("\n")) return t;
+  const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return t
+    .split(/\n\s*\n/)
+    .map((block) => {
+      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+      const bullets = lines.filter((l) => /^[•\-*]\s+/.test(l));
+      if (bullets.length && bullets.length === lines.length)
+        return "<ul>" + lines.map((l) => "<li>" + esc(l.replace(/^[•\-*]\s+/, "")) + "</li>").join("") + "</ul>";
+      const out: string[] = [];
+      let list: string[] = [];
+      const flush = () => {
+        if (list.length) out.push("<ul>" + list.map((l) => "<li>" + esc(l) + "</li>").join("") + "</ul>");
+        list = [];
+      };
+      const para: string[] = [];
+      const flushPara = () => {
+        if (para.length) out.push("<p>" + para.map(esc).join("<br>") + "</p>");
+        para.length = 0;
+      };
+      for (const l of lines) {
+        if (/^[•\-*]\s+/.test(l)) {
+          flushPara();
+          list.push(l.replace(/^[•\-*]\s+/, ""));
+        } else {
+          flush();
+          para.push(l);
+        }
+      }
+      flushPara();
+      flush();
+      return out.join("");
+    })
+    .join("");
 }
 
 export function buildCatalog(
@@ -794,7 +841,7 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     const COLUMNS =
       "id,product_name,variant_title,sku,barcode,category,vendor,product_type," +
       "tags,price,compare_at_price,status,tracked,image_url,created_at," +
-      "updated_at,product_id,products(handle,title)," +
+      "updated_at,product_id,products(handle,title,seo_title,seo_description)," +
       "inventory_levels(on_hand,committed,incoming)";
 
     const { count } = await supabase
@@ -968,7 +1015,7 @@ async function fetchProductDetail(product: ProductDrop): Promise<ProductDetail> 
     const rows = (data ?? []) as Row[];
     if (!rows.length) return empty;
 
-    const description = String(rows.find((r) => str(r.description))?.description ?? "");
+    const description = descriptionHtml(String(rows.find((r) => str(r.description))?.description ?? ""));
     const gallery = imagesOf(rows);
     const title = String(product.title);
 

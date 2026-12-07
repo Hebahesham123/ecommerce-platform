@@ -940,6 +940,7 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
 
     // Description: the most specific source available, HTML-stripped + truncated.
     const descSource =
+      (product && String(product.seo_description ?? "")) ||
       (product && String(product.description ?? "")) ||
       (collection && String(collection.description ?? "")) ||
       String(shop.description ?? "") ||

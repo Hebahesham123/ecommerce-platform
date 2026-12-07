@@ -3,7 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { aiEnabled, readAiConfig, invalidateAi } from "@/lib/ai";
-import { generateSeoMeta, generateCopy, type ContentKind } from "@/lib/ai-content";
+import {
+  generateSeoMeta,
+  generateCopy,
+  generateProductCopy,
+  type ContentKind,
+  type ProductCopy,
+  type ProductCopyInput,
+} from "@/lib/ai-content";
 import { DEFAULT_AI, normalizeAi, type AiConfig, type AiProvider } from "@/lib/ai-types";
 import { requireAdmin } from "@/lib/admin-guard";
 
@@ -76,4 +83,25 @@ export async function saveAiSettings(cfg: AiConfig): Promise<AiActionResult> {
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
+}
+
+/**
+ * A product's description, SEO title and meta description in one go, from
+ * everything the product form holds - name, brand, type, category, tags,
+ * price, options and photos. The store's name comes from Settings.
+ */
+export async function aiProductCopy(input: Omit<ProductCopyInput, "storeName">): Promise<ProductCopy | null> {
+  await requireAdmin();
+  let storeName = "";
+  try {
+    if (isSupabaseConfigured()) {
+      const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
+      const all = (data?.data ?? {}) as Record<string, unknown>;
+      const general = (all.general ?? {}) as Record<string, unknown>;
+      storeName = String(general.store_name ?? all.store_name ?? "");
+    }
+  } catch {
+    /* the copy is fine without the store's name */
+  }
+  return generateProductCopy({ ...input, storeName });
 }
