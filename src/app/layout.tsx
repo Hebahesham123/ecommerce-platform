@@ -3,7 +3,7 @@ import localFont from "next/font/local";
 import "./globals.css";
 import { cookies } from "next/headers";
 import { LangProvider, type Lang } from "@/lib/i18n";
-import { getPixelSnippet } from "@/lib/meta-pixel";
+import { getDomainVerificationCode, getPixelSnippet } from "@/lib/meta-pixel";
 import { getGa4Snippet, getGscMeta } from "@/lib/ga4";
 
 // Tajawal, from files in this repository rather than from Google.
@@ -89,7 +89,7 @@ export default async function RootLayout({
 
   // Whichever pixel the merchant configured, or nothing at all. Hardcoding an
   // id here meant a store that pasted its own still fired someone else's.
-  const pixel = await getPixelSnippet();
+  const [pixel, fbDomain] = await Promise.all([getPixelSnippet(), getDomainVerificationCode()]);
 
   // Google Analytics 4 + Search Console, configured in Analytics → Website.
   // Read and injected exactly like the pixel — the merchant's own, or nothing.
@@ -103,6 +103,8 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <head>
+        {/* Meta domain verification (Channels -> Meta), so the business owns this domain in Meta. */}
+        {fbDomain && <meta name="facebook-domain-verification" content={fbDomain} />}
         {/* Apply the theme before paint to avoid a flash. Light is the default
             everywhere; dark is applied only when the merchant asked for it. */}
         <script

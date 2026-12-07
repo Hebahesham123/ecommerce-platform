@@ -17,6 +17,7 @@ import { payName, payNote, type PaymentMethod } from "@/lib/payments";
 import { normalizePhone } from "@/lib/phone";
 import { track } from "@/lib/shopper-client";
 import { STOREFRONT_HOME } from "@/lib/storefront";
+import { metaTrack, metaContents } from "@/lib/meta-client";
 
 
 const GOVERNORATES = [
@@ -210,6 +211,7 @@ export default function CheckoutClient({
     if (!hydrated || reachedTill.current || !items.length) return;
     reachedTill.current = true;
     track("checkout_start", { value: subtotal, quantity: items.reduce((n, i) => n + i.quantity, 0) });
+    metaTrack("InitiateCheckout", metaContents(items.map((i) => ({ sku: i.sku, itemId: i.itemId, price: i.price, quantity: i.quantity }))));
   }, [hydrated, items, subtotal]);
 
   // Keep checkout static on mobile: no pinch-zoom, and no iOS auto-zoom when a
@@ -626,6 +628,11 @@ export default function CheckoutClient({
   async function placeOrderNow(): Promise<boolean> {
     setErr(null);
     setPlacing(true);
+    metaTrack("AddPaymentInfo", {
+      ...metaContents(items.map((i) => ({ sku: i.sku, itemId: i.itemId, price: i.price, quantity: i.quantity }))),
+      value: total,
+      ...(method ? { content_category: String(method) } : {}),
+    });
     const res = await placeOrder({
       customerName: `${firstName} ${lastName}`.trim() || firstName,
       phone,

@@ -1,6 +1,6 @@
 import "server-only";
-import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { pixelBaseCode } from "@/lib/meta";
+import { getMetaConfig, invalidateMetaConfig } from "@/lib/meta-config";
 
 /**
  * The one place that decides which Meta Pixel this store fires.
@@ -10,36 +10,35 @@ import { pixelBaseCode } from "@/lib/meta";
  * own id into the dashboard would still have someone else's pixel firing on
  * every /store page — which makes "just paste your id" a lie.
  *
- * Looked up on the hot path of every page, so it is cached in memory with a
- * short self-healing TTL plus an explicit invalidation from the admin save.
+ * Read through lib/meta-config (cached a minute, dropped when the dashboard
+ * saves), so switching Meta accounts takes effect on the next page view.
  */
 
-const TTL_MS = 60_000;
-let cache: { at: number; snippet: string } | null = null;
-
-/** Forget the cached snippet (call after the pixel is changed). */
+/** Forget the cached settings (call after the pixel or tokens change). */
 export function invalidatePixelSnippet(): void {
-  cache = null;
+  invalidateMetaConfig();
 }
 
 /** The <script> block to inject, or "" when no pixel is configured or enabled. */
 export async function getPixelSnippet(): Promise<string> {
-  if (cache && Date.now() - cache.at < TTL_MS) return cache.snippet;
-
-  let snippet = "";
-  if (isSupabaseConfigured()) {
-    try {
-      const { data } = await getServerSupabase()
-        .from("meta_connection")
-        .select("pixel_id, pixel_enabled")
-        .eq("id", "default")
-        .maybeSingle();
-      if (data?.pixel_enabled && data?.pixel_id) snippet = pixelBaseCode(String(data.pixel_id));
-    } catch {
-      /* no pixel configured, or the table is unreachable */
-    }
+  try {
+    const cfg = await getMetaConfig();
+    if (!cfg.pixelEnabled || !/^\d{8,20}$/.test(cfg.pixelId)) return "";
+    return pixelBaseCode(cfg.pixelId, { capi: cfg.capiEnabled });
+  } catch {
+    return "";
   }
+}
 
-  cache = { at: Date.now(), snippet };
-  return snippet;
+/**
+ * Meta's domain verification tag (Business settings -> Brand safety ->
+ * Domains -> "Meta-tag"). Belongs in <head>; "" when not set.
+ */
+export async function getDomainVerificationCode(): Promise<string> {
+  try {
+    const code = (await getMetaConfig()).domainVerification;
+    return /^[a-z0-9]{10,64}$/i.test(code) ? code : "";
+  } catch {
+    return "";
+  }
 }

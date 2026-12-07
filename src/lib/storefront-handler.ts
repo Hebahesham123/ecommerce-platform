@@ -2,6 +2,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
+import { sendServerEvent } from "@/lib/meta-events";
+import { publicSiteUrl } from "@/lib/meta-config";
 import {
   renderStorefront,
   getStorefrontCatalog,
@@ -1138,6 +1140,28 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
 function recordAdds(req: Request, catalog: Catalog, adds: { id: string; quantity: number }[]): void {
   const m = (req.headers.get("cookie") ?? "").match(/(?:^|;\s*)bb_vid=([^;]+)/);
   const visitorId = m ? decodeURIComponent(m[1]).slice(0, 80) : "";
+  // Meta: AddToCart, by SKU, sent from here because this is the one place that
+  // sees every add on the theme shop (forms and AJAX alike).
+  for (const a of adds) {
+    const hit = catalog.variantById.get(a.id);
+    if (!hit) continue;
+    const sku = String(hit.variant.sku ?? "").trim() || String(hit.variant.id ?? a.id);
+    const price = Number(hit.variant.price) / 100;
+    void sendServerEvent({
+      name: "AddToCart",
+      eventId: `atc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      headers: req.headers,
+      sourceUrl: req.headers.get("referer") || `${publicSiteUrl()}/shop${String(hit.product.url ?? "")}`,
+      customData: {
+        content_type: "product",
+        content_ids: [sku],
+        content_name: String(hit.product.title ?? ""),
+        contents: [{ id: sku, quantity: a.quantity, item_price: price }],
+        value: Math.round(price * a.quantity * 100) / 100,
+        currency: "EGP",
+      },
+    });
+  }
   if (!visitorId) return;
   for (const a of adds) {
     const hit = catalog.variantById.get(a.id);

@@ -17,6 +17,7 @@ import {
   type MetaEventLog,
 } from "./actions";
 import { type Channel } from "@/lib/channel";
+import { MetaSetupPanel } from "./setup-panel";
 
 /**
  * Connecting Meta is two values pasted from Events Manager. The page is shaped
@@ -237,6 +238,9 @@ export default function MetaPage() {
           {banner.msg}
         </Card>
       )}
+
+      {/* ---- The Meta business: links, ids, token, and the full check ---- */}
+      <MetaSetupPanel ar={ar} onChanged={() => reload()} />
 
       {/* ---- Which surface am I setting up? ---- */}
       <div className="mb-4 flex rounded-xl border border-line bg-surface-page p-1">

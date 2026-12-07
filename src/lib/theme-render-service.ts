@@ -11,7 +11,8 @@ import {
 } from "@/lib/storefront-data";
 import { aiRankSearch } from "@/lib/ai-search";
 import { buildPricedCart, type CartLine } from "@/lib/storefront-cart";
-import { getPixelSnippet, invalidatePixelSnippet } from "@/lib/meta-pixel";
+import { getDomainVerificationCode, getPixelSnippet, invalidatePixelSnippet } from "@/lib/meta-pixel";
+import { pixelEventScript } from "@/lib/meta";
 import { getGa4Snippet, getGscMeta } from "@/lib/ga4";
 
 // Re-exported so the admin actions keep one obvious place to call.
@@ -470,13 +471,14 @@ export async function renderStorefront(
     return errorPage(msg);
   }
 
-  const pixel = await getPixelSnippet();
+  const [pixel, fbDomain] = await Promise.all([getPixelSnippet(), getDomainVerificationCode()]);
   // Google Analytics 4 + Search Console verification sit in the storefront
   // <head> right beside the pixel — all three are the merchant's own, read from
   // Analytics → Website. The GSC <meta> has to be in <head> to be found, which
   // is exactly where injectHead puts it.
   const [ga4, gscMeta] = await Promise.all([getGa4Snippet(), getGscMeta()]);
-  const headSnippet = `${gscMeta}${pixel}${ga4}`;
+  const fbVerify = fbDomain ? `<meta name="facebook-domain-verification" content="${fbDomain}" />` : "";
+  const headSnippet = `${gscMeta}${fbVerify}${pixel}${ga4}`;
 
   // ---- Static (plain HTML) themes: serve files as uploaded -----------------
   if (bundle.kind === "static") {
@@ -650,7 +652,9 @@ export async function renderStorefront(
       collectLinks: req.collectLinks,
       inspect: req.inspect,
     });
-    return { status, html: injectHead(html, headSnippet) };
+    // A product page tells Meta which product was viewed, by SKU (the catalog's id).
+    const viewed = pixel && route.type === "product" ? productViewEvent(route) : "";
+    return { status, html: injectHead(html, headSnippet + viewed) };
   } catch (e) {
     return errorPage(`Render error: ${(e as Error).message}`);
   }
@@ -659,4 +663,26 @@ export async function renderStorefront(
 /** Cart JSON endpoints need the catalog without rendering a page. */
 export async function getStorefrontCatalog(mount: string) {
   return getCatalog(mount.replace(/\/$/, ""));
+}
+
+/** ViewContent for a theme product page: the variant on screen, its SKU and price. */
+function productViewEvent(route: RenderRoute): string {
+  try {
+    const r = route as unknown as { product?: Record<string, unknown>; variant?: Record<string, unknown> | null };
+    const p = r.product;
+    if (!p) return "";
+    const v = (r.variant ?? (p.selected_or_first_available_variant as Record<string, unknown> | null) ?? null) as Record<string, unknown> | null;
+    const sku = String(v?.sku ?? "").trim();
+    const price = Number(v?.price ?? p.price ?? 0) / 100;
+    return pixelEventScript("ViewContent", {
+      content_type: "product",
+      content_ids: [sku || String(v?.id ?? p.handle ?? "")],
+      content_name: String(p.title ?? ""),
+      content_category: String(p.type ?? ""),
+      value: Math.round(price * 100) / 100,
+      currency: "EGP",
+    });
+  } catch {
+    return "";
+  }
 }
