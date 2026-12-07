@@ -16,8 +16,9 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.EMAIL_DISPATCHER === "off") return;
-  const { randomBytes } = await import("crypto");
-  const key = randomBytes(24).toString("hex");
+  // Web Crypto: this file is also compiled for the edge runtime, which has no "crypto" module.
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(24));
+  const key = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   process.env.EMAIL_DISPATCH_KEY = key;
   const port = process.env.PORT || "3000";
   const tick = () => {
