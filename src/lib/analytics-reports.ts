@@ -82,15 +82,32 @@ function cleanSlices(rows: unknown): Slice[] {
   });
 }
 
-/** This period and the one of the same length just before it, for the deltas. */
-export async function getOverview(from: string, to: string, channel: ReportChannel): Promise<Result<{ now: Overview; before: Overview }>> {
+export type Compare = "period" | "year";
+
+/**
+ * This period and the one it is compared with, for the deltas and the dashed
+ * line: the period of the same length just before it, or the same dates a
+ * year earlier - Shopify's two comparisons.
+ */
+export async function getOverview(
+  from: string,
+  to: string,
+  channel: ReportChannel,
+  compare: Compare = "period",
+): Promise<Result<{ now: Overview; before: Overview }>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const span = new Date(to).getTime() - new Date(from).getTime();
-  const prevFrom = new Date(new Date(from).getTime() - span).toISOString();
+  const yearBack = (iso: string) => {
+    const d = new Date(iso);
+    d.setFullYear(d.getFullYear() - 1);
+    return d.toISOString();
+  };
+  const prevFrom = compare === "year" ? yearBack(from) : new Date(new Date(from).getTime() - span).toISOString();
+  const prevTo = compare === "year" ? yearBack(to) : from;
   try {
     const [now, before] = await Promise.all([
       rpc<Record<string, unknown>>("analytics_overview", { p_from: from, p_to: to, p_channel: channel }),
-      rpc<Record<string, unknown>>("analytics_overview", { p_from: prevFrom, p_to: from, p_channel: channel }),
+      rpc<Record<string, unknown>>("analytics_overview", { p_from: prevFrom, p_to: prevTo, p_channel: channel }),
     ]);
     const shape = (o: Record<string, unknown>): Overview => {
       const n = numbers(o) as Record<string, unknown>;
@@ -397,6 +414,136 @@ export async function getSellThrough(from: string, to: string, channel: ReportCh
         };
       }),
     };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "failed");
+  }
+}
+
+// ---- Insights ------------------------------------------------------------------
+/**
+ * Shopify-style insights: what has been moving, week by week, over the last
+ * four complete weeks - sales from new and from returning customers, add-to-
+ * cart sessions, completed checkouts, sessions, and fulfillments to the
+ * busiest governorate. Each carries its four weekly values, how many weeks in
+ * a row it has moved the same way, and the store's overall sales change over
+ * the same weeks for comparison. The page words and orders them.
+ */
+export type Insight = {
+  key: string;
+  en: string;
+  ar: string;
+  unit: "money" | "count";
+  weeks: number[];
+  /** Positive: up this many weeks in a row; negative: down. 0 when flat. */
+  streak: number;
+  change: number;
+  changePct: number | null;
+  /** Total sales change over the same four weeks, for "versus N% overall". */
+  overallPct: number | null;
+};
+
+export async function getInsights(): Promise<Result<{ weeks: { from: string; to: string }[]; items: Insight[] }>> {
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const DAY = 86_400_000;
+    const end = new Date();
+    end.setUTCHours(0, 0, 0, 0);
+    const weeks = [3, 2, 1, 0].map((i) => ({
+      from: new Date(end.getTime() - (i + 1) * 7 * DAY).toISOString(),
+      to: new Date(end.getTime() - i * 7 * DAY).toISOString(),
+    }));
+    const ov = await Promise.all(
+      weeks.map((w) => rpc<Record<string, unknown>>("analytics_overview", { p_from: w.from, p_to: w.to, p_channel: "all" })),
+    );
+    const n = (o: Record<string, unknown>, k: string) => Number(o[k]) || 0;
+
+    // Orders of the four weeks, and each customer's first order ever.
+    const supabase = getServerSupabase();
+    const { data: orders } = await supabase
+      .from("store_orders")
+      .select("created_at,total,phone,governorate,fulfillment_status,cancelled_at,lifecycle")
+      .gte("created_at", weeks[0].from)
+      .lt("created_at", weeks[3].to)
+      .limit(20000);
+    const kept = ((orders ?? []) as Record<string, unknown>[]).filter(
+      (o) => !o.cancelled_at && !/cancel|void/i.test(String(o.lifecycle ?? "")),
+    );
+    const phones = [...new Set(kept.map((o) => String(o.phone ?? "")).filter(Boolean))];
+    const firstOrder = new Map<string, string>();
+    for (let i = 0; i < phones.length; i += 300) {
+      const { data } = await supabase
+        .from("store_orders")
+        .select("phone,created_at")
+        .in("phone", phones.slice(i, i + 300))
+        .order("created_at", { ascending: true });
+      for (const r of (data ?? []) as Record<string, unknown>[]) {
+        const p = String(r.phone ?? "");
+        if (p && !firstOrder.has(p)) firstOrder.set(p, String(r.created_at));
+      }
+    }
+    const weekOf = (iso: string) => weeks.findIndex((w) => iso >= w.from && iso < w.to);
+    const newSales = [0, 0, 0, 0];
+    const returningSales = [0, 0, 0, 0];
+    const govCount = new Map<string, number[]>();
+    for (const o of kept) {
+      const created = new Date(String(o.created_at)).toISOString();
+      const w = weekOf(created);
+      if (w < 0) continue;
+      const total = Number(o.total) || 0;
+      const p = String(o.phone ?? "");
+      const first = firstOrder.get(p);
+      const isNew = !p || !first || new Date(first).toISOString() >= weeks[w].from;
+      (isNew ? newSales : returningSales)[w] += total;
+      if (String(o.fulfillment_status ?? "") === "fulfilled") {
+        const g = String(o.governorate ?? "").trim();
+        if (g) {
+          const arr = govCount.get(g) ?? [0, 0, 0, 0];
+          arr[w] += 1;
+          govCount.set(g, arr);
+        }
+      }
+    }
+    const sum = (v: number[]) => v.reduce((s, x) => s + x, 0);
+    const topGov = [...govCount.entries()].sort((a, b) => sum(b[1]) - sum(a[1]))[0];
+
+    const salesWeeks = ov.map((o) => n(o, "sales"));
+    const pctOf = (a: number, b: number) => (a > 0 ? Math.round(((b - a) / a) * 1000) / 10 : null);
+    const overallPct = pctOf(salesWeeks[0], salesWeeks[3]);
+    const streakOf = (v: number[]) => {
+      let st = 0;
+      for (let i = v.length - 1; i > 0; i--) {
+        const d = v[i] - v[i - 1];
+        if (d === 0) break;
+        if (st === 0) st = d > 0 ? 1 : -1;
+        else if (d > 0 !== st > 0) break;
+        else st += st > 0 ? 1 : -1;
+      }
+      return st;
+    };
+    const make = (key: string, en: string, ar: string, unit: Insight["unit"], v: number[]): Insight => ({
+      key,
+      en,
+      ar,
+      unit,
+      weeks: v.map((x) => Math.round(x * 100) / 100),
+      streak: streakOf(v),
+      change: Math.round((v[3] - v[0]) * 100) / 100,
+      changePct: pctOf(v[0], v[3]),
+      overallPct,
+    });
+    const items: Insight[] = [
+      make("new_sales", "Sales from new customers", "المبيعات من عملاء جدد", "money", newSales),
+      make("returning_sales", "Sales from returning customers", "المبيعات من عملاء عائدين", "money", returningSales),
+      make("carts", "Add-to-cart sessions", "زيارات أضافت للسلة", "count", ov.map((o) => n(o, "addedToCart"))),
+      make("checkouts", "Completed checkouts", "طلبات مكتملة", "count", ov.map((o) => n(o, "converted") || n(o, "orders"))),
+      make("sessions", "Sessions", "الزيارات", "count", ov.map((o) => n(o, "sessions"))),
+      make("total_sales", "Total sales", "إجمالي المبيعات", "money", salesWeeks),
+    ];
+    if (topGov) items.push(make("fulfil", "Fulfillments to " + topGov[0], "طلبات مشحونة إلى " + topGov[0], "count", topGov[1]));
+    // The ones that have kept moving, or moved most, first.
+    const weight = (i: Insight) => Math.abs(i.streak) * 20 + Math.min(Math.abs(i.changePct ?? 0), 200);
+    items.sort((a, b) => weight(b) - weight(a));
+    return { ok: true, data: { weeks, items } };
   } catch (e) {
     return fail(e instanceof Error ? e.message : "failed");
   }

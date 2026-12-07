@@ -7,7 +7,11 @@ import { PageHeader } from "@/components/page-header";
 import { KpiCard, Panel, ChartFrame, chartAxis } from "@/components/analytics-ui";
 import { CHART, useIsDark } from "@/lib/chart-theme";
 import type { Breakdowns, ClickRow, CohortRow, Live, Overview, PageTimeRow, ProductRow, SearchRow, SellThroughRow, Slice } from "@/lib/analytics-reports";
-import { breakdownsAction, clicksAction, cohortsAction, liveAction, overviewAction, pageTimeAction, productsAction, searchesAction, sellThroughAction } from "./report-actions";
+import { breakdownsAction, clicksAction, cohortsAction, insightsAction, liveAction, metaAdsAction, overviewAction, pageTimeAction, productsAction, searchesAction, sellThroughAction } from "./report-actions";
+import type { Insight } from "@/lib/analytics-reports";
+import type { MetaAds } from "@/lib/meta-ads";
+import { InsightsPanel } from "./insights-panel";
+import { MarketingPanel } from "./marketing-panel";
 import { duration } from "@/components/journey-view";
 import { channelLabel } from "@/lib/channel";
 
@@ -198,6 +202,13 @@ export default function AnalyticsOverviewPage() {
   const [sellThrough, setSellThrough] = useState<SellThroughRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  /** Shopify's comparison: the period just before, the same dates last year, or none. */
+  const [compare, setCompare] = useState<"period" | "year" | "none">("period");
+  const showCmp = compare !== "none";
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
+  const [insights, setInsights] = useState<{ weeks: { from: string; to: string }[]; items: Insight[] } | null>(null);
+  const [insightsLoading, setInsightsLoading] = useState(true);
+  const [ads, setAds] = useState<MetaAds | null>(null);
 
   const range = useMemo(() => rangeOf(preset, custom), [preset, custom]);
 
@@ -205,8 +216,14 @@ export default function AnalyticsOverviewPage() {
     setLoading(true);
     const from = range.from.toISOString();
     const to = range.to.toISOString();
-    const [o, b, p] = await Promise.all([overviewAction(from, to, channel), breakdownsAction(from, to, channel), productsAction(from, to, channel)]);
+    const [o, b, p] = await Promise.all([
+      overviewAction(from, to, channel, compare === "year" ? "year" : "period"),
+      breakdownsAction(from, to, channel),
+      productsAction(from, to, channel),
+    ]);
     setLoading(false);
+    setRefreshedAt(new Date());
+    metaAdsAction(from, to).then(setAds).catch(() => setAds({ configured: false }));
     if (!o.ok) {
       setError(o.error);
       return;
@@ -224,7 +241,14 @@ export default function AnalyticsOverviewPage() {
     const [co, st] = await Promise.all([cohortsAction(), sellThroughAction(from, to, channel)]);
     setCohorts(co.ok ? co.data : []);
     setSellThrough(st.ok ? st.data : []);
-  }, [range, channel]);
+  }, [range, channel, compare]);
+
+  // The last four weeks do not depend on the period picked; read once.
+  useEffect(() => {
+    insightsAction()
+      .then((r) => setInsights(r.ok ? r.data : null))
+      .finally(() => setInsightsLoading(false));
+  }, []);
 
   useEffect(() => {
     load();
@@ -273,7 +297,9 @@ export default function AnalyticsOverviewPage() {
   const bdBefore = before?.breakdown;
   const totalSales = bd ? bd.total : now?.sales ?? 0;
   const totalBefore = bdBefore ? bdBefore.total : before?.sales ?? 0;
-  const prevLabel = ar ? "الفترة السابقة" : "Previous period";
+  const prevLabel = compare === "year" ? (ar ? "السنة السابقة" : "Previous year") : ar ? "الفترة السابقة" : "Previous period";
+  /** A change against the comparison, or nothing when comparison is off. */
+  const vs = (a: number, b: number) => (showCmp ? delta(a, b) : undefined);
 
   /** A day-by-day line with the previous period dashed behind it. */
   const timeChart = (keyNow: string, keyPrev: string, color: string, fmt: (n: number) => string, empty: boolean) => (
@@ -296,7 +322,7 @@ export default function AnalyticsOverviewPage() {
               ) : null
             }
           />
-          <Area type="monotone" dataKey={keyPrev} stroke={color} strokeOpacity={0.45} strokeDasharray="4 4" strokeWidth={1.5} fill="none" />
+          {showCmp && <Area type="monotone" dataKey={keyPrev} stroke={color} strokeOpacity={0.45} strokeDasharray="4 4" strokeWidth={1.5} fill="none" />}
           <Area type="monotone" dataKey={keyNow} stroke={color} strokeWidth={2} fill={color} fillOpacity={0.1} />
         </AreaChart>
       </ResponsiveContainer>
@@ -371,6 +397,26 @@ export default function AnalyticsOverviewPage() {
             </button>
           ))}
         </div>
+        <select
+          value={compare}
+          onChange={(e) => setCompare(e.target.value as "period" | "year" | "none")}
+          className="h-9 rounded-xl border border-line bg-surface px-2 text-xs text-ink"
+          aria-label={ar ? "المقارنة" : "Compare to"}
+        >
+          <option value="period">{ar ? "مقارنة بالفترة السابقة" : "Compare: previous period"}</option>
+          <option value="year">{ar ? "مقارنة بالسنة السابقة" : "Compare: previous year"}</option>
+          <option value="none">{ar ? "بدون مقارنة" : "No comparison"}</option>
+        </select>
+        <button
+          onClick={() => load()}
+          className="h-9 rounded-xl border border-line bg-surface px-3 text-xs text-ink-muted hover:text-ink"
+          title={ar ? "تحديث" : "Refresh"}
+        >
+          ↻{" "}
+          {refreshedAt
+            ? (ar ? "حُدّث " : "Refreshed ") + refreshedAt.toLocaleTimeString(ar ? "ar-EG" : "en-US", { hour: "numeric", minute: "2-digit" })
+            : ar ? "تحديث" : "Refresh"}
+        </button>
       </div>
 
       {error && (
@@ -404,16 +450,19 @@ export default function AnalyticsOverviewPage() {
         <span className="text-[11px] text-ink-soft">{ar ? "آخر ٥ دقائق، يتحدث كل ٣٠ ثانية" : "Last 5 minutes, refreshes every 30s"}</span>
       </section>
 
+      {/* ---- Insights: what has been moving over the last four weeks ---- */}
+      <InsightsPanel data={insights} ar={ar} lang={lang} loading={insightsLoading} />
+
       {/* ---- the headline numbers ---- */}
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard loading={loading && !now} label={ar ? "إجمالي المبيعات قبل الخصومات" : "Gross sales"} value={money(bd?.gross ?? 0)} delta={bd && bdBefore ? delta(bd.gross, bdBefore.gross) : undefined} />
-        <KpiCard loading={loading && !now} label={ar ? "صافي إجمالي المبيعات" : "Total sales"} value={money(totalSales)} delta={now && before ? delta(totalSales, totalBefore) : undefined} />
-        <KpiCard loading={loading && !now} label={ar ? "الطلبات" : "Orders"} value={count(now?.orders ?? 0)} delta={now && before ? delta(now.orders, before.orders) : undefined} />
-        <KpiCard loading={loading && !now} label={ar ? "طلبات تم شحنها" : "Orders fulfilled"} value={count(now?.fulfilled ?? 0)} delta={now && before ? delta(now.fulfilled ?? 0, before.fulfilled ?? 0) : undefined} />
-        <KpiCard loading={loading && !now} label={ar ? "الزيارات" : "Sessions"} value={count(now?.sessions ?? 0)} delta={now && before ? delta(now.sessions, before.sessions) : undefined} />
-        <KpiCard loading={loading && !now} label={ar ? "معدل التحويل" : "Conversion rate"} value={pctText(conv, lang)} delta={now && before ? delta(conv, convBefore) : undefined} />
-        <KpiCard loading={loading && !now} label={ar ? "متوسط قيمة الطلب" : "Average order value"} value={money(aov)} delta={now && before ? delta(aov, aovBefore) : undefined} />
-        <KpiCard loading={loading && !now} label={ar ? "عملاء عائدون" : "Returning customer rate"} value={pctText(retRate, lang)} delta={now && before ? delta(retRate, retBefore) : undefined} />
+        <KpiCard loading={loading && !now} label={ar ? "إجمالي المبيعات قبل الخصومات" : "Gross sales"} value={money(bd?.gross ?? 0)} delta={bd && bdBefore ? vs(bd.gross, bdBefore.gross) : undefined} spark={series.map((d) => d.sales)} />
+        <KpiCard loading={loading && !now} label={ar ? "صافي إجمالي المبيعات" : "Total sales"} value={money(totalSales)} delta={now && before ? vs(totalSales, totalBefore) : undefined} spark={series.map((d) => d.sales)} />
+        <KpiCard loading={loading && !now} label={ar ? "الطلبات" : "Orders"} value={count(now?.orders ?? 0)} delta={now && before ? vs(now.orders, before.orders) : undefined} spark={series.map((d) => d.orders)} />
+        <KpiCard loading={loading && !now} label={ar ? "طلبات تم شحنها" : "Orders fulfilled"} value={count(now?.fulfilled ?? 0)} delta={now && before ? vs(now.fulfilled ?? 0, before.fulfilled ?? 0) : undefined} />
+        <KpiCard loading={loading && !now} label={ar ? "الزيارات" : "Sessions"} value={count(now?.sessions ?? 0)} delta={now && before ? vs(now.sessions, before.sessions) : undefined} spark={series.map((d) => d.sessions)} />
+        <KpiCard loading={loading && !now} label={ar ? "معدل التحويل" : "Conversion rate"} value={pctText(conv, lang)} delta={now && before ? vs(conv, convBefore) : undefined} spark={series.map((d) => d.conv)} />
+        <KpiCard loading={loading && !now} label={ar ? "متوسط قيمة الطلب" : "Average order value"} value={money(aov)} delta={now && before ? vs(aov, aovBefore) : undefined} spark={series.map((d) => d.aov)} />
+        <KpiCard loading={loading && !now} label={ar ? "عملاء عائدون" : "Returning customer rate"} value={pctText(retRate, lang)} delta={now && before ? vs(retRate, retBefore) : undefined} />
       </div>
 
       {/* ---- sales over time, and how they add up ---- */}
@@ -503,6 +552,15 @@ export default function AnalyticsOverviewPage() {
           </div>
         </Panel>
       </div>
+
+      {/* ---- marketing: Meta ads beside the store's own Meta-attributed sales ---- */}
+      <MarketingPanel
+        ads={ads}
+        storeSales={(parts?.salesBy.network ?? []).filter((r) => r.key === "facebook" || r.key === "instagram").reduce((s2, r) => s2 + r.sales, 0)}
+        storeOrders={(parts?.salesBy.network ?? []).filter((r) => r.key === "facebook" || r.key === "instagram").reduce((s2, r) => s2 + r.orders, 0)}
+        ar={ar}
+        lang={lang}
+      />
 
       {/* ---- social ---- */}
       <Panel title={ar ? "السوشيال ميديا والمنصات" : "Social media & platforms"} className="mb-4">
