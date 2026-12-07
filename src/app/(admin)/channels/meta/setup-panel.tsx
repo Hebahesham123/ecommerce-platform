@@ -126,7 +126,7 @@ export function MetaSetupPanel({ ar, onChanged }: { ar: boolean; onChanged?: () 
     onChanged?.();
   }
 
-  if (!v) return <Card className="mb-4 h-40 animate-pulse" />;
+  if (!v) return <div className="card mb-4 h-40 animate-pulse" />;
 
   const counts = (health ?? []).reduce(
     (a, h) => ({ ...a, [h.status]: (a[h.status] ?? 0) + 1 }),
