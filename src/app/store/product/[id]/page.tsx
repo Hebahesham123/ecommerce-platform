@@ -8,6 +8,7 @@ import { getStoreProduct, type StoreProduct, type StoreVariant } from "../../act
 import { useCart } from "../../cart";
 import { IcChevron } from "@/components/icons";
 import { track } from "@/lib/shopper-client";
+import { metaTrack } from "@/lib/meta-client";
 
 /**
  * A path inside this shop, and nothing else.
@@ -105,7 +106,16 @@ export default function ProductPage({ params }: { params: Promise<{ id: string }
           imageUrl: res.data.image,
           value: res.data.priceMin,
         });
-        setVariant(res.data.variants.find((v) => v.available > 0) ?? res.data.variants[0]);
+        const first = res.data.variants.find((v) => v.available > 0) ?? res.data.variants[0];
+        setVariant(first);
+        // Meta: the product on screen, by SKU (the catalog's id).
+        metaTrack("ViewContent", {
+          content_type: "product",
+          content_ids: [String(first?.sku || first?.id || id)],
+          content_name: res.data.name,
+          value: Number(first?.price ?? res.data.priceMin ?? 0),
+          currency: "EGP",
+        });
       }
       setLoading(false);
     })();

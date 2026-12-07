@@ -1,4 +1,5 @@
 import "server-only";
+import { getMetaConfig } from "@/lib/meta-config";
 
 /**
  * Meta (Facebook / Instagram) ad results for a period, for the Analytics
@@ -41,11 +42,13 @@ export type MetaAds =
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
 export async function getMetaAds(from: string, to: string): Promise<MetaAds> {
-  const account = (process.env.META_AD_ACCOUNT_ID ?? "").trim().replace(/^act_/, "");
-  const token = (process.env.META_ADS_ACCESS_TOKEN ?? "").trim();
+  // Channels -> Meta first (ad account + System User token), the server environment as fallback.
+  const cfg = await getMetaConfig();
+  const account = cfg.adAccountId;
+  const token = cfg.systemToken;
   if (!account || !token) return { configured: false };
 
-  const version = (process.env.META_GRAPH_VERSION ?? "v21.0").trim() || "v21.0";
+  const version = cfg.graphVersion;
   const since = from.slice(0, 10);
   // The period's end is exclusive; Meta's "until" is the last day included.
   const until = new Date(new Date(to).getTime() - 1).toISOString().slice(0, 10);

@@ -16,7 +16,11 @@ export const META_SCOPES = [
   "pages_show_list",
 ].join(",");
 
-export function metaAppConfigured(): boolean {
+/** The Meta app's credentials: Channels -> Meta first, the server environment as fallback (lib/meta-config). */
+export type MetaAppCreds = { appId: string; appSecret: string; loginConfigId?: string };
+
+export function metaAppConfigured(creds?: MetaAppCreds): boolean {
+  if (creds) return Boolean(creds.appId && creds.appSecret);
   return Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET);
 }
 
@@ -25,10 +29,10 @@ export function sha256(value: string): string {
 }
 
 // ---- OAuth -----------------------------------------------------------------
-export function buildOAuthUrl(redirectUri: string, state: string): string {
-  const configId = process.env.META_CONFIG_ID;
+export function buildOAuthUrl(redirectUri: string, state: string, creds: MetaAppCreds): string {
+  const configId = creds.loginConfigId;
   const p = new URLSearchParams({
-    client_id: process.env.META_APP_ID || "",
+    client_id: creds.appId,
     redirect_uri: redirectUri,
     state,
     response_type: "code",
@@ -46,10 +50,11 @@ export function buildOAuthUrl(redirectUri: string, state: string): string {
 export async function exchangeCodeForToken(
   code: string,
   redirectUri: string,
+  creds: MetaAppCreds,
 ): Promise<{ access_token: string; expires_in?: number }> {
   const p = new URLSearchParams({
-    client_id: process.env.META_APP_ID || "",
-    client_secret: process.env.META_APP_SECRET || "",
+    client_id: creds.appId,
+    client_secret: creds.appSecret,
     redirect_uri: redirectUri,
     code,
   });
@@ -59,11 +64,11 @@ export async function exchangeCodeForToken(
   return j;
 }
 
-export async function getLongLivedToken(shortToken: string): Promise<{ access_token: string; expires_in?: number }> {
+export async function getLongLivedToken(shortToken: string, creds: MetaAppCreds): Promise<{ access_token: string; expires_in?: number }> {
   const p = new URLSearchParams({
     grant_type: "fb_exchange_token",
-    client_id: process.env.META_APP_ID || "",
-    client_secret: process.env.META_APP_SECRET || "",
+    client_id: creds.appId,
+    client_secret: creds.appSecret,
     fb_exchange_token: shortToken,
   });
   const r = await fetch(`${GRAPH}/oauth/access_token?${p.toString()}`);
@@ -221,47 +226,77 @@ export async function sendConversionEvent(
 }
 
 // ---- Pixel base code (for storefront injection) ----------------------------
-// Fires the standard e-commerce funnel automatically, tuned to Shopify theme
-// conventions (URL paths + form actions) and Arabic/English button text.
-// Events: PageView, ViewContent, Search, AddToCart, InitiateCheckout, Purchase.
-export function pixelBaseCode(pixelId: string): string {
+/**
+ * The Meta Pixel for the storefront, with the store's own event helper.
+ *
+ * window.bbMeta.track(event, data, eventId?) fires the pixel event AND hands
+ * the same event, with the same event id, to /api/meta/event, which sends it
+ * through the Conversions API. Meta sees one event from two sources and keeps
+ * one (deduplication by event id), with the server copy carrying the
+ * cookies, IP and user agent that make it match a real person.
+ *
+ * The events themselves are fired where the store knows what happened:
+ * product pages (ViewContent, with the variant's SKU and price), the bag
+ * (AddToCart), checkout (InitiateCheckout, AddPaymentInfo) and the order page
+ * (Purchase, with the order number as the event id, the same id the server
+ * sends when the order is placed). Content ids are SKUs, the same ids as the
+ * product catalog, so ads can show the products people looked at.
+ *
+ * Only storefront pages load it: the dashboard is not a shop, and its page
+ * views would be counted as visitors.
+ */
+export function pixelBaseCode(pixelId: string, opts: { capi?: boolean } = {}): string {
+  const capi = opts.capi ? "1" : "";
   return `<!-- Meta Pixel Code -->
 <script>
-!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
-n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
-document,'script','https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '${pixelId}');
-fbq('track', 'PageView');
 (function(){
+  var p=location.pathname||'/';
+  if(!(p==='/'||/^\\/(store|shop)(\\/|$)/.test(p)))return;
+  if(window.bbMeta)return;
+  !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+  n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+  n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+  t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+  document,'script','https://connect.facebook.net/en_US/fbevents.js');
+  var vid=(document.cookie.match(/(?:^|; )bb_vid=([^;]+)/)||[])[1];
+  fbq('init','${pixelId}',vid?{external_id:decodeURIComponent(vid)}:{});
+  var CAPI=${capi ? "true" : "false"};
+  function id(){return (Date.now().toString(36)+Math.random().toString(36).slice(2,10));}
+  var seen={};
+  window.bbMeta={
+    track:function(ev,data,eventId){
+      try{
+        data=data||{};var eid=eventId||id();
+        var key=ev+'|'+eid;if(seen[key])return eid;seen[key]=1;
+        fbq('track',ev,data,{eventID:eid});
+        if(CAPI&&ev!=='Purchase'){
+          var body=JSON.stringify({e:ev,id:eid,d:data,u:location.href});
+          if(navigator.sendBeacon){navigator.sendBeacon('/api/meta/event',new Blob([body],{type:'application/json'}));}
+          else{fetch('/api/meta/event',{method:'POST',headers:{'content-type':'application/json'},body:body,keepalive:true});}
+        }
+        return eid;
+      }catch(e){}
+    }
+  };
+  window.bbMeta.track('PageView');
   try{
-    var last={};
-    function T(ev,data){var n=Date.now();if(last[ev]&&n-last[ev]<800)return;last[ev]=n;fbq('track',ev,data||{});}
-    var path=(location.pathname||'').toLowerCase();
-    var title=document.title||'';
-    // Product page view
-    if(/\\/products\\//.test(path)){T('ViewContent',{content_type:'product',content_name:title,currency:'EGP'});}
-    // Purchase / order confirmation page
-    if(/(thank_you|\\/orders\\/|order-confirmation|order_received)/.test(path)){T('Purchase',{currency:'EGP',value:0});}
-    // Cart page = intent to checkout soon (ViewContent on cart is optional; skip)
-    document.addEventListener('submit',function(e){
-      var f=e.target;if(!f)return;var a=((f.getAttribute&&f.getAttribute('action'))||'').toLowerCase();
-      if(/\\/cart\\/add/.test(a)){T('AddToCart',{content_type:'product',content_name:title,currency:'EGP'});}
-      if(/\\/search/.test(a)){var q=f.querySelector&&f.querySelector('[name=q],[type=search]');T('Search',{search_string:q?q.value:''});}
-    },true);
-    document.addEventListener('click',function(e){
-      var t=e.target;var el=t&&t.closest?t.closest('a,button,input[type=submit],input[type=button]'):null;if(!el)return;
-      var name=((el.getAttribute&&el.getAttribute('name'))||'').toLowerCase();
-      var href=((el.getAttribute&&el.getAttribute('href'))||'').toLowerCase();
-      var txt=((el.textContent||el.value||'')+'').toLowerCase();
-      if(name==='add'||/add.?to.?cart|add to bag/.test(txt)||/أضف|اضف|السلة|أضِف للسلة|إضافة/.test(txt)){T('AddToCart',{content_type:'product',content_name:title,currency:'EGP'});}
-      if(name==='checkout'||/\\/checkout|\\/cart$/.test(href)||/checkout|proceed to|إتمام|الدفع|إنهاء الطلب|اتمام الشراء/.test(txt)){T('InitiateCheckout',{currency:'EGP'});}
-    },true);
-  }catch(err){}
+    var q=new URLSearchParams(location.search).get('q');
+    if(q&&/\\/search(\\/|$)/.test(p))window.bbMeta.track('Search',{search_string:q.slice(0,100)});
+  }catch(e){}
+  (window.__bbMetaQueue||[]).forEach(function(a){window.bbMeta.track(a[0],a[1],a[2]);});
+  window.__bbMetaQueue={push:function(a){window.bbMeta.track(a[0],a[1],a[2]);}};
 })();
 </script>
 <noscript><img height="1" width="1" style="display:none"
 src="https://www.facebook.com/tr?id=${pixelId}&ev=PageView&noscript=1"/></noscript>
 <!-- End Meta Pixel Code -->`;
+}
+
+/**
+ * Fire a pixel event from a page's own HTML, whether or not the pixel script
+ * has run yet: it waits in window.__bbMetaQueue until bbMeta is ready.
+ */
+export function pixelEventScript(event: string, data: Record<string, unknown>, eventId?: string): string {
+  const args = JSON.stringify([event, data, eventId ?? null]).replace(/</g, "\\u003c");
+  return `<script>(function(a){var q=window.__bbMetaQueue=window.__bbMetaQueue||[];if(window.bbMeta)window.bbMeta.track(a[0],a[1],a[2]||undefined);else q.push(a);})(${args});</script>`;
 }

@@ -51,13 +51,12 @@ export function MarketingPanel({
             <div className="font-medium text-ink">{ar ? "حساب الإعلانات غير متصل بعد" : "Ad account not connected yet"}</div>
             <p className="mt-1 text-xs leading-relaxed">
               {ar
-                ? "لعرض الإنفاق والوصول والنقرات والمشتريات والعائد على الإنفاق، أضيفي هاتين القيمتين في إعدادات الخادم:"
-                : "To show spend, reach, clicks, purchases and return on ad spend, set these two values on the server:"}
+                ? "لعرض الإنفاق والوصول والنقرات والمشتريات والعائد على الإنفاق، أضيفي رقم الحساب الإعلاني ورمز الـ System User في:"
+                : "To show spend, reach, clicks, purchases and return on ad spend, add the ad account ID and the System User token in:"}
             </p>
-            <ul className="mt-1.5 space-y-0.5 font-mono text-[11px] text-ink" dir="ltr">
-              <li>META_AD_ACCOUNT_ID</li>
-              <li>META_ADS_ACCESS_TOKEN</li>
-            </ul>
+            <a href="/channels/meta" className="mt-1.5 inline-block text-xs font-medium text-brand-700 underline">
+              {ar ? "القنوات ← ميتا" : "Channels → Meta"}
+            </a>
           </div>
           <div className="grid gap-2">{own}</div>
         </div>
