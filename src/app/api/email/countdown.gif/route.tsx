@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 import { decodePng, encodeGif, type GifFrame } from "@/lib/gif";
-import { wallTimeToEpoch } from "@/lib/email";
+import { DEFAULT_TIMEZONE, wallTimeToEpoch } from "@/lib/email";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -75,7 +75,7 @@ const rgb = (h: string) => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16))
 
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
-  const tz = q.get("tz") || "Africa/Cairo";
+  const tz = q.get("tz") || DEFAULT_TIMEZONE;
   const end = wallTimeToEpoch(q.get("end") ?? "", tz);
   const fg = rgb(hex(q.get("color"), "000000"));
   const bg = rgb(hex(q.get("bg"), "ffffff"));

@@ -494,12 +494,12 @@ export function applyMergeTags(text: string, ctx: MergeContext, encode: (v: stri
 export const SAMPLE_CONTEXT: MergeContext = {
   first_name: "Mariam",
   name: "Mariam Hassan",
-  shop_name: "BeautyBar",
+  shop_name: "Your store",
   shop_address: "",
   shop_phone: "",
   shop_email: "",
   site_url: "",
-  shop_timezone: "Africa/Cairo",
+  shop_timezone: "",
   discount_code: "WELCOME10",
   order_count: "3",
   total_spent: "1,250 EGP",
@@ -560,7 +560,12 @@ export function videoInfo(url: string): { provider: "youtube" | "vimeo"; id: str
   return null;
 }
 
-export const DEFAULT_TIMEZONE = "Africa/Cairo";
+/**
+ * The clocks countdowns and schedules use when the store hasn't picked a
+ * timezone (Settings → General → Timezone). UTC rather than any one country's:
+ * the editor tells the merchant to set theirs.
+ */
+export const DEFAULT_TIMEZONE = "UTC";
 export const COUNTDOWN_SIZE = { width: 520 };
 
 function offsetMs(epoch: number, tz: string): number {

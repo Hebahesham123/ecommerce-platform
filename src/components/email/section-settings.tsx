@@ -502,6 +502,7 @@ export function SectionSettings({
   autoPick = false,
   onPicked,
   tz = DEFAULT_TIMEZONE,
+  tzMissing = false,
 }: {
   block: EmailBlock;
   onChange: (b: EmailBlock) => void;
@@ -512,6 +513,8 @@ export function SectionSettings({
   onPicked?: () => void;
   /** The store's timezone, for the countdown's end time. */
   tz?: string;
+  /** Settings → General → Timezone was never set (times are then in DEFAULT_TIMEZONE). */
+  tzMissing?: boolean;
 }) {
   const set = (patch: Partial<EmailBlock>) => onChange({ ...block, ...patch } as EmailBlock);
   const title = blockLabel(block, ar);
@@ -530,7 +533,7 @@ export function SectionSettings({
       ) : (
         <>
           <PanelHeader title={title} onClose={onClose} ar={ar} />
-          <Body block={block} set={set} ar={ar} openSub={openSub} autoPick={autoPick} onPicked={onPicked} tz={tz} />
+          <Body block={block} set={set} ar={ar} openSub={openSub} autoPick={autoPick} onPicked={onPicked} tz={tz} tzMissing={tzMissing} />
         </>
       )}
     </div>
@@ -712,6 +715,7 @@ function Body({
   autoPick,
   onPicked,
   tz,
+  tzMissing,
 }: {
   block: EmailBlock;
   set: Upd<EmailBlock>;
@@ -720,6 +724,7 @@ function Body({
   autoPick?: boolean;
   onPicked?: () => void;
   tz: string;
+  tzMissing: boolean;
 }) {
   const [picking, setPickingRaw] = useState(Boolean(autoPick));
   const setPicking = (v: boolean) => {
@@ -890,7 +895,7 @@ function Body({
     case "video":
       return <VideoPanel b={b} set={set} ar={ar} />;
     case "countdown":
-      return <CountdownPanel b={b} set={set} ar={ar} tz={tz} />;
+      return <CountdownPanel b={b} set={set} ar={ar} tz={tz} tzMissing={tzMissing} />;
     case "collection":
       return <CollectionPanel b={b} set={set} ar={ar} openSub={openSub} picking={picking} setPicking={setPicking} />;
     case "giftcard":
@@ -1405,7 +1410,7 @@ function VideoPanel({ b, set, ar }: P3<VideoBlock>) {
   );
 }
 
-function CountdownPanel({ b: raw, set: setRaw, ar, tz }: P3<CountdownBlock> & { tz: string }) {
+function CountdownPanel({ b: raw, set: setRaw, ar, tz, tzMissing }: P3<CountdownBlock> & { tz: string; tzMissing: boolean }) {
   // An older countdown is shown, and saved on the first change, in today's fields.
   const b = upgradeCountdown(raw);
   const set: Upd<EmailBlock> = (patch) => setRaw(b === raw ? patch : ({ ...b, ...patch } as Partial<EmailBlock>));
@@ -1424,6 +1429,7 @@ function CountdownPanel({ b: raw, set: setRaw, ar, tz }: P3<CountdownBlock> & { 
         <Field label={L(ar, `End time (${tzLabel(tz)})`, `وقت الانتهاء (${tzLabel(tz)})`)}>
           <input type="time" value={time} onChange={(e) => e.target.value && set({ endDate: date, endTime: e.target.value })} className={inputCls} />
         </Field>
+        {tzMissing && <p className={warnCls}>{L(ar, "Your store's timezone isn't set, so times are in UTC. Set it in Settings → General.", "المنطقة الزمنية للمتجر مش متظبطة، فالأوقات بتوقيت UTC. ظبطيها من الإعدادات ← عام.")}</p>}
         {expired && <p className={warnCls}>{L(ar, "This time has passed: the email shows 00:00:00:00.", "الوقت ده عدّى: الإيميل هيعرض 00:00:00:00.")}</p>}
         <LinkInput value={b.href ?? ""} onChange={(href) => set({ href })} ar={ar} label={L(ar, "URL", "الرابط")} />
         {b.heading ? <Field label={L(ar, "Heading", "العنوان")}><Text value={b.heading} onChange={(heading) => set({ heading })} /></Field> : null}

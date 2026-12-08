@@ -308,6 +308,8 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
   useEffect(() => {
     shopInfoAction().then((r) => r.ok && setShop(r.data));
   }, []);
+  // Loaded, and Settings → General → Timezone is empty: times are in DEFAULT_TIMEZONE, and the editor says so.
+  const tzMissing = "shop_timezone" in shop && !shop.shop_timezone;
   const shown = useMemo(() => fillDynamicProducts(tpl, dynamic), [tpl, dynamic]);
   // The email's own text direction (right-to-left for Arabic), not the dashboard's.
   const dir = emailDir(shown);
@@ -493,7 +495,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
         {/* ---- settings panel ---- */}
         <aside className="shrink-0 overflow-hidden rounded-2xl border border-line bg-surface lg:sticky lg:top-[4.25rem] lg:max-h-[calc(100vh-6rem)] lg:w-[340px] lg:overflow-y-auto">
           {sel ? (
-            <SectionSettings key={sel.id} block={sel} onChange={changeBlock} onClose={() => setSelected(null)} ar={ar} autoPick={justAdded === sel.id} onPicked={() => setJustAdded(null)} tz={shop.shop_timezone || undefined} />
+            <SectionSettings key={sel.id} block={sel} onChange={changeBlock} onClose={() => setSelected(null)} ar={ar} autoPick={justAdded === sel.id} onPicked={() => setJustAdded(null)} tz={shop.shop_timezone || undefined} tzMissing={tzMissing} />
           ) : (
             <EmailColors theme={tpl.theme} onChange={(theme) => update((t) => ({ ...t, theme }))} ar={ar} />
           )}
@@ -739,6 +741,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
           warnings={issues.warnings}
           onJump={goToIssue}
           tz={shop.shop_timezone || DEFAULT_TIMEZONE}
+          tzMissing={tzMissing}
           status={campaign?.status ?? null}
           scheduledAt={campaign?.scheduledAt ?? null}
           segmentName={segmentName(segmentId, segments, ar)}
@@ -1099,6 +1102,7 @@ function ReviewDialog({
   warnings,
   onJump,
   tz,
+  tzMissing,
   status,
   scheduledAt,
 }: {
@@ -1116,6 +1120,7 @@ function ReviewDialog({
   campaignInput: (code?: string) => CampaignInput;
   onStatus: (status: CampaignStatus, discountCode: string, scheduledAt: string | null) => void;
   tz: string;
+  tzMissing: boolean;
   status: CampaignStatus | null;
   scheduledAt: string | null;
 }) {
@@ -1277,6 +1282,7 @@ function ReviewDialog({
                         <span className="mb-1 block text-xs text-ink-muted">{L(ar, `Time (${tzLabel(tz)})`, `الوقت (${tzLabel(tz)})`)}</span>
                         <input type="time" value={day.time} step={300} onChange={(e) => e.target.value && setDay((d) => ({ ...d, time: e.target.value }))} className={inputCls} />
                       </label>
+                      {tzMissing && <p className="w-full text-xs text-amber-700">{L(ar, "Your store's timezone isn't set, so times are in UTC. Set it in Settings → General.", "المنطقة الزمنية للمتجر مش متظبطة، فالأوقات بتوقيت UTC. ظبطيها من الإعدادات ← عام.")}</p>}
                       {past && <p className="w-full text-xs text-rose-600">{L(ar, "Pick a time from a minute from now.", "اختاري وقت بعد دقيقة من دلوقتي على الأقل.")}</p>}
                     </div>
                   )}
