@@ -38,6 +38,8 @@ import {
   resubscribeAction,
   saveCampaignDraftAction,
   saveSenderAction,
+  getUtmDefaultsAction,
+  saveUtmDefaultsAction,
   sendCampaignAction,
   sendTestAction,
   suppressionsAction,
@@ -142,7 +144,12 @@ function EmailInner() {
         </>
       )}
       {tab === "campaigns" && <CampaignsTab ar={ar} senderReady={Boolean(sender?.configured)} />}
-      {tab === "sender" && <SenderTab ar={ar} sender={sender} onSaved={loadSender} />}
+      {tab === "sender" && (
+        <>
+          <SenderTab ar={ar} sender={sender} onSaved={loadSender} />
+          <UtmDefaultsCard ar={ar} />
+        </>
+      )}
     </>
   );
 }
@@ -818,6 +825,61 @@ function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | 
           : "Every marketing email carries an unsubscribe link and the one-click Unsubscribe that Gmail and Outlook show. Anyone who unsubscribes, or whose address bounces, gets no further campaigns. Sending runs at 30 emails a minute to protect the mailbox's reputation."}
       </div>
     </Card>
+  );
+}
+
+/** Default UTMs: utm_source and utm_medium for every email without its own (⋯ → Edit UTM parameters). */
+function UtmDefaultsCard({ ar }: { ar: boolean }) {
+  const [saved, setSaved] = useState<{ source: string; medium: string } | null>(null);
+  const [v, setV] = useState({ source: "", medium: "" });
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    getUtmDefaultsAction().then((r) => {
+      const d = { source: (r.ok && r.data.source) || "email", medium: (r.ok && r.data.medium) || "email" };
+      setSaved(d);
+      setV(d);
+    });
+  }, []);
+  const input = "h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-brand-600";
+  const changed = saved && (v.source !== saved.source || v.medium !== saved.medium);
+  const field = (k: "source" | "medium") => (
+    <label className="block">
+      <span className="mb-1 flex text-xs font-medium text-ink-muted">
+        <span className="flex-1">utm_{k}</span>
+        <span className="tabular-nums text-ink-soft">{v[k].length}/200</span>
+      </span>
+      <input value={v[k]} maxLength={200} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/\s+/g, "-").slice(0, 200) })} className={input} dir="ltr" />
+    </label>
+  );
+  return (
+    <div id="utm" className="scroll-mt-4">
+    <Card className="mt-4 p-4">
+      <h3 className="text-[15px] font-semibold text-ink">{ar ? "قيم UTM الافتراضية" : "Default UTMs"}</h3>
+      <p className="mt-1 text-sm text-ink-muted">
+        {ar
+          ? "بتتضاف لروابط كل الإيميلات، علشان الزيارات تظهر في التحليلات. utm_campaign بيبقى اسم الإيميل ورقم الحملة. وتقدري تغيّريها لإيميل واحد من ⋯ ← تعديل UTM."
+          : "Added to the links of every email so visits show up in Analytics. utm_campaign is the email's name and campaign ID. Change them for one email from ⋯ → Edit UTM parameters."}
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {field("source")}
+        {field("medium")}
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        <button
+          disabled={!changed}
+          onClick={async () => {
+            const r = await saveUtmDefaultsAction({ source: v.source.trim(), medium: v.medium.trim() });
+            if (r.ok) setSaved({ ...v });
+            setNote(r.ok ? { ok: true, text: ar ? "اتحفظ." : "Saved." } : { ok: false, text: r.error });
+          }}
+          className="btn-primary h-9 px-4 text-sm disabled:opacity-40"
+        >
+          {ar ? "حفظ" : "Save"}
+        </button>
+        {note && <span className={`text-sm ${note.ok ? "text-emerald-700" : "text-rose-600"}`}>{note.text}</span>}
+      </div>
+    </Card>
+    </div>
   );
 }
 

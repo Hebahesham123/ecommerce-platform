@@ -16,9 +16,11 @@ import {
   type EmailBrand,
   type EmailProduct,
   type EmailTemplate,
+  UTM_MAX,
+  type UtmDefaults,
 } from "@/lib/email";
 import { catalogStatus, dynamicLists, giftCardProducts, pickerCollections, pickerProducts, type PickerProduct } from "@/lib/email-catalog";
-import { readEmailBrand } from "@/lib/email-campaigns";
+import { readEmailBrand, readUtmDefaults } from "@/lib/email-campaigns";
 import { safeEmailHtml } from "@/lib/safe-html";
 import { presetSegments, type Segment } from "@/lib/segments";
 import { readSmtp, sendMail } from "@/lib/mailer";
@@ -564,12 +566,13 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
   if (!(await readSmtp("store"))) return { ok: false, error: "smtp_not_configured" };
   const tpl = await snapshot(input.templateId);
   if (!tpl) return { ok: false, error: "choose_template" };
-  const shop = await shopInfo();
+  const [shop, utmDefaults] = await Promise.all([shopInfo(), readUtmDefaults()]);
   const m = renderForRecipient(
     tpl,
-    { name: input.name, subject: input.subject, preheader: input.preheader, discount_code: input.discountCode || SAMPLE_CONTEXT.discount_code },
+    { id: input.id, name: input.name, subject: input.subject, preheader: input.preheader, discount_code: input.discountCode || SAMPLE_CONTEXT.discount_code },
     { token: "test", merge: { first_name: SAMPLE_CONTEXT.first_name, last_name: SAMPLE_CONTEXT.last_name, name: SAMPLE_CONTEXT.name, email: SAMPLE_CONTEXT.email, city: SAMPLE_CONTEXT.city, governorate: SAMPLE_CONTEXT.governorate, order_count: SAMPLE_CONTEXT.order_count, total_spent: SAMPLE_CONTEXT.total_spent } },
     shop,
+    utmDefaults,
   );
   for (const addr of list) {
     const r = await sendMail({ to: addr, subject: `[Test] ${m.subject}`, html: m.html, text: m.text, fromName: tpl.theme.fromName, source: "store" });
@@ -611,6 +614,25 @@ async function smtpRow(): Promise<{ all: Record<string, unknown>; smtp: Record<s
   const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
   const all = (data?.data ?? {}) as Record<string, unknown>;
   return { all, smtp: ((all.smtp ?? {}) as Record<string, unknown>) };
+}
+
+/** The store's default UTMs (Email → Sender → Default UTMs), for every email that has no values of its own. */
+export async function getUtmDefaultsAction(): Promise<R<UtmDefaults>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  return { ok: true, data: await readUtmDefaults() };
+}
+
+export async function saveUtmDefaultsAction(input: UtmDefaults): Promise<R> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const clean = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, "-").slice(0, UTM_MAX);
+  const { all } = await smtpRow();
+  const email_utm = { source: clean(input.source), medium: clean(input.medium) };
+  const { error } = await getServerSupabase().from("store_settings").upsert({ id: "default", data: { ...all, email_utm } }, { onConflict: "id" });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "email.utm_defaults", subject: "email_utm", summary: `Default UTMs set to ${email_utm.source || "email"} / ${email_utm.medium || "email"}` }).catch(() => {});
+  return { ok: true, data: undefined };
 }
 
 /** The mailbox, without its password: the page only learns whether one is saved. */

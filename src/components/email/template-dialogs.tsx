@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { IcX } from "@/components/icons";
-import { STARTER_META, starterTemplates, uid, type EmailBlock, type EmailTemplate, type UtmParams } from "@/lib/email";
-import { listTemplatesAction } from "@/app/(admin)/email/actions";
+import { STARTER_META, UTM_MAX, resolveUtm, starterTemplates, uid, type EmailBlock, type EmailTemplate, type UtmDefaults, type UtmParams } from "@/lib/email";
+import { getUtmDefaultsAction, listTemplatesAction } from "@/app/(admin)/email/actions";
 import { EmailThumb } from "@/app/(admin)/email/templates-gallery";
 
 /**
@@ -13,15 +13,6 @@ import { EmailThumb } from "@/app/(admin)/email/templates-gallery";
 
 const L = (ar: boolean, en: string, a: string) => (ar ? a : en);
 const inputCls = "h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-brand-600";
-
-/** The campaign name as a utm_campaign value (same rule as the send). */
-export const utmSlug = (s: string) =>
-  s
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60) || "email";
 
 function Modal({ title, onClose, children, footer, wide, ar }: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode; wide?: boolean; ar: boolean }) {
   useEffect(() => {
@@ -50,18 +41,35 @@ const btnBlack = "h-9 rounded-full bg-black px-4 text-sm font-semibold text-whit
 
 // ---- UTM ---------------------------------------------------------------------------
 
-export function UtmDialog({ value, emailName, onSave, onClose, ar }: { value: UtmParams | undefined; emailName: string; onSave: (u: UtmParams) => void; onClose: () => void; ar: boolean }) {
-  const [u, setU] = useState<UtmParams>({ enabled: value?.enabled !== false, source: value?.source ?? "", medium: value?.medium ?? "", campaign: value?.campaign ?? "" });
-  const field = (key: "source" | "medium" | "campaign", label: string, placeholder: string) => (
+/**
+ * Edit UTM parameters: the three values this email's links will really get,
+ * pre-filled (its own, else the store's defaults, else email / email /
+ * <name>_<campaign id>). Save is on once something changed.
+ */
+export function UtmDialog({ value, emailName, campaignId, onSave, onClose, ar }: { value: UtmParams | undefined; emailName: string; campaignId: string | null; onSave: (u: UtmParams) => void; onClose: () => void; ar: boolean }) {
+  const [defaults, setDefaults] = useState<UtmDefaults | null>(null);
+  useEffect(() => {
+    getUtmDefaultsAction().then((r) => setDefaults(r.ok ? r.data : {}));
+  }, []);
+  const start = useMemo(() => (defaults ? resolveUtm(value, defaults, emailName, campaignId) : null), [defaults, value, emailName, campaignId]);
+  const [u, setU] = useState<{ source: string; medium: string; campaign: string } | null>(null);
+  useEffect(() => {
+    if (start && !u) setU(start);
+  }, [start, u]);
+  const changed = Boolean(u && start && (u.source !== start.source || u.medium !== start.medium || u.campaign !== start.campaign));
+  const field = (key: "source" | "medium" | "campaign", label: string) => (
     <label className="block">
-      <span className="mb-1 block text-[13px] text-ink-muted">{label}</span>
+      <span className="mb-1 flex items-center text-[13px] text-ink-muted">
+        <span className="flex-1">{label}</span>
+        <span className="tabular-nums text-xs text-ink-soft">{(u?.[key] ?? "").length}/{UTM_MAX}</span>
+      </span>
       <input
-        value={u[key] ?? ""}
-        disabled={!u.enabled}
-        onChange={(e) => setU({ ...u, [key]: e.target.value.replace(/\s+/g, "-").slice(0, 80) })}
-        placeholder={placeholder}
+        value={u?.[key] ?? ""}
+        disabled={!u}
+        maxLength={UTM_MAX}
+        onChange={(e) => u && setU({ ...u, [key]: e.target.value.replace(/\s+/g, "-").slice(0, UTM_MAX) })}
         dir="ltr"
-        className={`${inputCls} disabled:opacity-50`}
+        className={inputCls}
       />
     </label>
   );
@@ -73,30 +81,20 @@ export function UtmDialog({ value, emailName, onSave, onClose, ar }: { value: Ut
       footer={
         <>
           <button onClick={onClose} className={btnGrey}>{L(ar, "Cancel", "إلغاء")}</button>
-          <button
-            onClick={() => {
-              const clean = (s?: string) => (s ?? "").trim() || undefined;
-              onSave({ enabled: u.enabled, source: clean(u.source), medium: clean(u.medium), campaign: clean(u.campaign) });
-            }}
-            className={btnBlack}
-          >
+          <button disabled={!changed} onClick={() => u && onSave({ source: u.source.trim(), medium: u.medium.trim(), campaign: u.campaign.trim() })} className={btnBlack}>
             {L(ar, "Save", "حفظ")}
           </button>
         </>
       }
     >
       <div className="space-y-4">
-        <p className="text-sm text-ink-muted">
-          {L(ar, "These tags are added to every link in the email when it's sent, so visits from it show up in Analytics. Links that already have UTM tags of their own keep just those.", "التاجز دي بتتضاف لكل رابط في الإيميل وقت الإرسال، علشان الزيارات اللي جاية منه تظهر في التحليلات. الروابط اللي فيها UTM بتاعها بتفضل زي ما هي من غير تغيير.")}
+        <p className="rounded-lg bg-surface-page px-3 py-2.5 text-sm text-ink-muted">
+          {L(ar, "Editing the UTM values affects this email only. To change default UTMs for all emails, visit ", "تعديل قيم UTM بيأثر على الإيميل ده بس. علشان تغيّري القيم الافتراضية لكل الإيميلات، روحي ")}
+          <a href="/email?tab=sender#utm" target="_blank" className="font-medium text-blue-600 hover:underline">{L(ar, "email settings", "إعدادات الإيميل")}</a>.
         </p>
-        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
-          <input type="checkbox" checked={u.enabled} onChange={(e) => setU({ ...u, enabled: e.target.checked })} className="h-4 w-4 accent-black" />
-          {L(ar, "Add UTM parameters to links", "إضافة UTM للروابط")}
-        </label>
-        {field("source", "utm_source", "email")}
-        {field("medium", "utm_medium", "email")}
-        {field("campaign", "utm_campaign", utmSlug(emailName))}
-        <p className="text-xs text-ink-soft">{L(ar, "Empty fields use the value shown in grey. Orders from the email are counted on the Marketing page either way.", "الخانات الفاضية بتاخد القيمة اللي باينة بالرمادي. الطلبات اللي جاية من الإيميل بتتحسب في صفحة التسويق في الحالتين.")}</p>
+        {field("source", "utm_source")}
+        {field("medium", "utm_medium")}
+        {field("campaign", "utm_campaign")}
       </div>
     </Modal>
   );

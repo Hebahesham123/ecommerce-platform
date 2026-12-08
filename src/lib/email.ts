@@ -146,7 +146,34 @@ export type TextButtonStyle = {
   imageShape?: ImageShape;
 };
 
+/** This email's own UTM values (⋯ → Edit UTM parameters); empty ones use the defaults. `enabled` is from older emails and no longer read. */
 export type UtmParams = { enabled?: boolean; source?: string; medium?: string; campaign?: string };
+/** The store's default UTMs for all emails (store_settings.data.email_utm). */
+export type UtmDefaults = { source?: string; medium?: string };
+export const UTM_MAX = 200;
+
+/** An email name as part of a utm_campaign value. */
+export const utmSlug = (s: string) =>
+  s
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60) || "email";
+
+/**
+ * The UTM values an email's links get: its own, else the store's defaults,
+ * else utm_source=email, utm_medium=email, utm_campaign=<email name>_<campaign id>.
+ * The same rule for the Edit UTM dialog and for the send.
+ */
+export function resolveUtm(utm: UtmParams | undefined, defaults: UtmDefaults | undefined, emailName: string, campaignId: string | null | undefined): { source: string; medium: string; campaign: string } {
+  const v = (x: string | undefined) => (x ?? "").trim().slice(0, UTM_MAX);
+  return {
+    source: v(utm?.source) || v(defaults?.source) || "email",
+    medium: v(utm?.medium) || v(defaults?.medium) || "email",
+    campaign: v(utm?.campaign) || `${utmSlug(emailName)}${campaignId ? `_${campaignId}` : ""}`.slice(0, UTM_MAX),
+  };
+}
 
 type S<T> = { id: string } & SectionStyle & T;
 

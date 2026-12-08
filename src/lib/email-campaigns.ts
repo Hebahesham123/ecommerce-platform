@@ -1,6 +1,6 @@
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { DEFAULT_BRAND, applyMergeTags, renderEmailHtml, type EmailBrand, type EmailTemplate, type MergeContext } from "@/lib/email";
+import { DEFAULT_BRAND, applyMergeTags, renderEmailHtml, type EmailBrand, type EmailTemplate, type MergeContext, type UtmDefaults } from "@/lib/email";
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";
 import { bulkSender } from "@/lib/mailer";
@@ -40,6 +40,17 @@ export function isEmail(v: unknown): v is string {
  */
 export async function shopName(): Promise<string> {
   return (await shopInfo()).shop_name;
+}
+
+/** The store's default UTMs for every email (Email → Sender → Default UTMs). */
+export async function readUtmDefaults(): Promise<UtmDefaults> {
+  try {
+    const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
+    const u = ((data?.data ?? {}) as Record<string, unknown>).email_utm as UtmDefaults | undefined;
+    return { source: String(u?.source ?? "").trim(), medium: String(u?.medium ?? "").trim() };
+  } catch {
+    return {};
+  }
 }
 
 /** Marketing → Email → Brand settings (store_settings.data.email_brand), defaults filled in. */
@@ -179,9 +190,10 @@ export async function startCampaign(id: string): Promise<{ ok: true; recipients:
 /** The final HTML for one recipient. */
 export function renderForRecipient(
   template: EmailTemplate,
-  campaign: { name: string; subject: string; preheader: string; discount_code: string },
+  campaign: { id?: string | null; name: string; subject: string; preheader: string; discount_code: string },
   send: { token: string; merge: Record<string, string> },
   shop: string | Record<string, string>,
+  utmDefaults?: UtmDefaults,
 ): { subject: string; html: string; text: string } {
   const info = typeof shop === "string" ? { shop_name: shop } : shop;
   const ctx: MergeContext = {
@@ -210,7 +222,7 @@ export function renderForRecipient(
     preheader: campaign.preheader || template.preheader,
   };
   const raw = renderEmailHtml(t, ctx);
-  const html = trackEmailHtml(raw, send.token, campaign.name || campaign.subject, template.theme?.utm);
+  const html = trackEmailHtml(raw, send.token, campaign.name || campaign.subject, template.theme?.utm, campaign.id, utmDefaults);
   const subject = applyMergeTags(t.subject, ctx).replace(/\s+,/g, ",").trim();
   return { subject, html, text: htmlToText(html) };
 }
@@ -264,7 +276,7 @@ async function runOnce(): Promise<void> {
   }
   const perMinute = Math.min(600, Math.max(1, Number(process.env.EMAIL_RATE_PER_MINUTE) || 30));
   const gap = Math.ceil(60_000 / perMinute);
-  const shop = await shopInfo();
+  const [shop, utmDefaults] = await Promise.all([shopInfo(), readUtmDefaults()]);
 
   try {
     for (const c of active as Row[]) {
@@ -283,9 +295,10 @@ async function runOnce(): Promise<void> {
           const started = Date.now();
           const msg = renderForRecipient(
             template,
-            { name: String(c.name ?? ""), subject: String(c.subject ?? ""), preheader: String(c.preheader ?? ""), discount_code: String(c.discount_code ?? "") },
+            { id, name: String(c.name ?? ""), subject: String(c.subject ?? ""), preheader: String(c.preheader ?? ""), discount_code: String(c.discount_code ?? "") },
             { token: String(s.token), merge: (s.merge as Record<string, string>) ?? {} },
             shop,
+            utmDefaults,
           );
           const unsub = unsubscribeUrl(String(s.token));
           const res = await mailer.send({

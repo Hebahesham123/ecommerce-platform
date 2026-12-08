@@ -441,7 +441,8 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
         <UtmDialog
           ar={ar}
           value={tpl.theme.utm}
-          emailName={tpl.name}
+          emailName={tpl.name || tpl.subject || "Email"}
+          campaignId={campaign?.id ?? null}
           onClose={() => setDialog(null)}
           onSave={(utm) => {
             update((t) => ({ ...t, theme: { ...t.theme, utm } }));

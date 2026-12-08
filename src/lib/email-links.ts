@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "crypto";
-import type { UtmParams } from "@/lib/email";
+import { resolveUtm, type UtmDefaults, type UtmParams } from "@/lib/email";
 
 /**
  * The links inside a marketing email, the way Shopify Email does them:
@@ -111,22 +111,10 @@ export function decodeDest(u: string): string {
   }
 }
 
-const slug = (s: string) =>
-  s
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60) || "email";
-
-/** The tags an email's links get: its own settings, or email / email / <campaign name>. Null when turned off. */
-export function utmTags(utm: UtmParams | undefined, campaign: string): Record<"utm_source" | "utm_medium" | "utm_campaign", string> | null {
-  if (utm?.enabled === false) return null;
-  return {
-    utm_source: (utm?.source ?? "").trim() || "email",
-    utm_medium: (utm?.medium ?? "").trim() || "email",
-    utm_campaign: (utm?.campaign ?? "").trim() || slug(campaign),
-  };
+/** The tags an email's links get (see resolveUtm): its own values, the store's defaults, or email / email / <name>_<campaign id>. */
+export function utmTags(utm: UtmParams | undefined, emailName: string, campaignId?: string | null, defaults?: UtmDefaults): Record<"utm_source" | "utm_medium" | "utm_campaign", string> {
+  const r = resolveUtm(utm, defaults, emailName, campaignId);
+  return { utm_source: r.source, utm_medium: r.medium, utm_campaign: r.campaign };
 }
 
 /** A link with the UTM tags added. A link that has UTM tags of its own keeps just those. */
@@ -146,9 +134,9 @@ export function withUtm(dest: string, tags: Record<string, string> | null): stri
  * Make a rendered email trackable: wrap every web link, add the UTM tags, add
  * the open pixel. Unsubscribe and mailto/tel links are left untouched.
  */
-export function trackEmailHtml(html: string, token: string, campaign: string, utm?: UtmParams): string {
+export function trackEmailHtml(html: string, token: string, emailName: string, utm?: UtmParams, campaignId?: string | null, defaults?: UtmDefaults): string {
   const unsub = unsubscribeUrl(token);
-  const tags = utmTags(utm, campaign);
+  const tags = utmTags(utm, emailName, campaignId, defaults);
   const out = html.replace(/href="([^"]+)"/gi, (m, raw: string) => {
     const href = raw.replace(/&amp;/g, "&");
     if (!/^https?:\/\//i.test(href) || href === unsub) return m;
