@@ -72,9 +72,11 @@ export async function shopInfo(): Promise<Record<string, string>> {
       shop_address: own(brand.address) || [v("address1"), v("city"), v("governorate"), v("zip"), v("country")].filter(Boolean).join(", "),
       shop_phone: own(brand.phone) || v("store_phone"),
       shop_email: own(brand.email) || v("store_email"),
+      // Settings → General → Timezone; countdown end times are in it.
+      shop_timezone: v("timezone") || "Africa/Cairo",
     };
   } catch {
-    return { shop_name: "BeautyBar", shop_address: "", shop_phone: "", shop_email: "" };
+    return { shop_name: "BeautyBar", shop_address: "", shop_phone: "", shop_email: "", shop_timezone: "Africa/Cairo" };
   }
 }
 

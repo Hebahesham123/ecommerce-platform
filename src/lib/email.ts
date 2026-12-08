@@ -69,7 +69,41 @@ export type SectionStyle = {
   hidden?: boolean;
 };
 
-export type ColumnItem = { image: string; title: string; text: string; href: string };
+/**
+ * One column of a Multicolumn section: [Image] [Text] [Button]. `href` is the
+ * button's link; `title` is from older sections (shown bold above the text).
+ */
+export type ColumnItem = {
+  image: string;
+  title: string;
+  text: string;
+  href: string;
+  alt?: string;
+  imageHref?: string;
+  buttonText?: string;
+  showImage?: boolean;
+  showText?: boolean;
+  showButton?: boolean;
+};
+
+/** Text and button styling shared by Image with text and Multicolumn. */
+export type TextButtonStyle = {
+  textFont?: string;
+  textSize?: number;
+  /** Text color (older sections: `color`). */
+  color: string;
+  linkColor?: string;
+  buttonFont?: string;
+  buttonSize?: number;
+  buttonBg?: string;
+  buttonColor?: string;
+  buttonOutline?: boolean;
+  buttonShape?: ButtonShape;
+  buttonFull?: boolean;
+  imageShape?: ImageShape;
+};
+
+export type UtmParams = { enabled?: boolean; source?: string; medium?: string; campaign?: string };
 
 type S<T> = { id: string } & SectionStyle & T;
 
@@ -182,8 +216,22 @@ export type EmailBlock =
       instagram?: string;
       tiktok?: string;
     }>
+  /** Video: the link's thumbnail with a ▶ on it (api/email/video-thumb); `thumb` overrides it (older sections). */
   | S<{ type: "video"; thumb: string; href: string; align: Align; caption?: string }>
-  | S<{ type: "countdown"; heading: string; endsAt: string; color: string; boxBg: string; boxColor: string }>
+  | S<{
+      type: "countdown";
+      heading: string;
+      /** Older sections: one local date-time. Newer ones use endDate + endTime in the store's timezone. */
+      endsAt: string;
+      endDate?: string;
+      endTime?: string;
+      href?: string;
+      font?: string;
+      color: string;
+      hideLabels?: boolean;
+      boxBg: string;
+      boxColor: string;
+    }>
   | S<{
       type: "collection";
       image: string;
@@ -250,8 +298,34 @@ export type EmailBlock =
       buttonColor?: string;
       buttonShape?: ButtonShape;
     }>
-  | S<{ type: "imagetext"; image: string; heading: string; text: string; href: string; buttonText: string; imageSide: "left" | "right"; color: string }>
-  | S<{ type: "columns"; items: ColumnItem[]; align: Align; color: string }>
+  | S<
+      {
+        type: "imagetext";
+        image: string;
+        heading: string;
+        text: string;
+        /** The button's link. */
+        href: string;
+        buttonText: string;
+        imageSide: "left" | "right";
+        alt?: string;
+        imageHref?: string;
+        showImage?: boolean;
+        showText?: boolean;
+        showButton?: boolean;
+        align?: Align;
+      } & TextButtonStyle
+    >
+  | S<
+      {
+        type: "columns";
+        items: ColumnItem[];
+        align: Align;
+        /** Image above (top) or below (bottom) the text. */
+        position?: "top" | "bottom";
+        spacing?: boolean;
+      } & TextButtonStyle
+    >
   | S<{ type: "html"; html: string }>;
 
 export type EmailBlockType = EmailBlock["type"];
@@ -269,6 +343,10 @@ export type EmailTheme = {
   radius?: number;
   /** The "From" name for this email; empty = the sending mailbox's name. */
   fromName?: string;
+  /** UTM tags added to every link when the email is sent (⋯ → Edit UTM parameters). */
+  utm?: UtmParams;
+  /** Set on a template saved with "Save as template": listed with the templates, not as an email. */
+  savedTemplate?: boolean;
 };
 
 export type EmailTemplate = {
@@ -288,10 +366,11 @@ export const DEFAULT_THEME: EmailTheme = {
   accent: "#111111",
   fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
   width: 600,
+  border: "#FAFAFA",
 };
 
 /** The look the new templates use: square, white page, no outer grey. */
-const CLEAN_THEME: EmailTheme = { ...DEFAULT_THEME, pageBg: "#ffffff", radius: 0, border: "" };
+const CLEAN_THEME: EmailTheme = { ...DEFAULT_THEME, pageBg: "#ffffff", radius: 0, border: "#FAFAFA" };
 
 // ---- Brand ------------------------------------------------------------------
 /**
@@ -381,9 +460,28 @@ export const MERGE_TAGS: { tag: string; label: string }[] = [
 
 export type MergeContext = Record<string, string>;
 
+/**
+ * Liquid-style names for the same values, for Custom HTML:
+ * {{customer.first_name}} = {{first_name}}, {{shop.name}} = {{shop_name}}…
+ */
+export const MERGE_ALIASES: Record<string, string> = {
+  "customer.first_name": "first_name",
+  "customer.name": "name",
+  "customer.orders_count": "order_count",
+  "customer.total_spent": "total_spent",
+  "shop.name": "shop_name",
+  "shop.address": "shop_address",
+  "shop.phone": "shop_phone",
+  "shop.email": "shop_email",
+  "shop.url": "site_url",
+  "discount.code": "discount_code",
+  "unsubscribe.url": "unsubscribe_url",
+};
+
 export function applyMergeTags(text: string, ctx: MergeContext): string {
-  return String(text ?? "").replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (m, key) => {
-    const v = ctx[String(key).toLowerCase()];
+  return String(text ?? "").replace(/\{\{\s*([a-z_]+(?:\.[a-z_]+)?)\s*\}\}/gi, (m, key) => {
+    const k = String(key).toLowerCase();
+    const v = ctx[MERGE_ALIASES[k] ?? k];
     return v == null ? m : v;
   });
 }
@@ -397,6 +495,7 @@ export const SAMPLE_CONTEXT: MergeContext = {
   shop_phone: "",
   shop_email: "",
   site_url: "",
+  shop_timezone: "Africa/Cairo",
   discount_code: "WELCOME10",
   order_count: "3",
   total_spent: "1,250 EGP",
@@ -417,7 +516,7 @@ const col = (c: string | undefined, fallback: string) => (c && /^#[0-9a-f]{3,8}$
  */
 export function richText(s: string, linkColor = ""): string {
   return esc(s)
-    .replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+|\{\{\s*[a-z_]+\s*\}\})\)/gi, (_m, label: string, href: string) => `<a href="${href}" style="${linkColor ? `color:${linkColor};` : ""}text-decoration:underline">${label}</a>`)
+    .replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+|\{\{\s*[a-z_.]+\s*\}\})\)/gi, (_m, label: string, href: string) => `<a href="${href}" style="${linkColor ? `color:${linkColor};` : ""}text-decoration:underline">${label}</a>`)
     .replace(/\n/g, "<br>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
@@ -428,12 +527,12 @@ const PLACEHOLDER = (label: string, h = 64) =>
 
 const SHAPE_RADIUS: Record<ButtonShape, number> = { square: 0, rounded: 8, pill: 999 };
 
-function btnHtml(text: string, href: string, bg: string, color: string, font: string, opts: { radius?: number; outline?: boolean; fullWidth?: boolean; shape?: ButtonShape; size?: number; edit?: boolean } = {}): string {
+function btnHtml(text: string, href: string, bg: string, color: string, font: string, opts: { radius?: number; outline?: boolean; fullWidth?: boolean; shape?: ButtonShape; size?: number; edit?: boolean | string } = {}): string {
   const r = opts.shape ? SHAPE_RADIUS[opts.shape] : opts.radius ?? 4;
   const style = opts.outline
     ? `background:transparent;color:${bg};border:2px solid ${bg}`
     : `background:${bg};color:${color};border:2px solid ${bg}`;
-  return `<a href="${esc(href || "#")}" style="display:${opts.fullWidth ? "block" : "inline-block"};${style};font-family:${font};font-size:${opts.size ?? 15}px;font-weight:700;text-decoration:none;padding:12px 28px;border-radius:${r}px;text-align:center">${opts.edit ? `<span data-edit="text">${esc(text)}</span>` : esc(text)}</a>`;
+  return `<a href="${esc(href || "#")}" style="display:${opts.fullWidth ? "block" : "inline-block"};${style};font-family:${font};font-size:${opts.size ?? 15}px;font-weight:700;text-decoration:none;padding:12px 28px;border-radius:${r}px;text-align:center">${opts.edit ? `<span data-edit="${typeof opts.edit === "string" ? opts.edit : "text"}">${esc(text)}</span>` : esc(text)}</a>`;
 }
 
 /**
@@ -446,6 +545,71 @@ export const checkoutHref = (base: string, variantId: string) =>
 /** "Apply discount": /discount/CODE saves the code for checkout, then opens `redirect` in the store. */
 export const discountHref = (base: string, code: string, redirect?: string) =>
   `${base}/discount/${encodeURIComponent(code)}?redirect=${encodeURIComponent(redirect || "/")}`;
+
+/** A YouTube or Vimeo link's provider and video id, or null. */
+export function videoInfo(url: string): { provider: "youtube" | "vimeo"; id: string } | null {
+  const u = String(url ?? "").trim();
+  const yt = u.match(/^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{6,15})/i);
+  if (yt) return { provider: "youtube", id: yt[1] };
+  const vm = u.match(/^https?:\/\/(?:www\.|player\.)?vimeo\.com\/(?:video\/|channels\/[\w-]+\/|groups\/[\w-]+\/videos\/)?(\d{5,12})/i);
+  if (vm) return { provider: "vimeo", id: vm[1] };
+  return null;
+}
+
+export const DEFAULT_TIMEZONE = "Africa/Cairo";
+export const COUNTDOWN_SIZE = { width: 520 };
+
+/** A countdown's end as a wall time in the store's timezone ("2026-12-09T18:00"). */
+export function countdownEnd(b: Extract<EmailBlock, { type: "countdown" }>): string {
+  if (b.endDate) return `${b.endDate}T${b.endTime || "00:00"}`;
+  return (b.endsAt || "").slice(0, 16);
+}
+
+/** The animated GIF (api/email/countdown.gif) that counts down each time the email is opened. */
+export function countdownSrc(b: Extract<EmailBlock, { type: "countdown" }>, base: string, tz: string): string {
+  const q = new URLSearchParams({
+    end: countdownEnd(b),
+    tz,
+    font: b.font ?? "futura",
+    color: col(b.color, "#000000").replace("#", ""),
+    bg: col(b.background, "#ffffff").replace("#", ""),
+    labels: b.hideLabels ? "0" : "1",
+  });
+  return `${base}/api/email/countdown.gif?${q.toString()}`;
+}
+
+const countdownAlt = (b: Extract<EmailBlock, { type: "countdown" }>) => `Ends ${countdownEnd(b).replace("T", " ")}`;
+
+/** An <img> (or the grey placeholder) with one of the image shapes, optionally linked. */
+function imageEl(src: string, alt: string, shape: ImageShape, href: string): string {
+  const sh = shape === "rounded" ? "border-radius:12px;" : shape === "circle" ? "border-radius:50%;aspect-ratio:1/1;object-fit:cover;" : shape === "square" ? "aspect-ratio:1/1;object-fit:cover;" : "";
+  const img = src
+    ? `<img src="${esc(src)}" alt="${esc(alt)}" style="display:block;width:100%;height:auto;border:0;${sh}">`
+    : `<div style="background:#f3f4f6;padding:60px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif;${shape === "rounded" ? "border-radius:12px;" : ""}"><div style="font-size:26px;line-height:1">&#128444;</div>Image</div>`;
+  return href ? `<a href="${esc(href)}">${img}</a>` : img;
+}
+
+/** Image with text and Multicolumn: their shared text and button styling, resolved. */
+function tbStyle(b: TextButtonStyle, theme: EmailTheme, f: string) {
+  return {
+    font: fontCss(b.textFont, f),
+    size: b.textSize ?? 16,
+    color: col(b.color, theme.text),
+    link: col(b.linkColor ?? "", ""),
+    btnFont: fontCss(b.buttonFont, f),
+    btnBg: col(b.buttonBg, "#111111"),
+    btnColor: col(b.buttonColor, "#ffffff"),
+    btnOpts: { shape: b.buttonShape ?? "rounded", outline: b.buttonOutline, fullWidth: b.buttonFull, size: b.buttonSize ?? 16 } as { shape: ButtonShape; outline?: boolean; fullWidth?: boolean; size: number },
+  };
+}
+
+/** The canvas preview of Custom HTML: no scripts, frames, event handlers or javascript: links. */
+function previewSafe(html: string): string {
+  return html
+    .replace(/<(script|iframe|object|embed|form|style)\b[\s\S]*?(<\/\1\s*>|$)/gi, "")
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(href|src)\s*=\s*(["']?)\s*javascript:[^"'>\s]*\2/gi, '$1="#"');
+}
 
 /** Default padding of each section type, [top/bottom, left/right]. */
 function defaultPad(t: EmailBlockType): [number, number] {
@@ -478,7 +642,9 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
   const m = (s: string) => applyMergeTags(s, ctx);
   // In the editor (ctx.__edit = "1") text is shown as typed, merge tags included, and marked for inline editing.
   const editing = ctx.__edit === "1";
-  const rich = (text: string, link: string) => (editing ? `<div data-edit="text">${richText(text, link)}</div>` : richText(m(text), link));
+  // `path` is the field the canvas writes an inline edit back to (see the editor's CanvasBlock).
+  const rich = (text: string, link: string, path = "text") => (editing ? `<div data-edit="${path}" data-rich="1">${richText(text, link)}</div>` : richText(m(text), link));
+  const mobile = ctx.__mobile === "1";
   switch (b.type) {
     case "logo": {
       const showLogo = b.mode === "logo" || (b.mode !== "name" && Boolean(b.src));
@@ -585,29 +751,23 @@ ${icons ? `<td valign="top" width="45%" style="text-align:right">${icons}</td>` 
       return box(`${icons ? `<div style="margin-bottom:14px">${icons}</div>` : ""}${shopLines}${extra}${unsub}`, align);
     }
     case "video": {
-      const thumb = b.thumb
-        ? `<img src="${esc(b.thumb)}" alt="" style="display:block;width:100%;height:auto;border:0">`
-        : PLACEHOLDER("Video", 110);
-      const play = `<div style="margin-top:-62px;margin-bottom:14px;text-align:center"><span style="display:inline-block;width:48px;height:48px;line-height:48px;border-radius:50%;background:rgba(255,255,255,.9);color:#111;font-size:20px;text-align:center">&#9654;</span></div>`;
-      return `<a href="${esc(m(b.href || "#"))}" style="display:block;text-decoration:none">${thumb}${play}</a>${
+      const href = m(b.href || "");
+      const base = (ctx.site_url || "").replace(/\/+$/, "");
+      const src = b.thumb || (videoInfo(href) ? `${base}/api/email/video-thumb?url=${encodeURIComponent(href)}` : "");
+      const img = src
+        ? `<img src="${esc(src)}" width="${theme.width}" alt="${esc(m(b.caption || "Play video"))}" style="display:block;width:100%;max-width:100%;height:auto;border:0">`
+        : `<div style="background:#f3f4f6;padding:90px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif"><div style="font-size:34px;line-height:1">&#9654;</div>Video</div>`;
+      // A custom picture (older sections) gets the ▶ drawn over it here; the generated thumbnail has it built in.
+      const play = b.thumb ? `<div style="margin-top:-62px;margin-bottom:14px;text-align:center"><span style="display:inline-block;width:48px;height:48px;line-height:48px;border-radius:50%;background:rgba(255,255,255,.9);color:#111;font-size:20px;text-align:center">&#9654;</span></div>` : "";
+      return `<a href="${esc(href || "#")}" style="display:block;text-decoration:none">${img}${play}</a>${
         b.caption ? `<div style="font-family:${f};font-size:14px;color:${theme.text};text-align:${b.align};padding:8px 24px">${esc(m(b.caption))}</div>` : ""
       }`;
     }
     case "countdown": {
-      const end = new Date(b.endsAt).getTime();
-      const left = Math.max(0, isNaN(end) ? 0 : end - Date.now());
-      const parts: [number, string][] = [
-        [Math.floor(left / 86_400_000), "Days"],
-        [Math.floor((left % 86_400_000) / 3_600_000), "Hours"],
-        [Math.floor((left % 3_600_000) / 60_000), "Minutes"],
-      ];
-      const boxes = parts
-        .map(
-          ([n, l]) =>
-            `<td style="padding:0 6px"><div style="background:${col(b.boxBg, "#111111")};color:${col(b.boxColor, "#ffffff")};font-family:${f};border-radius:6px;padding:12px 0;width:72px;text-align:center"><div style="font-size:28px;font-weight:700;line-height:1">${String(n).padStart(2, "0")}</div><div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;margin-top:4px">${l}</div></div></td>`,
-        )
-        .join("");
-      return `${b.heading ? `<div style="font-family:${f};font-size:20px;font-weight:700;color:${col(b.color, theme.text)};text-align:center;margin-bottom:14px">${esc(m(b.heading))}</div>` : ""}<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto"><tr>${boxes}</tr></table>`;
+      const base = (ctx.site_url || "").replace(/\/+$/, "");
+      const img = `<img src="${esc(countdownSrc(b, base, ctx.shop_timezone || DEFAULT_TIMEZONE))}" width="${COUNTDOWN_SIZE.width}" alt="${esc(countdownAlt(b))}" style="display:inline-block;width:${COUNTDOWN_SIZE.width}px;max-width:100%;height:auto;border:0">`;
+      const href = b.href && b.href !== "https://" ? m(b.href) : "";
+      return `${b.heading ? `<div style="font-family:${f};font-size:20px;font-weight:700;color:${col(b.color, theme.text)};text-align:center;margin-bottom:14px">${esc(m(b.heading))}</div>` : ""}<div style="text-align:center">${href ? `<a href="${esc(href)}">${img}</a>` : img}</div>`;
     }
     case "collection": {
       const c = col(b.color, theme.text);
@@ -664,32 +824,50 @@ ${on(b.showButton) && b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b
 ${b.showRequirements && b.requirements ? `<div style="font-size:12px;line-height:1.5;margin-top:12px;opacity:.75">${esc(b.requirements)}</div>` : ""}</div>`;
     }
     case "imagetext": {
-      const c = col(b.color, theme.text);
-      const img = `<td width="50%" valign="middle" style="padding:0 8px">${b.image ? `<img src="${esc(b.image)}" alt="" style="display:block;width:100%;height:auto;border:0">` : PLACEHOLDER("Image", 70)}</td>`;
-      const txt = `<td width="50%" valign="middle" style="padding:0 8px;font-family:${f};color:${c}">
-<div style="font-size:22px;font-weight:700;line-height:1.25">${esc(m(b.heading))}</div>
-${b.text ? `<div style="font-size:15px;line-height:1.6;margin-top:8px">${richText(m(b.text))}</div>` : ""}
-${b.buttonText ? `<div style="margin-top:14px">${btnHtml(m(b.buttonText), m(b.href), "#111111", "#ffffff", f)}</div>` : ""}</td>`;
-      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><tr>${b.imageSide === "right" ? txt + img : img + txt}</tr></table>`;
+      const st = tbStyle(b, theme, f);
+      const showImg = b.showImage !== false;
+      const showTxt = b.showText !== false;
+      const showBtn = b.showButton !== false && Boolean(b.buttonText);
+      const a = b.align ?? "left";
+      const imgHtml = showImg ? imageEl(b.image, m(b.alt ?? ""), b.imageShape ?? "square", b.imageHref ? m(b.imageHref) : "") : "";
+      const txtHtml = `<div style="font-family:${st.font};color:${st.color};text-align:${a}">
+${b.heading ? `<div style="font-size:22px;font-weight:700;line-height:1.25;margin-bottom:8px">${esc(m(b.heading))}</div>` : ""}
+${showTxt ? `<div style="font-size:${st.size}px;line-height:1.6">${rich(b.text, st.link)}</div>` : ""}
+${showBtn ? `<div style="margin-top:14px">${btnHtml(editing ? b.buttonText : m(b.buttonText), m(b.href || "#"), st.btnBg, st.btnColor, st.btnFont, { ...st.btnOpts, edit: editing ? "buttonText" : false })}</div>` : ""}</div>`;
+      if (!showImg) return txtHtml;
+      // Phones: picture on top, then the text. Desktop: side by side (dir=rtl puts the picture on the right).
+      if (mobile) return `${imgHtml}<div style="padding-top:16px">${txtHtml}</div>`;
+      const cell = (html: string) => `<td class="es-col" width="50%" valign="middle" dir="ltr" style="padding:0 8px">${html}</td>`;
+      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" ${b.imageSide === "right" ? 'dir="rtl" ' : ""}style="table-layout:fixed"><tr>${cell(imgHtml)}${cell(txtHtml)}</tr></table>`;
     }
     case "columns": {
-      const c = col(b.color, theme.text);
-      const n = Math.max(1, Math.min(3, b.items.length || 1));
-      const w = Math.floor(100 / n);
-      const cells = (b.items.length ? b.items : [{ image: "", title: "Column", text: "", href: "" }])
-        .slice(0, 3)
-        .map(
-          (it) => `<td valign="top" width="${w}%" style="padding:8px;font-family:${f};color:${c};text-align:${b.align}">
-${it.image ? `<img src="${esc(it.image)}" alt="" style="display:block;width:100%;height:auto;border:0">` : PLACEHOLDER("&nbsp;", 46)}
-${it.title ? `<div style="font-size:17px;font-weight:700;margin-top:10px">${it.href ? `<a href="${esc(m(it.href))}" style="color:${c};text-decoration:none">${esc(m(it.title))}</a>` : esc(m(it.title))}</div>` : ""}
-${it.text ? `<div style="font-size:14px;line-height:1.55;margin-top:4px">${richText(m(it.text))}</div>` : ""}</td>`,
-        )
-        .join("");
+      const st = tbStyle(b, theme, f);
+      const a = b.align ?? "left";
+      const gap = b.spacing === false ? 0 : 8;
+      const items = (b.items.length ? b.items : [{ image: "", title: "", text: "", href: "" }]).slice(0, 3);
+      const w = Math.floor(100 / items.length);
+      const col1 = (it: ColumnItem, i: number) => {
+        const img = it.showImage !== false ? imageEl(it.image, m(it.alt ?? ""), b.imageShape ?? "none", it.imageHref ? m(it.imageHref) : "") : "";
+        const label = it.buttonText ?? "";
+        const txt = `${it.title ? `<div style="font-size:17px;font-weight:700;margin-top:10px">${esc(m(it.title))}</div>` : ""}
+${it.showText !== false ? `<div style="font-size:${st.size}px;line-height:1.55;margin-top:10px">${rich(it.text, st.link, `items.${i}.text`)}</div>` : ""}
+${it.showButton !== false && label ? `<div style="margin-top:12px">${btnHtml(editing ? label : m(label), m(it.href || "#"), st.btnBg, st.btnColor, st.btnFont, { ...st.btnOpts, edit: editing ? `items.${i}.buttonText` : false })}</div>` : ""}`;
+        const body = b.position === "bottom" ? `${txt}<div style="margin-top:12px">${img}</div>` : `${img}${txt}`;
+        return `<div style="font-family:${st.font};color:${st.color};text-align:${a}">${body}</div>`;
+      };
+      if (mobile) return items.map((it, i) => `<div style="padding:${gap}px 0">${col1(it, i)}</div>`).join("");
+      const cells = items.map((it, i) => `<td class="es-col" valign="top" width="${w}%" style="padding:${gap}px">${col1(it, i)}</td>`).join("");
       return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><tr>${cells}</tr></table>`;
     }
-    case "html":
-      // Cleaned on the server when the template is saved (see sanitizeTemplateHtml in actions).
-      return applyMergeTags(b.html || "", ctx);
+    case "html": {
+      const html = (b.html || "").trim();
+      if (!html)
+        return editing
+          ? `<div style="background:#f3f4f6;padding:46px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif"><div style="font:700 30px monospace;line-height:1">{/}</div><div style="margin-top:8px">Custom HTML</div></div>`
+          : "";
+      // Cleaned on the server when the template is saved (sanitizeTemplateHtml in actions); the canvas also drops scripts and handlers.
+      return applyMergeTags(editing ? previewSafe(html) : html, ctx);
+    }
     default:
       return "";
   }
@@ -800,7 +978,7 @@ export function renderEmailHtml(t: EmailTemplate, ctx: MergeContext = SAMPLE_CON
     : "";
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(
     applyMergeTags(t.subject, ctx),
-  )}</title><style>@media only screen and (max-width:${theme.width + 40}px){.email-card{width:100%!important}}</style></head>
+  )}</title><style>@media only screen and (max-width:${theme.width + 40}px){.email-card{width:100%!important}.es-col{display:block!important;width:100%!important;box-sizing:border-box}}</style></head>
 <body style="margin:0;padding:0;background:${col(theme.pageBg, "#f3f4f6")}">${preheader}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${col(theme.pageBg, "#f3f4f6")}">
 <tr><td align="center" style="padding:24px 12px">
@@ -896,9 +1074,12 @@ export function newBlock(type: SectionKind): EmailBlock {
         socials: {},
       };
     case "video":
-      return { id, type, thumb: "", href: "https://", align: "center", caption: "" };
-    case "countdown":
-      return { id, type, heading: "Sale ends in", endsAt: inDays(3), color: "#111111", boxBg: "#111111", boxColor: "#ffffff" };
+      return { id, type, thumb: "", href: "", align: "center", caption: "", background: "#FFFFFF" };
+    case "countdown": {
+      // Spec defaults: ends tomorrow, Futura, black on white, no padding.
+      const end = inDays(1);
+      return { id, type, heading: "", endsAt: end, endDate: end.slice(0, 10), endTime: "12:00", href: "", font: "futura", color: "#000000", hideLabels: false, boxBg: "#111111", boxColor: "#ffffff", background: "#FFFFFF", padY: 0, padX: 0 };
+    }
     case "collection":
       return {
         id,
@@ -943,20 +1124,35 @@ export function newBlock(type: SectionKind): EmailBlock {
         buttonShape: "rounded",
       };
     case "imagetext":
-      return { id, type, image: "", heading: "Tell your story", text: "Pair an image with a short message.", href: "https://", buttonText: "Learn more", imageSide: "left", color: "#111111" };
+      return {
+        id,
+        type,
+        image: "",
+        heading: "",
+        text: "This is a text field. Add and edit content here.",
+        href: "",
+        buttonText: "Learn more",
+        imageSide: "left",
+        imageShape: "square",
+        align: "left",
+        color: "#111111",
+        textSize: 16,
+        buttonShape: "rounded",
+      };
     case "columns":
       return {
         id,
         type,
-        align: "center",
+        align: "left",
+        position: "top",
+        spacing: true,
         color: "#111111",
-        items: [
-          { image: "", title: "Column one", text: "A short line of text.", href: "" },
-          { image: "", title: "Column two", text: "A short line of text.", href: "" },
-        ],
+        textSize: 16,
+        buttonShape: "rounded",
+        items: [0, 1].map(() => ({ image: "", title: "", text: "This is a text field. Add and edit content here.", href: "", buttonText: "Learn more" })),
       };
     case "html":
-      return { id, type, html: '<p style="font-family:Arial,sans-serif;font-size:16px;text-align:center">Your HTML here</p>' };
+      return { id, type, html: "" };
   }
 }
 
