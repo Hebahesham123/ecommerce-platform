@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useI18n, num, egp } from "@/lib/i18n";
 import { PageHeader } from "@/components/page-header";
 import { Card, Badge } from "@/components/ui";
@@ -11,9 +11,8 @@ import {
   Pagination,
   usePagination,
 } from "@/components/dashboard-ui";
-import { IcInbox, IcCustomers, IcSend, IcCopy, IcX } from "@/components/icons";
+import { IcInbox, IcCustomers, IcSend, IcX } from "@/components/icons";
 import {
-  starterTemplates,
   renderEmailHtml,
   SAMPLE_CONTEXT,
   type EmailTemplate,
@@ -27,6 +26,8 @@ import {
   type RuleField,
 } from "@/lib/segments";
 import { useTemplates, useSegments } from "@/lib/email-store";
+import { TemplatesGallery } from "./templates-gallery";
+import { errText } from "./email-errors";
 import { listEmailAudience } from "./audience-actions";
 import {
   audienceCountAction,
@@ -35,7 +36,6 @@ import {
   getSenderAction,
   listCampaignsAction,
   resubscribeAction,
-  saveTemplateAction,
   saveCampaignDraftAction,
   saveSenderAction,
   sendCampaignAction,
@@ -133,7 +133,7 @@ function EmailInner() {
         ))}
       </div>
 
-      {tab === "templates" && <TemplatesTab ar={ar} />}
+      {tab === "templates" && <TemplatesGallery ar={ar} />}
       {tab === "audiences" && (
         <>
           <AudiencesTab ar={ar} audience={audience} loaded={audienceLoaded} />
@@ -143,97 +143,6 @@ function EmailInner() {
       {tab === "campaigns" && <CampaignsTab ar={ar} senderReady={Boolean(sender?.configured)} />}
       {tab === "sender" && <SenderTab ar={ar} sender={sender} onSaved={loadSender} />}
     </>
-  );
-}
-
-// ---- Templates --------------------------------------------------------------
-function TemplatesTab({ ar }: { ar: boolean }) {
-  const router = useRouter();
-  const [templates, setTemplates] = useTemplates();
-  const [picking, setPicking] = useState(false);
-  // Each card mounts a rendering iframe, so keep the mounted count bounded.
-  const pg = usePagination(templates, { perPage: 12 });
-
-  async function createFrom(starterId: string) {
-    const starter = starterTemplates().find((t) => t.id === starterId) ?? starterTemplates()[0];
-    const id = uuid();
-    const t: EmailTemplate = { ...starter, id, name: `${starter.name} copy`, updatedAt: Date.now() };
-    // Saved before the editor opens it, so the editor finds it.
-    const r = await saveTemplateAction(t);
-    if (!r.ok) return;
-    setTemplates((prev) => [r.data, ...prev]);
-    setPicking(false);
-    router.push(`/email/editor/${id}`);
-  }
-  function duplicate(t: EmailTemplate) {
-    const copy = { ...t, id: uuid(), name: `${t.name} copy`, updatedAt: Date.now() };
-    setTemplates((prev) => [copy, ...prev]);
-  }
-  function remove(id: string) {
-    setTemplates((prev) => prev.filter((t) => t.id !== id));
-  }
-
-  return (
-    <Card className="p-4">
-      <div className="mb-4 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-ink">{ar ? "قوالب البريد" : "Email templates"}</h3>
-        <button onClick={() => setPicking((p) => !p)} className="btn-primary h-9 px-3 text-sm">
-          + {ar ? "قالب جديد" : "New template"}
-        </button>
-      </div>
-
-      {picking && (
-        <div className="mb-4 rounded-xl border border-line bg-surface-page p-3">
-          <div className="mb-2 text-xs font-medium text-ink-muted">{ar ? "ابدأ من قالب جاهز" : "Start from a ready template"}</div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {starterTemplates().map((s) => (
-              <button
-                key={s.id}
-                onClick={() => createFrom(s.id)}
-                className="rounded-xl border border-line bg-surface p-3 text-start hover:border-brand-600"
-              >
-                <div className="text-sm font-semibold text-ink">{s.name}</div>
-                <div className="mt-0.5 line-clamp-1 text-xs text-ink-soft">{s.subject || (ar ? "بدون موضوع" : "No subject")}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {templates.length === 0 ? (
-        <p className="py-10 text-center text-sm text-ink-soft">{ar ? "لا توجد قوالب بعد." : "No templates yet."}</p>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {pg.items.map((t) => (
-            <div key={t.id} className="overflow-hidden rounded-xl border border-line">
-              <button onClick={() => router.push(`/email/editor/${t.id}`)} className="block w-full bg-surface-page" aria-label="Edit">
-                <span className="block h-40 overflow-hidden">
-                  <iframe
-                    title={t.name}
-                    srcDoc={renderEmailHtml(t, SAMPLE_CONTEXT)}
-                    tabIndex={-1}
-                    className="pointer-events-none h-[400px] w-[250%] origin-top-left scale-[0.4] border-0 bg-white"
-                  />
-                </span>
-              </button>
-              <div className="flex items-center gap-2 border-t border-line px-3 py-2">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-semibold text-ink">{t.name}</div>
-                  <div className="truncate text-xs text-ink-soft">{t.subject || (ar ? "بدون موضوع" : "No subject")}</div>
-                </div>
-                <button onClick={() => router.push(`/email/editor/${t.id}`)} className="btn-outline h-8 px-2 text-xs">{ar ? "تعديل" : "Edit"}</button>
-                <button onClick={() => duplicate(t)} className="btn-ghost h-8 w-8 p-0 text-ink-muted" aria-label="Duplicate"><IcCopy className="h-3.5 w-3.5" /></button>
-                <button onClick={() => remove(t.id)} className="btn-ghost h-8 w-8 p-0 text-rose-500" aria-label="Delete"><IcX className="h-3.5 w-3.5" /></button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="-mx-4 -mb-4 mt-4">
-        <Pagination {...pg} perPageOptions={[6, 12, 24, 48]} />
-      </div>
-    </Card>
   );
 }
 
@@ -447,19 +356,6 @@ function SegmentBuilder({
 }
 
 // ---- Campaigns --------------------------------------------------------------
-const ERRORS: Record<string, { ar: string; en: string }> = {
-  smtp_not_configured: { ar: "أضيفي بريد الإرسال أولاً من تبويب «المُرسِل».", en: "Set up the sending mailbox first, in the Sender tab." },
-  choose_template: { ar: "اختاري قالباً.", en: "Choose a template." },
-  subject_required: { ar: "اكتبي موضوع الرسالة.", en: "Write a subject line." },
-  discount_code_required: { ar: "القالب يستخدم {{discount_code}} — اكتبي كود الخصم.", en: "The template uses {{discount_code}} — enter the discount code." },
-  unsubscribe_link_required: { ar: "القالب يحتاج رابط إلغاء الاشتراك في التذييل.", en: "The template needs an unsubscribe link (footer block with Unsubscribe on)." },
-  no_recipients: { ar: "لا يوجد مستلمون لديهم بريد صالح في هذا الجمهور.", en: "Nobody in this audience has a valid, subscribed email." },
-  schedule_in_past: { ar: "وقت الجدولة في الماضي.", en: "The scheduled time is in the past." },
-  bad_email: { ar: "عنوان البريد غير صالح.", en: "That email address isn't valid." },
-  campaign_already_sent: { ar: "هذه الحملة أُرسلت بالفعل.", en: "This campaign has already been sent." },
-  only_drafts_can_be_deleted: { ar: "يمكن حذف المسودات فقط.", en: "Only drafts can be deleted." },
-};
-const errText = (e: string, ar: boolean) => (ERRORS[e] ? ERRORS[e][ar ? "ar" : "en"] : e);
 
 const STATUS: Record<CampaignStatus, { ar: string; en: string; tone: string }> = {
   draft: { ar: "مسودة", en: "Draft", tone: "bg-slate-100 text-slate-600" },

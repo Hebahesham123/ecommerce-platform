@@ -2,7 +2,17 @@
 
 import { requireAdmin } from "@/lib/admin-guard";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { starterTemplates, DEFAULT_THEME, SAMPLE_CONTEXT, type EmailTemplate } from "@/lib/email";
+import {
+  starterTemplates,
+  fillDynamicProducts,
+  DEFAULT_THEME,
+  SAMPLE_CONTEXT,
+  SEEDED_STARTERS,
+  type EmailProduct,
+  type EmailTemplate,
+} from "@/lib/email";
+import { safeEmailHtml } from "@/lib/safe-html";
+import { listStoreProducts, type StoreProduct } from "@/app/store/actions";
 import { presetSegments, type Segment } from "@/lib/segments";
 import { readSmtp, sendMail } from "@/lib/mailer";
 import {
@@ -11,6 +21,7 @@ import {
   isEmail,
   recipientsFor,
   renderForRecipient,
+  shopInfo,
   shopName,
   startCampaign,
   type CampaignStats,
@@ -41,7 +52,7 @@ async function seedOnce(): Promise<void> {
   if (flags.seeded) return;
   const now = new Date().toISOString();
   await sb.from("email_templates").upsert(
-    starterTemplates().map((t) => ({ id: t.id, name: t.name, subject: t.subject, preheader: t.preheader, theme: t.theme, blocks: t.blocks, created_at: now, updated_at: now })),
+    starterTemplates().filter((t) => SEEDED_STARTERS.includes(t.id)).map((t) => ({ id: t.id, name: t.name, subject: t.subject, preheader: t.preheader, theme: t.theme, blocks: t.blocks, created_at: now, updated_at: now })),
     { onConflict: "id", ignoreDuplicates: true },
   );
   await sb.from("email_segments").upsert(
@@ -98,7 +109,7 @@ export async function saveTemplateAction(t: EmailTemplate): Promise<R<EmailTempl
     subject: String(t.subject ?? "").slice(0, 300),
     preheader: String(t.preheader ?? "").slice(0, 300),
     theme: t.theme ?? DEFAULT_THEME,
-    blocks: Array.isArray(t.blocks) ? t.blocks : [],
+    blocks: Array.isArray(t.blocks) ? t.blocks.map((b) => (b?.type === "html" ? { ...b, html: safeEmailHtml(b.html) } : b)) : [],
     updated_at: new Date().toISOString(),
   };
   const { data, error } = await getServerSupabase().from("email_templates").upsert(row, { onConflict: "id" }).select("*").single();
@@ -247,11 +258,47 @@ async function upsertCampaign(input: CampaignInput, extra: Record<string, unknow
   return error ? { ok: false, error: error.message } : { ok: true, data: String(data.id) };
 }
 
-/** The template frozen into the campaign when it is scheduled or sent. */
+/** The cheapest variant's "was" price, when it is above what it sells for. */
+function compareAtOf(p: StoreProduct): string {
+  const v = p.variants.find((x) => x.price === p.priceMin && x.compareAt != null && x.compareAt > (x.price ?? 0));
+  return v ? `${v.compareAt} EGP` : "";
+}
+
+/** The newest products in the store, as email product cards (for "Dynamic" product sections). */
+async function newestEmailProducts(): Promise<EmailProduct[]> {
+  const r = await listStoreProducts();
+  if (!r.ok) return [];
+  const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, "");
+  return [...r.data].reverse().slice(0, 12).map((p) => ({
+    title: p.name,
+    price: p.priceMin != null ? `${p.priceMin} EGP` : "",
+    compareAt: compareAtOf(p),
+    image: p.image ?? "",
+    href: `${site}/store/product/${p.id}`,
+  }));
+}
+
+/** For the editor's preview: the shop details a footer shows. */
+export async function shopInfoAction(): Promise<R<Record<string, string>>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  return { ok: true, data: await shopInfo() };
+}
+
+/** For the editor: what a "Dynamic" product section will show right now. */
+export async function dynamicProductsAction(): Promise<R<EmailProduct[]>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  return { ok: true, data: await newestEmailProducts() };
+}
+
+/** The template frozen into the campaign when it is scheduled or sent, dynamic products filled in. */
 async function snapshot(templateId: string | null): Promise<EmailTemplate | null> {
   if (!templateId) return null;
   const { data } = await getServerSupabase().from("email_templates").select("*").eq("id", templateId).maybeSingle();
-  return data ? toTemplate(data as Row) : null;
+  if (!data) return null;
+  const t = toTemplate(data as Row);
+  return fillDynamicProducts(t, await newestEmailProducts());
 }
 
 function checkReady(input: CampaignInput, tpl: EmailTemplate | null): string | null {
@@ -259,8 +306,10 @@ function checkReady(input: CampaignInput, tpl: EmailTemplate | null): string | n
   if (!(input.subject || tpl.subject).trim()) return "subject_required";
   const usesCode = JSON.stringify(tpl.blocks).includes("{{discount_code}}") || (input.subject || tpl.subject).includes("{{discount_code}}");
   if (usesCode && !input.discountCode.trim()) return "discount_code_required";
-  const hasUnsub = tpl.blocks.some((b) => b.type === "footer" && b.unsubscribe) || JSON.stringify(tpl.blocks).includes("{{unsubscribe_url}}");
+  const hasUnsub = tpl.blocks.some((b) => b.type === "footer") || JSON.stringify(tpl.blocks).includes("{{unsubscribe_url}}");
   if (!hasUnsub) return "unsubscribe_link_required";
+  if (tpl.blocks.some((b) => b.type === "products" && !b.hidden && b.items.length === 0)) return "add_products";
+  if (tpl.blocks.some((b) => b.type === "collection" && !b.hidden && !b.handle && !/^https?:\/\/[^/]+\/./.test(b.href))) return "choose_collection";
   return null;
 }
 
@@ -269,6 +318,62 @@ export async function saveCampaignDraftAction(input: CampaignInput): Promise<R<s
   if (!isSupabaseConfigured()) return notReady;
   try {
     return await upsertCampaign(input, { status: "draft", scheduled_at: null });
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+export type DraftView = { id: string; status: CampaignStatus; segmentId: string | null; discountCode: string; scheduledAt: string | null };
+const EDITABLE: CampaignStatus[] = ["draft", "scheduled", "failed", "cancelled"];
+
+/**
+ * Every email that is opened in the editor is an email (a campaign), not just a
+ * template: the newest one of this template that can still change, or a new draft.
+ */
+export async function openDraftAction(templateId: string): Promise<R<DraftView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    const sb = getServerSupabase();
+    const view = (r: Row): DraftView => ({
+      id: String(r.id),
+      status: r.status as CampaignStatus,
+      segmentId: (r.segment_id as string) ?? null,
+      discountCode: String(r.discount_code ?? ""),
+      scheduledAt: (r.scheduled_at as string) ?? null,
+    });
+    const { data: found, error } = await sb
+      .from("email_campaigns")
+      .select("id, status, segment_id, discount_code, scheduled_at")
+      .eq("template_id", templateId)
+      .in("status", EDITABLE)
+      .order("updated_at", { ascending: false })
+      .limit(1);
+    if (error) return { ok: false, error: error.message };
+    if (found?.length) return { ok: true, data: view(found[0] as Row) };
+    const { data: t } = await sb.from("email_templates").select("name, subject, preheader").eq("id", templateId).maybeSingle();
+    if (!t) return { ok: false, error: "template_not_found" };
+    const made = await upsertCampaign(
+      { name: String(t.name ?? ""), subject: String(t.subject ?? ""), preheader: String(t.preheader ?? ""), templateId, segmentId: null, discountCode: "" },
+      { status: "draft", scheduled_at: null },
+    );
+    if (!made.ok) return made;
+    return { ok: true, data: { id: made.data, status: "draft", segmentId: null, discountCode: "", scheduledAt: null } };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+/** Autosave of the email's details (name, subject, audience…) into its campaign; its status is left alone. */
+export async function syncCampaignAction(input: CampaignInput): Promise<R> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  if (!input.id) return { ok: true, data: undefined };
+  try {
+    const r = await upsertCampaign(input);
+    // Already sent: nothing of it can change any more, and that is not an error here.
+    if (!r.ok && r.error !== "campaign_already_sent") return r;
+    return { ok: true, data: undefined };
   } catch (e) {
     return { ok: false, error: msg(e) };
   }
@@ -346,7 +451,7 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
   if (!isEmail(to)) return { ok: false, error: "bad_email" };
   const tpl = await snapshot(input.templateId);
   if (!tpl) return { ok: false, error: "choose_template" };
-  const shop = await shopName();
+  const shop = await shopInfo();
   const m = renderForRecipient(
     tpl,
     { name: input.name, subject: input.subject, preheader: input.preheader, discount_code: input.discountCode || SAMPLE_CONTEXT.discount_code },
