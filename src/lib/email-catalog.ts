@@ -1,6 +1,6 @@
 import "server-only";
 import { getServerSupabase } from "@/lib/supabase/server";
-import { getCatalog, loadSoldByTitle, type ProductDrop } from "@/lib/storefront-data";
+import { getCatalog, type ProductDrop } from "@/lib/storefront-data";
 import { siteBase } from "@/lib/email-links";
 import { discountLive } from "@/lib/email-discount";
 import { DYNAMIC_MAX, dynamicCount, dynamicSpec, isPersonal, type CatalogStatus, type DynamicSpec, type EmailProduct, type EmailTemplate } from "@/lib/email";
@@ -147,10 +147,9 @@ function dropToEmail(p: ProductDrop): EmailProduct {
   };
 }
 
-/** Live products, by best-selling first (the storefront's own count). */
+/** Live products, by best-selling first (the storefront's own count, which the catalog puts on each product). */
 async function bestSelling(list: ProductDrop[]): Promise<ProductDrop[]> {
-  const sold = await loadSoldByTitle();
-  const n = (p: ProductDrop) => sold.get(p.title.trim().toLowerCase()) ?? 0;
+  const n = (p: ProductDrop) => Number((p as { sold_count?: unknown }).sold_count ?? 0) || 0;
   return [...list].sort((a, b) => n(b) - n(a));
 }
 

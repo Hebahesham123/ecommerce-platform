@@ -723,7 +723,7 @@ async function loadCollectionDefs(): Promise<CollectionDef[]> {
  * the catalog because it changes slowly and reads every order line.
  */
 let soldCache: { at: number; value: Map<string, number> } | null = null;
-export async function loadSoldByTitle(): Promise<Map<string, number>> {
+async function loadSoldByTitle(): Promise<Map<string, number>> {
   if (soldCache && Date.now() - soldCache.at < 5 * 60_000) return soldCache.value;
   const out = new Map<string, number>();
   try {
