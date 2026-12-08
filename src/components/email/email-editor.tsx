@@ -454,8 +454,12 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
           defaultName={tpl.name || L(ar, "My template", "قالبي")}
           onClose={() => setDialog(null)}
           onSave={async (name) => {
-            // A copy, kept with the templates: later edits to this email don't change it.
-            const copy: EmailTemplate = { ...structuredClone(tpl), id: crypto.randomUUID(), name, theme: { ...tpl.theme, savedTemplate: true }, updatedAt: Date.now() };
+            // A copy, kept with the templates: later edits to this email don't change it. A template
+            // is sections and colours: this email's From name and UTM tags stay with this email.
+            const theme = { ...structuredClone(tpl.theme), savedTemplate: true };
+            delete theme.utm;
+            delete theme.fromName;
+            const copy: EmailTemplate = { ...structuredClone(tpl), id: crypto.randomUUID(), name, theme, updatedAt: Date.now() };
             const r = await saveTemplateAction(copy);
             if (!r.ok) return errText(r.error, ar);
             setDialog(null);
