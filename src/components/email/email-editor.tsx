@@ -25,6 +25,7 @@ import {
   type EmailProduct,
   type EmailTemplate,
   type SectionKind,
+  needsEmailSanitizer,
 } from "@/lib/email";
 import { useSegments } from "@/lib/email-store";
 import {
@@ -48,6 +49,7 @@ import {
 import { errText } from "@/app/(admin)/email/email-errors";
 import { EmailColors, SectionSettings } from "./section-settings";
 import { htmlToMarkup } from "./inline-edit";
+import { useEmailSanitizer } from "./use-email-sanitizer";
 import { ChangeTemplateDialog, SaveTemplateDialog, SendTestDialog, UtmDialog, withTemplate } from "./template-dialogs";
 import { EmailThumb } from "@/app/(admin)/email/templates-gallery";
 
@@ -311,6 +313,8 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
   // Loaded, and Settings → General → Timezone is empty: times are in DEFAULT_TIMEZONE, and the editor says so.
   const tzMissing = "shop_timezone" in shop && !shop.shop_timezone;
   const shown = useMemo(() => fillDynamicProducts(tpl, dynamic), [tpl, dynamic]);
+  // sanitize-html is downloaded only once the email has a Custom Liquid section; re-renders when it arrives.
+  useEmailSanitizer(needsEmailSanitizer(shown));
   // The email's own text direction (right-to-left for Arabic), not the dashboard's.
   const dir = emailDir(shown);
   const ctx = useMemo(

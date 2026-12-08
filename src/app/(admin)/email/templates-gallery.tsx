@@ -14,7 +14,9 @@ import {
   DEFAULT_THEME,
   type EmailTemplate,
   type StarterCategory,
+  needsEmailSanitizer,
 } from "@/lib/email";
+import { useEmailSanitizer } from "@/components/email/use-email-sanitizer";
 import { useTemplates } from "@/lib/email-store";
 import { createTemplateAction, listCampaignsAction, type CampaignView } from "./actions";
 
@@ -296,6 +298,7 @@ export function EmailThumb({ template }: { template: EmailTemplate }) {
   const box = useRef<HTMLSpanElement>(null);
   const [scale, setScale] = useState(0.6);
   const width = template.theme.width || 600;
+  const sanitizer = useEmailSanitizer(needsEmailSanitizer(template));
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -310,7 +313,8 @@ export function EmailThumb({ template }: { template: EmailTemplate }) {
         'style="padding:24px 12px"',
         'style="padding:0"',
       ),
-    [template],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `sanitizer` changes once the Custom Liquid cleaner has loaded
+    [template, sanitizer],
   );
   return (
     <span ref={box} dir="ltr" className="relative block aspect-[1/1.02] overflow-hidden" style={{ background: template.theme.cardBg }}>
@@ -328,7 +332,9 @@ export function EmailThumb({ template }: { template: EmailTemplate }) {
 }
 
 function PreviewDialog({ ar, template, name, busy, onClose, onSelect }: { ar: boolean; template: EmailTemplate; name: string; busy: boolean; onClose: () => void; onSelect: () => void }) {
-  const html = useMemo(() => renderEmailHtml({ ...template, theme: { ...template.theme, pageBg: "#ffffff" } }, SAMPLE_CONTEXT), [template]);
+  const sanitizer = useEmailSanitizer(needsEmailSanitizer(template));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `sanitizer` changes once the Custom Liquid cleaner has loaded
+  const html = useMemo(() => renderEmailHtml({ ...template, theme: { ...template.theme, pageBg: "#ffffff" } }, SAMPLE_CONTEXT), [template, sanitizer]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);

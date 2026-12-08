@@ -1,4 +1,5 @@
 import sanitizeHtml from "sanitize-html";
+import { setEmailSanitizer } from "./email";
 
 /**
  * The rules for HTML a merchant writes into an email (the Custom Liquid
@@ -32,3 +33,6 @@ export function safeEmailHtml(html: string | null | undefined): string {
     },
   });
 }
+
+// Loading this module is what lets lib/email render Custom Liquid sections.
+setEmailSanitizer(safeEmailHtml);

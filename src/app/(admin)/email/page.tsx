@@ -16,7 +16,9 @@ import {
   renderEmailHtml,
   SAMPLE_CONTEXT,
   type EmailTemplate,
+  needsEmailSanitizer,
 } from "@/lib/email";
+import { useEmailSanitizer } from "@/components/email/use-email-sanitizer";
 import {
   filterAudience,
   FIELD_LABELS,
@@ -394,6 +396,7 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [preview, setPreview] = useState<EmailTemplate | null>(null);
+  useEmailSanitizer(needsEmailSanitizer(preview));
 
   const reload = useCallback(async () => {
     const r = await listCampaignsAction();

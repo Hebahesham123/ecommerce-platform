@@ -1,5 +1,7 @@
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+// Loads the Custom Liquid sanitizer into lib/email (sending must never skip it).
+import "@/lib/email-sanitize";
 import { DEFAULT_BRAND, hasPersonalProducts, applyMergeTags, renderEmailHtml, type EmailBrand, type EmailTemplate, type MergeContext, type UtmDefaults } from "@/lib/email";
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";

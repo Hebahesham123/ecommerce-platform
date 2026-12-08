@@ -9,7 +9,6 @@
 
 import { SOCIAL_NETWORKS, type SocialNetwork } from "./social-icons";
 import { liquidError, renderLiquid } from "./email-liquid";
-import { safeEmailHtml } from "./email-sanitize";
 
 export type Align = "left" | "center" | "right";
 export type ButtonShape = "square" | "rounded" | "pill";
@@ -1163,13 +1162,13 @@ ${it.showButton !== false && label ? `<div style="margin-top:12px">${btnHtml(edi
       // Liquid (lib/email-liquid): output escaped unless | raw, no includes, time/size limits.
       // The source is cleaned when the template is saved, and what it renders to goes
       // through the same sanitizer (lib/email-sanitize) — on the canvas and in the email.
-      if (b.engine !== "liquid") return safeEmailHtml(applyMergeTags(html, ctx, (v) => esc(v).replace(/'/g, "&#39;")));
+      if (b.engine !== "liquid") return cleanCustomHtml(applyMergeTags(html, ctx, (v) => esc(v).replace(/'/g, "&#39;")), editing);
       const out = renderLiquid(html, ctx);
       if (out.error)
         return editing
           ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 14px;color:#b91c1c;font:13px/1.5 sans-serif"><b>Liquid error:</b> ${esc(out.error)}</div>`
           : "";
-      return safeEmailHtml(out.html);
+      return cleanCustomHtml(out.html, editing);
     }
     default:
       return "";
@@ -1266,6 +1265,29 @@ export function footerSocials(b: Extract<EmailBlock, { type: "footer" }>): { net
     const url = (urls[net.key] ?? "").trim();
     return /^https?:\/\/\S+$/i.test(url) ? [{ net, url }] : [];
   });
+}
+
+/**
+ * The Custom Liquid section's output cleaner (lib/email-sanitize, sanitize-html).
+ * It isn't imported here so that the browser only downloads it for templates
+ * that have such a section: lib/email-sanitize fills this slot when it loads.
+ * Server code that sends imports lib/email-sanitize; without it, rendering a
+ * Custom Liquid section on the server throws instead of sending unclean HTML.
+ */
+let sanitizer: ((html: string) => string) | null = null;
+export function setEmailSanitizer(fn: (html: string) => string): void {
+  sanitizer = fn;
+}
+export const emailSanitizerReady = (): boolean => sanitizer != null;
+/** Does this template have a Custom Liquid section with something in it (so it needs the sanitizer)? */
+export const needsEmailSanitizer = (t: Pick<EmailTemplate, "blocks"> | null | undefined): boolean =>
+  !!t?.blocks?.some((b) => b.type === "html" && !!(b.html || "").trim());
+
+function cleanCustomHtml(html: string, editing: boolean): string {
+  if (sanitizer) return sanitizer(html);
+  if (typeof window === "undefined") throw new Error("email_sanitizer_not_loaded");
+  // In the browser, while lib/email-sanitize is still loading.
+  return editing ? `<div style="background:#f3f4f6;padding:46px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif">…</div>` : "";
 }
 
 export function blockHtml(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string {
