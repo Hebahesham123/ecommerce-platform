@@ -1236,7 +1236,11 @@ function ReviewDialog({
               <div className="min-w-0 flex-1">
                 {isScheduled && scheduledAt && (
                   <div className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                    {L(ar, `Scheduled for ${storeTime(scheduledAt, tz, false)}. It goes out as it was when you scheduled it: to include later changes, update the schedule.`, `متجدول ${storeTime(scheduledAt, tz, true)}. هيتبعت زي ما كان وقت الجدولة: علشان التعديلات اللي بعدها تتبعت، حدّثي الجدولة.`)}
+                    {L(
+                      ar,
+                      `Scheduled for ${storeTime(scheduledAt, tz, false)}. It goes out exactly as it was when you scheduled it: the content, subject, preview text, audience and discount code. Changes you make now are kept in the email but not sent, unless you click Update schedule.`,
+                      `متجدول ${storeTime(scheduledAt, tz, true)}. هيتبعت بالظبط زي ما كان وقت الجدولة: المحتوى والموضوع ونص المعاينة والجمهور وكود الخصم. أي تعديل دلوقتي بيتحفظ في الإيميل بس مش هيتبعت، إلا لو دوستي «تحديث الجدولة».`,
+                    )}
                   </div>
                 )}
                 {row(L(ar, "Email", "الإيميل"), tpl.name || "—")}
