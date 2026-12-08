@@ -21,7 +21,7 @@ import {
 } from "@/lib/email";
 import { catalogStatus, dynamicLists, giftCardProducts, pickerCollections, pickerProducts, type PickerProduct } from "@/lib/email-catalog";
 import { readEmailBrand, readUtmDefaults } from "@/lib/email-campaigns";
-import { safeEmailHtml } from "@/lib/safe-html";
+import { safeEmailHtml } from "@/lib/email-sanitize";
 import { shieldLiquid } from "@/lib/email-liquid";
 import { presetSegments, type Segment } from "@/lib/segments";
 import { readSmtp, sendMail } from "@/lib/mailer";
