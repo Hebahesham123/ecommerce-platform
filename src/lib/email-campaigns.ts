@@ -1,8 +1,9 @@
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { DEFAULT_BRAND, applyMergeTags, renderEmailHtml, type EmailBrand, type EmailTemplate, type MergeContext, type UtmDefaults } from "@/lib/email";
+import { DEFAULT_BRAND, hasPersonalProducts, applyMergeTags, renderEmailHtml, type EmailBrand, type EmailTemplate, type MergeContext, type UtmDefaults } from "@/lib/email";
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";
+import { personalize, recommender } from "@/lib/email-catalog";
 import { openTransport, readTransportSettings, sesAllowance, type SendResult, type Transport } from "@/lib/email-transport";
 import { cropHosts, htmlToText, newToken, sendBlocker, siteBase, trackEmailHtml, unsubscribeUrl } from "@/lib/email-links";
 
@@ -400,7 +401,7 @@ async function claimBatch(campaignId: string, n: number): Promise<Row[]> {
   const nowIso = new Date().toISOString();
   const { data } = await sb
     .from("email_sends")
-    .select("id,email,token,merge,attempts")
+    .select("id,email,phone,token,merge,attempts")
     .eq("campaign_id", campaignId)
     .eq("status", "queued")
     .or(`next_attempt_at.is.null,next_attempt_at.lte.${nowIso}`)
@@ -433,8 +434,10 @@ async function sendBatch(
 ): Promise<SendResult[]> {
   const sb = getServerSupabase();
   const meta = { id: c.id, name: String(c.row.name ?? ""), subject: String(c.row.subject ?? ""), preheader: String(c.row.preheader ?? ""), discount_code: String(c.row.discount_code ?? "") };
+  // Similar / Complementary sections: each recipient's own products, from their orders.
+  const rec = hasPersonalProducts(c.template) ? await recommender(batch.map((s) => String(s.phone ?? ""))) : null;
   // Render the whole batch first, then send it at the limiter's pace.
-  const msgs = batch.map((s) => ({ s, msg: renderForRecipient(c.template, meta, { token: String(s.token), merge: (s.merge as Record<string, string>) ?? {} }, shop, utmDefaults) }));
+  const msgs = batch.map((s) => ({ s, msg: renderForRecipient(rec ? personalize(c.template, rec, String(s.phone ?? "")) : c.template, meta, { token: String(s.token), merge: (s.merge as Record<string, string>) ?? {} }, shop, utmDefaults) }));
   let stop = false;
   return Promise.all(
     msgs.map(async ({ s, msg }): Promise<SendResult> => {

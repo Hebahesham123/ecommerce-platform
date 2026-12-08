@@ -58,8 +58,33 @@ export const PICK_MAX = { products: 6, express: 1, collections: 9 } as const;
 export type EmailCollection = { id: string; handle: string; title: string; image: string; href: string; count?: number };
 
 /** Where a "Dynamic" product section's products come from. */
+/** Older sections' single choice; new ones use scope + display (dynamicSpec). */
 export type DynamicRule = "newest" | "bestsellers" | "collection";
-export const dynamicKey = (rule: DynamicRule | undefined, handle?: string) => (rule === "collection" ? `collection:${handle ?? ""}` : rule ?? "newest");
+/** Dynamic section "Display": the store-wide lists, or picked per recipient from their orders. */
+export type DynamicDisplay = "bestsellers" | "newest" | "similar" | "complementary" | "both";
+export const PERSONAL_DISPLAYS: readonly DynamicDisplay[] = ["similar", "complementary", "both"];
+/** A Dynamic section's "Product count" range and default. */
+export const DYNAMIC_MAX = 12;
+export const DYNAMIC_DEFAULT = 3;
+export type DynamicSpec = { scope: "all" | "collection"; handle: string; display: DynamicDisplay };
+
+/** What a Dynamic section shows, older sections (rule) included. */
+export function dynamicSpec(b: { rule?: DynamicRule; ruleHandle?: string; scope?: "all" | "collection"; display?: DynamicDisplay }): DynamicSpec {
+  const scope = b.scope ?? (b.rule === "collection" ? "collection" : "all");
+  const display = b.display ?? (b.rule === "bestsellers" ? "bestsellers" : "newest");
+  return { scope, handle: scope === "collection" ? b.ruleHandle ?? "" : "", display };
+}
+
+export const isPersonal = (d: DynamicDisplay) => PERSONAL_DISPLAYS.includes(d);
+
+/**
+ * The store-wide list a section is filled from: "<display>:<collection>".
+ * Per-recipient displays are filled with best sellers here (the preview, and
+ * anyone with no orders) and replaced per recipient at send time.
+ */
+export function dynamicKey(spec: DynamicSpec): string {
+  return `${isPersonal(spec.display) ? "bestsellers" : spec.display}:${spec.handle}`;
+}
 
 /**
  * Fonts a section's text can use: the picker's list ("Select font"), in its
@@ -243,8 +268,12 @@ export type EmailBlock =
       showCompare?: boolean;
       compareColor?: string;
       buttonRadius?: number;
-      /** Dynamic sections: newest products, best sellers or one collection's products. */
+      /** Dynamic sections (older ones): newest products, best sellers or one collection's products. */
       rule?: DynamicRule;
+      /** Dynamic: all products or one collection (ruleHandle). */
+      scope?: "all" | "collection";
+      /** Dynamic: which products (see DynamicDisplay). */
+      display?: DynamicDisplay;
       ruleHandle?: string;
       ruleTitle?: string;
       showDescription?: boolean;
@@ -1191,6 +1220,8 @@ export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; s
         else if (st.includes("partial")) warnings.push({ code: "product_partly_unavailable", level: "warning", blockId: b.id });
       }
     }
+    if (b.type === "products" && b.source === "dynamic" && dynamicSpec(b).scope === "collection" && !dynamicSpec(b).handle)
+      errors.push({ code: "choose_collection", level: "error", blockId: b.id });
     if (b.type === "collection" && (b.collections ? b.collections.length === 0 : !b.handle && !/^https?:\/\/[^/]+\/./.test(b.href)))
       errors.push({ code: "choose_collection", level: "error", blockId: b.id });
     if (b.type === "discount") {
@@ -1285,7 +1316,17 @@ ${body}
 // ---- Dynamic products -------------------------------------------------------
 /** The product lists a template's "dynamic" sections need, as dynamicKey()s. */
 export function dynamicKeys(t: EmailTemplate): string[] {
-  return [...new Set(t.blocks.flatMap((b) => (b.type === "products" && b.source === "dynamic" ? [dynamicKey(b.rule, b.ruleHandle)] : [])))];
+  return [...new Set(t.blocks.flatMap((b) => (b.type === "products" && b.source === "dynamic" ? [dynamicKey(dynamicSpec(b))] : [])))];
+}
+
+/** How many products a Dynamic section shows. */
+export function dynamicCount(b: { limit?: number; columns?: number; display?: DynamicDisplay }): number {
+  return Math.min(DYNAMIC_MAX, Math.max(1, b.limit ?? (b.display ? DYNAMIC_DEFAULT : b.columns ?? 2)));
+}
+
+/** Does the template have a section picked per recipient (Similar / Complementary)? */
+export function hasPersonalProducts(t: EmailTemplate): boolean {
+  return t.blocks.some((b) => b.type === "products" && b.source === "dynamic" && !b.hidden && isPersonal(dynamicSpec(b).display));
 }
 
 /**
@@ -1298,7 +1339,7 @@ export function fillDynamicProducts(t: EmailTemplate, lists: EmailProduct[] | Re
   return {
     ...t,
     blocks: t.blocks.map((b) =>
-      b.type === "products" && b.source === "dynamic" ? { ...b, items: pick(dynamicKey(b.rule, b.ruleHandle)).slice(0, Math.max(1, b.limit ?? b.columns ?? 2)) } : b,
+      b.type === "products" && b.source === "dynamic" ? { ...b, items: pick(dynamicKey(dynamicSpec(b))).slice(0, dynamicCount(b)) } : b,
     ),
   };
 }

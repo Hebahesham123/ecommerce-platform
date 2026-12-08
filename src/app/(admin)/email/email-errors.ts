@@ -20,7 +20,7 @@ export const ERRORS: Record<string, { ar: string; en: string }> = {
   campaign_already_sent: { ar: "هذه الحملة أُرسلت بالفعل.", en: "This campaign has already been sent." },
   only_drafts_can_be_deleted: { ar: "يمكن حذف المسودات فقط.", en: "Only drafts can be deleted." },
   add_products: { ar: "اختاري منتج", en: "Select a product" },
-  choose_collection: { ar: "فيه سكشن مجموعة من غير ما تختاري المجموعة.", en: "A collection section has no collection selected." },
+  choose_collection: { ar: "اختاري مجموعة", en: "Select a collection" },
   choose_segment: { ar: "اختاري الشريحة", en: "Select a segment" },
   button_link_required: { ar: "ضيفي رابط للزرار", en: "Add a button link" },
   link_empty: { ar: "الزرار ده مالوش رابط.", en: "This button has no link." },

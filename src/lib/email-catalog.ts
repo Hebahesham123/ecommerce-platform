@@ -3,7 +3,7 @@ import { getServerSupabase } from "@/lib/supabase/server";
 import { getCatalog, loadSoldByTitle, type ProductDrop } from "@/lib/storefront-data";
 import { siteBase } from "@/lib/email-links";
 import { discountLive } from "@/lib/email-discount";
-import type { CatalogStatus, DynamicRule, EmailProduct } from "@/lib/email";
+import { DYNAMIC_MAX, dynamicCount, dynamicSpec, isPersonal, type CatalogStatus, type DynamicSpec, type EmailProduct, type EmailTemplate } from "@/lib/email";
 import { emailMoney as money, type PickerProduct } from "@/lib/email-picker";
 
 export type { PickerProduct, PickerVariant } from "@/lib/email-picker";
@@ -146,28 +146,183 @@ function dropToEmail(p: ProductDrop): EmailProduct {
   };
 }
 
-/** The products a "Dynamic" section shows, by dynamicKey ("newest", "bestsellers", "collection:<handle>"). */
+/** Live products, by best-selling first (the storefront's own count). */
+async function bestSelling(list: ProductDrop[]): Promise<ProductDrop[]> {
+  const sold = await loadSoldByTitle();
+  const n = (p: ProductDrop) => sold.get(p.title.trim().toLowerCase()) ?? 0;
+  return [...list].sort((a, b) => n(b) - n(a));
+}
+
+const newestFirst = (list: ProductDrop[]) => [...list].sort((a, b) => String(b.published_at ?? b.created_at ?? "").localeCompare(String(a.published_at ?? a.created_at ?? "")));
+
+/**
+ * The store-wide lists "Dynamic" sections are filled from, by dynamicKey
+ * ("<display>:<collection handle>"; older keys "newest", "bestsellers" and
+ * "collection:<handle>" still work). Only products that can be bought.
+ */
 export async function dynamicLists(keys: string[]): Promise<Record<string, EmailProduct[]>> {
   const out: Record<string, EmailProduct[]> = {};
   if (!keys.length) return out;
   const cat = await getCatalog(STORE_MOUNT);
   const live = cat.products.filter((p) => p.available);
   for (const key of keys) {
-    const [rule, handle] = key.split(":") as [DynamicRule, string | undefined];
-    let list: ProductDrop[] = [];
-    if (rule === "bestsellers") {
-      // The storefront's own "Best selling" count: the last 5,000 orders that were not cancelled.
-      const sold = await loadSoldByTitle();
-      const n = (p: ProductDrop) => sold.get(p.title.trim().toLowerCase()) ?? 0;
-      list = [...live].sort((a, b) => n(b) - n(a));
-    } else if (rule === "collection") {
-      list = (cat.collectionByHandle.get(handle ?? "")?.products ?? []).filter((p) => p.available);
-    } else {
-      list = [...live].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
-    }
-    out[key] = list.slice(0, 12).map(dropToEmail);
+    const [first, rest] = key.split(":");
+    // Older keys: "collection:<handle>" meant the collection's newest.
+    const display = first === "collection" ? "newest" : first;
+    const handle = first === "collection" ? rest ?? "" : rest ?? "";
+    const pool = handle ? (cat.collectionByHandle.get(handle)?.products ?? []).filter((p) => p.available) : live;
+    const list = display === "bestsellers" ? await bestSelling(pool) : newestFirst(pool);
+    out[key] = list.slice(0, DYNAMIC_MAX).map(dropToEmail);
   }
   return out;
+}
+
+// ---- Per-recipient products (Similar / Complementary) ---------------------------------
+
+type Index = { at: number; itemsByOrder: Map<string, string[]>; ordersByTitle: Map<string, string[]> };
+let coIndex: Index | null = null;
+
+/** Which products were bought together, over the last 5,000 orders that weren't cancelled. Cached five minutes. */
+async function purchaseIndex(): Promise<Index> {
+  if (coIndex && Date.now() - coIndex.at < 5 * 60_000) return coIndex;
+  const sb = getServerSupabase();
+  const itemsByOrder = new Map<string, string[]>();
+  const ordersByTitle = new Map<string, string[]>();
+  const { data: orders } = await sb.from("store_orders").select("id,lifecycle").order("created_at", { ascending: false }).limit(5000);
+  const kept = ((orders ?? []) as Row[]).filter((o) => !/cancel|void/i.test(String(o.lifecycle ?? ""))).map((o) => String(o.id));
+  for (let i = 0; i < kept.length; i += 500) {
+    const { data: lines } = await sb.from("store_order_items").select("order_id,product_name").in("order_id", kept.slice(i, i + 500));
+    for (const l of (lines ?? []) as Row[]) {
+      const o = String(l.order_id);
+      const t = String(l.product_name ?? "").trim().toLowerCase();
+      if (!t) continue;
+      const list = itemsByOrder.get(o) ?? [];
+      if (!list.includes(t)) list.push(t);
+      itemsByOrder.set(o, list);
+    }
+  }
+  for (const [o, titles] of itemsByOrder) for (const t of titles) ordersByTitle.set(t, [...(ordersByTitle.get(t) ?? []), o]);
+  coIndex = { at: Date.now(), itemsByOrder, ordersByTitle };
+  return coIndex;
+}
+
+export type Recommender = {
+  /** The products for one recipient, or null when they have no orders (keep the best sellers). */
+  forPhone: (phone: string, spec: DynamicSpec, count: number) => EmailProduct[] | null;
+};
+
+/**
+ * Similar and complementary products for a batch of recipients, from their
+ * orders (store_orders by phone → store_order_items):
+ *
+ *   similar        products in the same collections, or of the same product
+ *                  type, as what they bought — not what they already bought
+ *   complementary  what other customers bought in the same orders as those
+ *                  products, most often first — again not what they bought
+ *   both           the two lists taken in turns
+ *
+ * Only products that can be bought, within the section's collection if it has
+ * one; ties and any shortfall are filled from the best sellers.
+ */
+export async function recommender(phones: string[]): Promise<Recommender> {
+  const sb = getServerSupabase();
+  const cat = await getCatalog(STORE_MOUNT);
+  const live = cat.products.filter((p) => p.available);
+  const byTitle = new Map(live.map((p) => [p.title.trim().toLowerCase(), p]));
+  const best = await bestSelling(live);
+  const rank = new Map(best.map((p, i) => [p.id, i]));
+  const collectionsOf = new Map<string, Set<string>>();
+  for (const c of cat.collections) for (const p of c.products) collectionsOf.set(p.id, (collectionsOf.get(p.id) ?? new Set()).add(c.handle));
+  const idx = await purchaseIndex();
+  const catchAll = new Set(cat.collections.filter((c) => c.handle === "all" || (live.length > 2 && c.products.filter((p) => p.available).length >= live.length * 0.9)).map((c) => c.handle));
+
+  // What each recipient bought.
+  const bought = new Map<string, Set<string>>();
+  const want = [...new Set(phones.filter(Boolean))];
+  for (let i = 0; i < want.length; i += 200) {
+    const { data: orders } = await sb.from("store_orders").select("id,phone,lifecycle").in("phone", want.slice(i, i + 200)).limit(20000);
+    const mine = ((orders ?? []) as Row[]).filter((o) => !/cancel|void/i.test(String(o.lifecycle ?? "")));
+    const phoneOf = new Map(mine.map((o) => [String(o.id), String(o.phone)]));
+    const ids = [...phoneOf.keys()];
+    for (let j = 0; j < ids.length; j += 500) {
+      const { data: lines } = await sb.from("store_order_items").select("order_id,product_name").in("order_id", ids.slice(j, j + 500));
+      for (const l of (lines ?? []) as Row[]) {
+        const ph = phoneOf.get(String(l.order_id));
+        const t = String(l.product_name ?? "").trim().toLowerCase();
+        if (ph && t) bought.set(ph, (bought.get(ph) ?? new Set()).add(t));
+      }
+    }
+  }
+
+  const byRank = (a: ProductDrop, b: ProductDrop) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9);
+  return {
+    forPhone(phone, spec, count) {
+      const mine = bought.get(phone);
+      if (!mine?.size) return null;
+      const inScope = (p: ProductDrop) => !spec.handle || (collectionsOf.get(p.id)?.has(spec.handle) ?? false);
+      const fresh = (p: ProductDrop) => !mine.has(p.title.trim().toLowerCase()) && inScope(p);
+      const had = [...mine].map((t) => byTitle.get(t)).filter((p): p is ProductDrop => !!p);
+
+      const similar = (): ProductDrop[] => {
+        // Collections that hold (nearly) everything — "all", "shop" — say nothing about likeness.
+        const specific = (h: string) => !catchAll.has(h);
+        const cols = new Set(had.flatMap((p) => [...(collectionsOf.get(p.id) ?? [])].filter(specific)));
+        const types = new Set(had.map((p) => String(p.type ?? "").trim().toLowerCase()).filter(Boolean));
+        // More shared collections, and the same type, rank first.
+        const score = (p: ProductDrop) =>
+          [...(collectionsOf.get(p.id) ?? [])].filter((c) => cols.has(c)).length + (types.has(String(p.type ?? "").trim().toLowerCase()) ? 1 : 0);
+        return live
+          .map((p) => ({ p, n: fresh(p) ? score(p) : 0 }))
+          .filter((x) => x.n > 0)
+          .sort((a, b) => b.n - a.n || byRank(a.p, b.p))
+          .map((x) => x.p);
+      };
+      const complementary = (): ProductDrop[] => {
+        const score = new Map<string, number>();
+        for (const t of mine)
+          for (const o of idx.ordersByTitle.get(t) ?? [])
+            for (const other of idx.itemsByOrder.get(o) ?? []) if (!mine.has(other)) score.set(other, (score.get(other) ?? 0) + 1);
+        return [...score.entries()]
+          .map(([t, n]) => ({ p: byTitle.get(t), n }))
+          .filter((x): x is { p: ProductDrop; n: number } => !!x.p && fresh(x.p))
+          .sort((a, b) => b.n - a.n || byRank(a.p, b.p))
+          .map((x) => x.p);
+      };
+      let picks: ProductDrop[];
+      if (spec.display === "similar") picks = similar();
+      else if (spec.display === "complementary") picks = complementary();
+      else {
+        const [a, b] = [similar(), complementary()];
+        picks = [];
+        for (let i = 0; i < Math.max(a.length, b.length); i++) picks.push(...[a[i], b[i]].filter((x): x is ProductDrop => !!x));
+      }
+      const out: ProductDrop[] = [];
+      const seen = new Set<string>();
+      for (const p of [...picks, ...best.filter(fresh)]) {
+        if (out.length >= count) break;
+        if (seen.has(p.id)) continue;
+        seen.add(p.id);
+        out.push(p);
+      }
+      return out.map(dropToEmail);
+    },
+  };
+}
+
+/** One recipient's copy of the template: their own products in Similar / Complementary sections. */
+export function personalize(t: EmailTemplate, rec: Recommender, phone: string): EmailTemplate {
+  if (!phone) return t;
+  let changed = false;
+  const blocks = t.blocks.map((b) => {
+    if (b.type !== "products" || b.source !== "dynamic" || b.hidden) return b;
+    const spec = dynamicSpec(b);
+    if (!isPersonal(spec.display)) return b;
+    const items = rec.forPhone(phone, spec, dynamicCount(b));
+    if (!items?.length) return b;
+    changed = true;
+    return { ...b, items };
+  });
+  return changed ? { ...t, blocks } : t;
 }
 
 /** Collections for the picker, with how many products each has in the store. */

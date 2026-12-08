@@ -7,7 +7,7 @@ import { IcEye, IcEyeOff, IcChevron, IcX, IcSearch } from "@/components/icons";
 import { listStoreProducts } from "@/app/store/actions";
 import { listCollections } from "@/app/(admin)/collections/actions";
 import { SOCIAL_NETWORKS } from "@/lib/social-icons";
-import { EMAIL_FONTS, PICK_MAX, buttonWidthOf, type ButtonWidth, DEFAULT_TIMEZONE, MERGE_TAGS, blockLabel, countdownEnd, tzLabel, upgradeCountdown, videoInfo, wallTimeToEpoch, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, type DynamicRule } from "@/lib/email";
+import { EMAIL_FONTS, PICK_MAX, buttonWidthOf, type ButtonWidth, DEFAULT_TIMEZONE, MERGE_TAGS, blockLabel, countdownEnd, tzLabel, upgradeCountdown, videoInfo, wallTimeToEpoch, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, DYNAMIC_DEFAULT, DYNAMIC_MAX, dynamicCount, dynamicSpec, isPersonal, type DynamicDisplay } from "@/lib/email";
 import { toEmailProduct } from "@/lib/email-picker";
 import { discountRequirements, discountTitle } from "@/lib/email-discount";
 import { CollectionsPicker, DiscountPicker, GiftCardPanel, ProductPicker, type PickerCollection } from "./pickers";
@@ -1068,17 +1068,17 @@ const blackBtn = "h-9 w-full rounded-full bg-black text-sm font-semibold text-wh
 function ProductsPanel({ b, set, ar, openSub, picking, setPicking }: PanelProps<ProductsBlock>) {
   const dynamic = b.source === "dynamic";
   const max = PICK_MAX.products;
-  const rule: DynamicRule = b.rule ?? "newest";
+  const spec = dynamicSpec(b);
   const [cols, setCols] = useState<PickerCollection[] | null>(null);
   useEffect(() => {
-    if (dynamic && rule === "collection" && !cols) pickerCollectionsAction().then((r) => r.ok && setCols(r.data));
-  }, [dynamic, rule, cols]);
+    if (dynamic && spec.scope === "collection" && !cols) pickerCollectionsAction().then((r) => r.ok && setCols(r.data));
+  }, [dynamic, spec.scope, cols]);
   return (
     <>
       <Group>
         <Segmented
           value={dynamic ? "dynamic" : "static"}
-          onChange={(v) => set({ source: v as "static" | "dynamic" })}
+          onChange={(v) => set(v === "dynamic" && !b.display && !b.rule ? { source: "dynamic", display: "bestsellers", scope: "all", limit: DYNAMIC_DEFAULT } : { source: v as "static" | "dynamic" })}
           options={[
             { v: "dynamic", label: <>{ico.dynamic} {L(ar, "Dynamic", "تلقائي")}</> },
             { v: "static", label: <>{ico.static} {L(ar, "Static", "ثابت")}</> },
@@ -1086,25 +1086,42 @@ function ProductsPanel({ b, set, ar, openSub, picking, setPicking }: PanelProps<
         />
         {dynamic ? (
           <>
-            <p className="text-xs text-ink-soft">{L(ar, "Filled in with products from your store when the email is sent. Only products that can be bought are shown.", "بيتملا بمنتجات من متجرك وقت إرسال الإيميل. بيظهر بس المنتجات المتاحة للشراء.")}</p>
-            <Field label={L(ar, "Show", "اعرض")}>
-              <select value={rule} onChange={(e) => set({ rule: e.target.value as DynamicRule })} className={inputCls}>
-                <option value="newest">{L(ar, "Newest products", "أحدث المنتجات")}</option>
+            <div role="radiogroup" aria-label={L(ar, "Products from", "المنتجات من")} className="space-y-2 text-sm text-ink">
+              {(["all", "collection"] as const).map((v) => (
+                <label key={v} className="flex items-center gap-2">
+                  <input type="radio" name={`scope-${b.id}`} checked={spec.scope === v} onChange={() => set({ scope: v, display: spec.display, rule: undefined })} className="accent-black" />
+                  {v === "all" ? L(ar, "All products", "كل المنتجات") : L(ar, "Collection", "مجموعة")}
+                </label>
+              ))}
+            </div>
+            {spec.scope === "collection" && (
+              <select aria-label={L(ar, "Select collection", "اختاري مجموعة")} value={spec.handle} onChange={(e) => set({ scope: "collection", display: spec.display, rule: undefined, ruleHandle: e.target.value, ruleTitle: cols?.find((c) => c.handle === e.target.value)?.title })} className={inputCls}>
+                <option value="">{cols ? L(ar, "Select collection", "اختاري مجموعة") : L(ar, "Loading…", "جاري التحميل…")}</option>
+                {(cols ?? []).map((c) => (
+                  <option key={c.id} value={c.handle}>{`${c.title} (${c.count})`}</option>
+                ))}
+              </select>
+            )}
+            <Field label={L(ar, "Display", "العرض")}>
+              <select value={spec.display} onChange={(e) => set({ display: e.target.value as DynamicDisplay, scope: spec.scope, rule: undefined })} className={inputCls}>
                 <option value="bestsellers">{L(ar, "Best sellers", "الأكثر مبيعًا")}</option>
-                <option value="collection">{L(ar, "Products from a collection", "منتجات من مجموعة")}</option>
+                <option value="newest">{L(ar, "Recently published", "المنشورة حديثًا")}</option>
+                <option value="similar">{L(ar, "Similar products", "منتجات مشابهة")}</option>
+                <option value="complementary">{L(ar, "Complementary products", "منتجات مكمّلة")}</option>
+                <option value="both">{L(ar, "Similar and complementary", "مشابهة ومكمّلة")}</option>
               </select>
             </Field>
-            {rule === "collection" && (
-              <Field label={L(ar, "Collection", "المجموعة")}>
-                <select value={b.ruleHandle ?? ""} onChange={(e) => set({ ruleHandle: e.target.value, ruleTitle: cols?.find((c) => c.handle === e.target.value)?.title })} className={inputCls}>
-                  <option value="">{cols ? L(ar, "Select a collection", "اختاري مجموعة") : L(ar, "Loading…", "جاري التحميل…")}</option>
-                  {(cols ?? []).map((c) => (
-                    <option key={c.id} value={c.handle}>{`${c.title} (${c.count})`}</option>
-                  ))}
-                </select>
-              </Field>
-            )}
-            <Field label={L(ar, "Number of products", "عدد المنتجات")}><Num value={b.limit ?? b.columns} min={1} max={max} suffix="" onChange={(limit) => set({ limit })} /></Field>
+            <Field label={L(ar, "Product count", "عدد المنتجات")}>
+              <Num value={dynamicCount(b)} min={1} max={DYNAMIC_MAX} suffix="" onChange={(limit) => set({ limit, display: spec.display, scope: spec.scope, rule: undefined })} />
+            </Field>
+            <div className="flex gap-2 rounded-lg bg-blue-50 px-3 py-2.5 text-xs text-blue-900" role="note">
+              <svg viewBox="0 0 20 20" className="mt-px h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5M10 6.5v.01" strokeLinecap="round" /></svg>
+              <span>
+                {L(ar, "Products shown depend on availability in your store and may differ at send time.", "المنتجات اللي بتظهر بتعتمد على المتاح في متجرك وممكن تختلف وقت الإرسال.")}
+                {isPersonal(spec.display) &&
+                  ` ${L(ar, "Each customer gets their own, picked from their orders. Customers with no orders, and this preview, get best sellers.", "كل عميل بيوصله منتجات خاصة بيه من طلباته. العملاء اللي مالهمش طلبات، والمعاينة دي، بيظهر لهم الأكثر مبيعًا.")}`}
+              </span>
+            </div>
           </>
         ) : (
           <>
