@@ -41,6 +41,7 @@ import { writeAudit } from "@/lib/audit";
 import {
   checkSesDomain,
   cleanDomain,
+  domainVerified,
   isSesAvailable,
   onDomain,
   readTransportSettings,
@@ -48,6 +49,7 @@ import {
   senderChecklist,
   sesAccount,
   sesAllowance,
+  sesReady,
   setupSesDomain,
   openTransport,
   type ChecklistItem,
@@ -683,7 +685,7 @@ export async function getSenderAction(): Promise<R<SenderView>> {
   const { smtp } = await smtpRow();
   const cfg = await readSmtp("store");
   const t = await readTransportSettings();
-  const ses = isSesAvailable() && t.driver === "ses" && !!t.verifiedAt && onDomain(t.fromEmail, t.domain);
+  const ses = isSesAvailable() && sesReady(t);
   return {
     ok: true,
     data: {
@@ -759,7 +761,7 @@ async function transportView(domain: DomainStatus | null): Promise<TransportView
   const settings = await readTransportSettings();
   const sesAvailable = isSesAvailable();
   const [account, checklist, shop] = await Promise.all([sesAvailable ? sesAccount() : null, senderChecklist(domain), shopInfo()]);
-  const live = sesAvailable && settings.driver === "ses" && !!settings.verifiedAt && onDomain(settings.fromEmail, settings.domain);
+  const live = sesAvailable && sesReady(settings);
   const w = live ? await sesAllowance(settings, shop.shop_timezone || "UTC") : null;
   return { sesAvailable, settings, account, domain, checklist, active: live ? "ses" : "smtp", warmup: w ? { day: w.day, cap: w.cap, sentToday: w.sentToday } : null };
 }
@@ -805,7 +807,7 @@ export async function saveTransportAction(input: { driver: "smtp" | "ses"; fromE
   if (input.driver === "ses") {
     if (!isSesAvailable()) return { ok: false, error: "ses_not_configured" };
     if (!t.domain) return { ok: false, error: "no_domain" };
-    if (!t.verifiedAt) return { ok: false, error: "domain_not_verified" };
+    if (!domainVerified(t)) return { ok: false, error: "domain_not_verified" };
     if (!isEmail(fromEmail) || !onDomain(fromEmail, t.domain)) return { ok: false, error: "from_not_on_domain" };
   }
   await saveTransportSettings({ driver: input.driver === "ses" ? "ses" : "smtp", fromEmail: fromEmail || t.fromEmail });

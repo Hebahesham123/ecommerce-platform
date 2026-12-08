@@ -64,7 +64,7 @@ export function SendingDomainCard({ ar, onChanged }: { ar: boolean; onChanged: (
 
   if (!v) return null;
   const s = v.settings;
-  const verified = v.domain ? v.domain.verified : !!s.verifiedAt;
+  const verified = v.domain ? v.domain.verified : !!s.verifiedAt && !s.unverifiedSince;
   const fromOk = !!from && !!s.domain && (from.split("@")[1] === s.domain || (from.split("@")[1] ?? "").endsWith(`.${s.domain}`));
   const copy = (t: string) => void navigator.clipboard?.writeText(t).catch(() => {});
   const mark = (ok: boolean | null) =>

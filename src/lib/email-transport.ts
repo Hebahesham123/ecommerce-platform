@@ -54,11 +54,17 @@ export type TransportSettings = {
   tenant: string;
   /** When SES first saw the domain verified: day 1 of the warm-up. */
   verifiedAt: string | null;
+  /**
+   * Set when a Check finds a verified domain unverified. Sending through SES
+   * stops, but the warm-up (verifiedAt) is kept unless it stays unverified for
+   * UNVERIFIED_RESET_MS or the domain changes.
+   */
+  unverifiedSince: string | null;
   /** The Easy DKIM tokens SES gave us (three CNAME records). */
   dkimTokens: string[];
 };
 
-const EMPTY: TransportSettings = { driver: "smtp", domain: "", fromEmail: "", tenant: "", verifiedAt: null, dkimTokens: [] };
+const EMPTY: TransportSettings = { driver: "smtp", domain: "", fromEmail: "", tenant: "", verifiedAt: null, unverifiedSince: null, dkimTokens: [] };
 
 const str = (v: unknown) => (v == null ? "" : String(v).trim());
 
@@ -70,6 +76,7 @@ export function normaliseTransport(raw: unknown): TransportSettings {
     fromEmail: str(r.fromEmail).toLowerCase(),
     tenant: str(r.tenant),
     verifiedAt: r.verifiedAt ? String(r.verifiedAt) : null,
+    unverifiedSince: r.verifiedAt && r.unverifiedSince ? String(r.unverifiedSince) : null,
     dkimTokens: Array.isArray(r.dkimTokens) ? r.dkimTokens.map(String).slice(0, 3) : [],
   };
 }
@@ -357,9 +364,35 @@ export async function sesTransport(settings?: TransportSettings): Promise<Transp
   };
 }
 
+/** Is the sending domain verified as of the last Check? */
+export function domainVerified(t: TransportSettings): boolean {
+  return !!t.verifiedAt && !t.unverifiedSince;
+}
+
+/** How long a domain may stay unverified before its warm-up starts over. */
+export const UNVERIFIED_RESET_MS = 72 * 60 * 60_000;
+
+/**
+ * The settings change after a Check: verifiedAt set the first time it's
+ * verified; a failed Check only notes unverifiedSince, and the warm-up is
+ * reset after 72 hours of staying unverified.
+ */
+export function verificationPatch(t: TransportSettings, verified: boolean, now: number): Partial<TransportSettings> {
+  if (verified) {
+    const p: Partial<TransportSettings> = {};
+    if (!t.verifiedAt) p.verifiedAt = new Date(now).toISOString();
+    if (t.unverifiedSince) p.unverifiedSince = null;
+    return p;
+  }
+  if (!t.verifiedAt) return {};
+  if (!t.unverifiedSince) return { unverifiedSince: new Date(now).toISOString() };
+  if (now - Date.parse(t.unverifiedSince) >= UNVERIFIED_RESET_MS) return { verifiedAt: null, unverifiedSince: null };
+  return {};
+}
+
 /** May this store send through SES right now (settings-wise)? */
 export function sesReady(t: TransportSettings): boolean {
-  return t.driver === "ses" && !!t.domain && !!t.verifiedAt && onDomain(t.fromEmail, t.domain);
+  return t.driver === "ses" && !!t.domain && domainVerified(t) && onDomain(t.fromEmail, t.domain);
 }
 
 /** The transport campaigns use right now: SES when the store may, else its mailbox. */
@@ -425,6 +458,7 @@ export async function setupSesDomain(input: string): Promise<{ ok: true; status:
     dkimTokens: tokens.slice(0, 3),
     // A new domain starts its warm-up again; the From address must be on it.
     verifiedAt: cur.domain === domain ? cur.verifiedAt : null,
+    unverifiedSince: cur.domain === domain ? cur.unverifiedSince : null,
     fromEmail: onDomain(cur.fromEmail, domain) ? cur.fromEmail : "",
   });
   const status = await checkSesDomain();
@@ -478,9 +512,7 @@ export async function checkSesDomain(): Promise<{ ok: true; status: DomainStatus
       ...x,
       ok: x.purpose === "dkim" ? dkim === "SUCCESS" : x.purpose === "dmarc" ? dmarc : mailFrom === "SUCCESS",
     }));
-    const patch: Partial<TransportSettings> = {};
-    if (verified && !t.verifiedAt) patch.verifiedAt = new Date().toISOString();
-    if (!verified && t.verifiedAt) patch.verifiedAt = null;
+    const patch = verificationPatch(t, verified, Date.now());
     if (tokens.join() !== t.dkimTokens.join()) patch.dkimTokens = tokens.slice(0, 3);
     if (Object.keys(patch).length) await saveTransportSettings(patch);
     return { ok: true, status: { domain: t.domain, verified, dkim, mailFrom, records } };
