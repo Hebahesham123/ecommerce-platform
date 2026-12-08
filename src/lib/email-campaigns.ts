@@ -255,6 +255,20 @@ export async function dispatchEmail(): Promise<void> {
   }
 }
 
+/** A provider that refuses every send is retried for this long, then the campaign fails. */
+export const BLOCKED_GIVE_UP_MS = 24 * 60 * 60_000;
+/** last_error prefix for a campaign given up on (the provider's error follows). */
+export const GAVE_UP = "provider_gave_up: ";
+
+/**
+ * How long to wait before trying a blocked provider again: as long as it has
+ * been blocked so far, at least 5 minutes and at most an hour
+ * (5m, 5m, 10m, 20m, 40m, then hourly).
+ */
+export function blockedDelay(blockedForMs: number): number {
+  return Math.min(60 * 60_000, Math.max(5 * 60_000, blockedForMs));
+}
+
 /** Tries per recipient before a temporary failure counts as failed. */
 const MAX_ATTEMPTS = 5;
 /** A row claimed this long ago and never finished was cut off by a crash or a deploy. */
@@ -383,12 +397,28 @@ async function sendAll(transport: Transport, rows: Row[]): Promise<void> {
       left -= results.filter((r) => r.ok).length;
       const fatal = results.find((r) => r.fatal);
       if (fatal) {
-        await sb.from("email_campaigns").update({ last_error: fatal.error }).eq("id", c.id);
-        // A refused login won't fix itself: the campaign fails, as before.
-        if (transport.driver === "smtp" && /\b(535|534|530)\b|auth|login|credentials/i.test(String(fatal.error))) {
-          await sb.from("email_campaigns").update({ status: "failed" }).eq("id", c.id);
+        const error = String(fatal.error ?? "send_failed");
+        if (transport.driver === "smtp" && /\b(535|534|530)\b|auth|login|credentials/i.test(error)) {
+          // A refused login won't fix itself: the campaign fails, as before.
+          await sb.from("email_campaigns").update({ status: "failed", last_error: error }).eq("id", c.id);
+        } else {
+          // The provider refuses everything for now (access denied, sending paused,
+          // identity gone…): wait longer each time, and give up after a day.
+          const since = c.row.blocked_since ? Date.parse(String(c.row.blocked_since)) : Date.now();
+          const blockedFor = Date.now() - since;
+          if (blockedFor >= BLOCKED_GIVE_UP_MS) {
+            await sb.from("email_campaigns").update({ status: "failed", paused_until: null, blocked_since: null, last_error: `${GAVE_UP}${error}`.slice(0, 500) }).eq("id", c.id);
+          } else {
+            await sb
+              .from("email_campaigns")
+              .update({ paused_until: new Date(Date.now() + blockedDelay(blockedFor)).toISOString(), blocked_since: new Date(since).toISOString(), last_error: error })
+              .eq("id", c.id);
+          }
         }
         c.done = true;
+      } else if (c.row.blocked_since && results.some((r) => r.ok)) {
+        await sb.from("email_campaigns").update({ blocked_since: null }).eq("id", c.id);
+        c.row.blocked_since = null;
       }
     }
     if (allowance && left <= 0 && list.some((c) => !c.done)) allowance = await sesAllowance(settings, tz);

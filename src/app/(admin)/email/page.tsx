@@ -631,14 +631,23 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
                                 ? new Date(c.sentAt).toLocaleDateString(ar ? "ar-EG" : "en-GB", { dateStyle: "medium" })
                                 : ""}
                         </div>
-                        {c.status === "sending" && c.pausedUntil && Date.parse(c.pausedUntil) > Date.now() ? (
+                        {c.status === "sending" && c.pausedUntil && Date.parse(c.pausedUntil) > Date.now() && c.lastError && c.lastError !== "daily_limit_reached" ? (
+                          // The provider refuses to send: retried with a growing pause, failed after 24 hours.
+                          <div className="max-w-[14rem] text-[11px] text-rose-600" title={c.lastError}>
+                            <div className="truncate">{errText(c.lastError, ar)}</div>
+                            <div className="text-amber-700">
+                              {ar ? "محاولة تانية " : "Retrying "}
+                              {new Date(c.pausedUntil).toLocaleString(ar ? "ar-EG" : "en-GB", { hour: "2-digit", minute: "2-digit" })}
+                            </div>
+                          </div>
+                        ) : c.status === "sending" && c.pausedUntil && Date.parse(c.pausedUntil) > Date.now() ? (
                           <div className="max-w-[14rem] text-[11px] text-amber-700" title={errText("daily_limit_reached", ar)}>
                             {ar ? "بيكمّل " : "Continues "}
                             {new Date(c.pausedUntil).toLocaleString(ar ? "ar-EG" : "en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}
                             {ar ? " (التسخين)" : " (warm-up)"}
                           </div>
                         ) : c.lastError && (c.status === "failed" || c.status === "sending") && (
-                          <div className="max-w-[14rem] truncate text-[11px] text-rose-600" title={c.lastError}>{errText(c.lastError, ar)}</div>
+                          <div className="line-clamp-2 max-w-[14rem] text-[11px] text-rose-600" title={c.lastError}>{errText(c.lastError, ar)}</div>
                         )}
                       </td>
                       <td className="td text-ink-muted">{segName(c.segmentId)}</td>

@@ -35,4 +35,26 @@ export const ERRORS: Record<string, { ar: string; en: string }> = {
   choose_gift_card: { ar: "اختاري كارت الهدية اللي هيتباع من السكشن ده.", en: "Select a gift card for this section." },
   not_configured: { ar: "قاعدة البيانات مش متوصلة.", en: "The database isn't connected." },
 };
-export const errText = (e: string, ar: boolean) => (ERRORS[e] ? ERRORS[e][ar ? "ar" : "en"] : e);
+// What a provider's raw error ("AccessDeniedException: …") means for the merchant.
+const PROVIDER: [RegExp, { ar: string; en: string }][] = [
+  [/AccessDenied|UnrecognizedClient|InvalidClientTokenId|SignatureDoesNotMatch|ExpiredToken/i, { ar: "Amazon SES رافض الإرسال: صلاحيات الحساب أو مفاتيح الدخول مش صح", en: "Amazon SES refused to send: the account's permissions or access keys are wrong" }],
+  [/SendingPaused|AccountSuspended/i, { ar: "Amazon SES موقّف الإرسال من الحساب ده", en: "Amazon SES has paused sending for this account" }],
+  [/NotFound|MailFromDomainNotVerified/i, { ar: "دومين الإرسال مش موجود أو مش متأكد على Amazon SES", en: "The sending domain is missing or not verified on Amazon SES" }],
+  [/LimitExceeded/i, { ar: "حساب Amazon SES وصل لحده", en: "The Amazon SES account has reached its limit" }],
+];
+const providerText = (e: string, ar: boolean) => {
+  const hit = PROVIDER.find(([re]) => re.test(e));
+  return hit ? hit[1][ar ? "ar" : "en"] : e;
+};
+
+/** Prefix the worker puts on a campaign it gave up on (see lib/email-campaigns GAVE_UP). */
+const GAVE_UP = "provider_gave_up: ";
+
+export const errText = (e: string, ar: boolean): string => {
+  if (ERRORS[e]) return ERRORS[e][ar ? "ar" : "en"];
+  if (e.startsWith(GAVE_UP)) {
+    const why = providerText(e.slice(GAVE_UP.length), ar);
+    return ar ? `الإرسال وقف بعد 24 ساعة من المحاولة: ${why}` : `Stopped after 24 hours of retrying: ${why}`;
+  }
+  return providerText(e, ar);
+};

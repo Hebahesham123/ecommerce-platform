@@ -21,6 +21,9 @@
 --   email_campaigns
 --     paused_until        a new domain's warm-up cap was reached; the
 --                         campaign carries on by itself after this
+--     blocked_since       the provider has refused every send since then
+--                         (access denied, sending paused…); retried with a
+--                         growing pause, failed after 24 hours
 --     bounced,            counters filled in from SES events
 --     complained
 --
@@ -50,6 +53,7 @@ create index if not exists email_sends_sent_at_idx
 
 alter table public.email_campaigns
   add column if not exists paused_until  timestamptz,
+  add column if not exists blocked_since timestamptz,
   add column if not exists bounced       integer not null default 0,
   add column if not exists complained    integer not null default 0;
 
