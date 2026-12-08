@@ -794,7 +794,7 @@ function tbStyle(b: TextButtonStyle, theme: EmailTheme, f: string) {
     btnFont: fontCss(b.buttonFont, f),
     btnBg: col(b.buttonBg, "#111111"),
     btnColor: col(b.buttonColor, "#ffffff"),
-    btnOpts: { shape: b.buttonShape ?? "rounded", outline: b.buttonOutline, width: buttonWidthOf(b.buttonWidth, b.buttonFull), size: b.buttonSize ?? 14 } as { shape: ButtonShape; outline?: boolean; width: ButtonWidth; size: number },
+    btnOpts: { shape: b.buttonShape ?? "rounded", outline: b.buttonOutline, width: buttonWidthOf(b.buttonWidth, b.buttonFull), size: b.buttonSize ?? 16 } as { shape: ButtonShape; outline?: boolean; width: ButtonWidth; size: number },
   };
 }
 
@@ -1034,7 +1034,7 @@ ${b.showRequirements && b.requirements ? `<div style="font-size:12px;line-height
     }
     case "imagetext": {
       const st = tbStyle(b, theme, f);
-      const showImg = b.showImage !== false;
+      const showImg = true; // always shown (older sections could hide it)
       const showTxt = b.showText !== false;
       const showBtn = b.showButton !== false && Boolean(b.buttonText);
       const a = b.align ?? (ctx.__dir === "rtl" ? "right" : "left");
@@ -1375,8 +1375,12 @@ export function newBlock(type: SectionKind, dir: "ltr" | "rtl" = "ltr"): EmailBl
         imageSide: "left",
         imageShape: "square",
         align: start,
-        color: "#111111",
+        color: "#000000",
+        linkColor: "#000000",
         textSize: 16,
+        buttonSize: 14,
+        buttonBg: "#000000",
+        buttonColor: "#FFFFFF",
         buttonShape: "rounded",
       };
     case "columns":
@@ -1386,8 +1390,12 @@ export function newBlock(type: SectionKind, dir: "ltr" | "rtl" = "ltr"): EmailBl
         align: start,
         position: "top",
         spacing: true,
-        color: "#111111",
+        color: "#000000",
+        linkColor: "#000000",
         textSize: 16,
+        buttonSize: 14,
+        buttonBg: "#000000",
+        buttonColor: "#FFFFFF",
         buttonShape: "rounded",
         items: [0, 1].map(() => ({ image: "", title: "", text: "This is a text field. Add and edit content here.", href: "", buttonText: "Learn more" })),
       };

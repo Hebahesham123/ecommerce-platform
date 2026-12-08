@@ -240,7 +240,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
       return [...bs.slice(0, i), blk, ...bs.slice(i)];
     });
     setSelected(blk.id);
-    setJustAdded(kind === "express" || kind === "collection" ? blk.id : null);
+    setJustAdded(kind === "express" || kind === "collection" || kind === "imagetext" ? blk.id : null);
     setMenuAt(null);
     setToast(L(ar, "Section added.", "اتضاف السكشن."));
   };

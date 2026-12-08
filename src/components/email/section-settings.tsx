@@ -591,6 +591,14 @@ export function SectionSettings({
     setFontPage(null);
   }, [block.id]);
   const openSub = (key: string, t: string) => setSub((cur) => ({ key, title: t, parent: cur ?? undefined }));
+  // A new Image with text opens on its Image page (Back goes to the section).
+  useEffect(() => {
+    if (autoPick && block.type === "imagetext") {
+      setSub({ key: "it:image", title: L(ar, "Image", "الصورة") });
+      onPicked?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPick, block.id]);
   const subBody = sub ? <SubBody block={block} set={set} ar={ar} which={sub.key} openSub={openSub} /> : null;
   if (fontPage) return <FontPage {...fontPage} onDone={() => setFontPage(null)} ar={ar} />;
   return (
@@ -1572,8 +1580,17 @@ function ImageTextPanel({ b, set, ar, openSub, dir }: P3<ImageTextBlock> & { ope
   const key = { image: "showImage", text: "showText", button: "showButton" } as const;
   return (
     <>
+      {/* The image is always shown: its row has no eye. */}
+      <Group title={L(ar, "Image", "الصورة")}>
+        <div className="-mx-2">
+          <ContentRow ar={ar} label={L(ar, "Image", "الصورة")} icon={ico.image} shown onOpen={() => openSub("it:image", L(ar, "Image", "الصورة"))} />
+        </div>
+      </Group>
       <Group title={L(ar, "Content", "المحتوى")}>
-        <TBRows shown={shown} ar={ar} toggle={(k) => set({ [key[k]]: !shown[k] } as Partial<EmailBlock>)} open={(k, t) => openSub(`it:${k}`, t)} />
+        <div className="-mx-2">
+          <ContentRow ar={ar} label={L(ar, "Text", "النص")} icon={ico.lines} shown={shown.text} onToggle={() => set({ [key.text]: !shown.text } as Partial<EmailBlock>)} onOpen={() => openSub("it:text", L(ar, "Text", "النص"))} />
+          <ContentRow ar={ar} label={L(ar, "Button", "الزرار")} icon={ico.button} shown={shown.button} onToggle={() => set({ [key.button]: !shown.button } as Partial<EmailBlock>)} onOpen={() => openSub("it:button", L(ar, "Button", "الزرار"))} />
+        </div>
       </Group>
       <SectionLayout block={b} set={set} ar={ar}>
         <Field label={L(ar, "Position", "مكان الصورة")}>
@@ -1625,8 +1642,8 @@ function TextStyle({ b, set, ar, shared }: P3<ImageTextBlock | ColumnsBlock> & {
       {shared && <p className="text-xs text-ink-soft">{L(ar, "Applies to every column.", "بيتطبق على كل الأعمدة.")}</p>}
       <FontSelect value={b.textFont} onChange={(textFont) => set({ textFont: textFont || undefined })} ar={ar} />
       <Field label={L(ar, "Font size", "حجم الخط")}><Num value={b.textSize ?? 16} min={10} max={40} onChange={(textSize) => set({ textSize })} /></Field>
-      <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color || "#111111"} onChange={(color) => set({ color })} />
-      <ColorRow label={L(ar, "Link color", "لون الروابط")} value={b.linkColor ?? b.color ?? "#111111"} onChange={(linkColor) => set({ linkColor })} />
+      <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color || "#000000"} onChange={(color) => set({ color })} />
+      <ColorRow label={L(ar, "Link color", "لون الروابط")} value={b.linkColor ?? b.color ?? "#000000"} onChange={(linkColor) => set({ linkColor })} />
     </Group>
   );
 }
@@ -1637,8 +1654,8 @@ function ButtonStyle({ b, set, ar, shared }: P3<ImageTextBlock | ColumnsBlock> &
       {shared && <p className="text-xs text-ink-soft">{L(ar, "Applies to every column.", "بيتطبق على كل الأعمدة.")}</p>}
       <FontSelect value={b.buttonFont} onChange={(buttonFont) => set({ buttonFont: buttonFont || undefined })} ar={ar} />
       <Field label={L(ar, "Font size", "حجم الخط")}><Num value={b.buttonSize ?? 16} min={10} max={32} onChange={(buttonSize) => set({ buttonSize })} /></Field>
-      <ColorRow label={L(ar, "Button color", "لون الزرار")} value={b.buttonBg ?? "#111111"} onChange={(buttonBg) => set({ buttonBg })} />
-      <ColorRow label={L(ar, "Label color", "لون النص")} value={b.buttonColor ?? "#FFFFFF"} onChange={(buttonColor) => set({ buttonColor })} />
+      <ColorRow label={L(ar, "Text color", "لون النص")} value={b.buttonColor ?? "#FFFFFF"} onChange={(buttonColor) => set({ buttonColor })} />
+      <ColorRow label={L(ar, "Button color", "لون الزرار")} value={b.buttonBg ?? "#000000"} onChange={(buttonBg) => set({ buttonBg })} />
       <Field label={L(ar, "Fill", "التعبئة")}>
         <Segmented value={b.buttonOutline ? "outline" : "solid"} onChange={(v) => set({ buttonOutline: v === "outline" })} options={[{ v: "solid", label: L(ar, "Solid", "ممتلئ") }, { v: "outline", label: L(ar, "Outline", "إطار") }]} />
       </Field>
@@ -1713,9 +1730,10 @@ function LayoutSub({ b, set, ar, which, openSub }: P3<ImageTextBlock | ColumnsBl
   if (page === "button")
     return (
       <>
+        {/* The label is edited on the canvas only, as in Shopify. */}
         <Group title={L(ar, "Content", "المحتوى")}>
-          <Field label={L(ar, "Button label", "نص الزرار")}><Text value={item.buttonText} onChange={(buttonText) => setItem({ buttonText })} /></Field>
           <LinkInput value={item.href} onChange={(href) => setItem({ href })} ar={ar} label={L(ar, "URL", "الرابط")} />
+          <p className="text-xs text-ink-soft">{L(ar, "Edit the button's label in the email.", "عدّلي نص الزرار من الإيميل نفسه.")}</p>
         </Group>
         <ButtonStyle b={b} set={set} ar={ar} shared={shared} />
       </>
