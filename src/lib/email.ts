@@ -619,11 +619,35 @@ export function countdownSrc(b: Extract<EmailBlock, { type: "countdown" }>, base
 
 const countdownAlt = (b: Extract<EmailBlock, { type: "countdown" }>) => `Ends ${countdownEnd(b).replace("T", " ")}`;
 
+/** A colour as six hex digits for a URL ("#FFF" → "ffffff"); white when it isn't hex. */
+function hex6(c: string): string {
+  const v = c.trim().replace(/^#/, "");
+  if (/^[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
+  if (/^[0-9a-f]{3}$/i.test(v)) return v.replace(/./g, (x) => x + x).toLowerCase();
+  return "ffffff";
+}
+
+/**
+ * A picture's address in the sent email. Square, circle and rounded pictures
+ * go through api/email/image, which cuts them to shape: Gmail and Outlook
+ * ignore aspect-ratio and object-fit (Outlook also border-radius). `shown` is
+ * the width it is shown at; `bg` the colour behind it, for the corners.
+ */
+export function shapedSrc(src: string, shape: ImageShape | undefined, shown: number, bg: string, base: string): string {
+  if (!src || !shape || shape === "none" || !/^(https?:\/\/|\/[^/])/i.test(src)) return src;
+  const q = new URLSearchParams({ src, shape, w: String(Math.max(40, Math.min(600, Math.round(shown)))), bg: hex6(bg) });
+  return `${base}/api/email/image?${q.toString()}`;
+}
+
+/** How pictures are sent: cut to shape by the server (sending), or shown with CSS (the editor's canvas). */
+type Shaper = (src: string, shape: ImageShape | undefined, shown: number) => { src: string; attr: string };
+
 /** An <img> (or the grey placeholder) with one of the image shapes, optionally linked. */
-function imageEl(src: string, alt: string, shape: ImageShape, href: string): string {
+function imageEl(src: string, alt: string, shape: ImageShape, href: string, shaper: Shaper, shown: number): string {
   const sh = shape === "rounded" ? "border-radius:12px;" : shape === "circle" ? "border-radius:50%;aspect-ratio:1/1;object-fit:cover;" : shape === "square" ? "aspect-ratio:1/1;object-fit:cover;" : "";
+  const out = shaper(src, shape, shown);
   const img = src
-    ? `<img src="${esc(src)}" alt="${esc(alt)}" style="display:block;width:100%;height:auto;border:0;${sh}">`
+    ? `<img src="${esc(out.src)}"${out.attr} alt="${esc(alt)}" style="display:block;width:100%;max-width:100%;height:auto;border:0;${sh}">`
     : `<div style="background:#f3f4f6;padding:60px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif;${shape === "rounded" ? "border-radius:12px;" : ""}"><div style="font-size:26px;line-height:1">&#128444;</div>Image</div>`;
   return href ? `<a href="${esc(href)}">${img}</a>` : img;
 }
@@ -684,6 +708,11 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
   // `path` is the field the canvas writes an inline edit back to (see the editor's CanvasBlock).
   const rich = (text: string, link: string, path = "text") => (editing ? `<div data-edit="${path}" data-rich="1">${richText(text, link)}</div>` : richText(m(text), link));
   const mobile = ctx.__mobile === "1";
+  const root = (ctx.site_url || "").replace(/\/+$/, "");
+  const behind = col(b.background ?? "", col(theme.cardBg, "#ffffff"));
+  // A shaped picture also gets its width in px: Outlook sizes pictures by that attribute, not by CSS.
+  const shaper: Shaper = (src, shape, shown) =>
+    editing || !shape || shape === "none" || !src ? { src, attr: "" } : { src: shapedSrc(src, shape, shown, behind, root), attr: ` width="${Math.round(shown)}"` };
   switch (b.type) {
     case "logo": {
       const showLogo = b.mode === "logo" || (b.mode !== "name" && Boolean(b.src));
@@ -700,8 +729,9 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
     case "image": {
       const w = b.width && b.width < 100 ? `${b.width}%` : "100%";
       const shape = b.shape === "rounded" ? "border-radius:12px;" : b.shape === "circle" ? "border-radius:50%;aspect-ratio:1/1;object-fit:cover;" : b.shape === "square" ? "aspect-ratio:1/1;object-fit:cover;" : "";
+      const out = shaper(b.src, b.shape, (theme.width * (b.width && b.width < 100 ? b.width : 100)) / 100);
       const img = b.src
-        ? `<img src="${esc(b.src)}" alt="${esc(m(b.alt ?? ""))}" style="display:inline-block;width:${w};max-width:100%;height:auto;border:0;${shape}">`
+        ? `<img src="${esc(out.src)}"${out.attr} alt="${esc(m(b.alt ?? ""))}" style="display:inline-block;width:${w};max-width:100%;height:auto;border:0;${shape}">`
         : `<div style="background:#f3f4f6;padding:70px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif"><div style="font-size:30px;line-height:1">&#128444;</div>Image</div>`;
       const href = b.href && b.href !== "https://" ? b.href : "";
       return `<div style="text-align:${b.align}">${href ? `<a href="${esc(m(href))}">${img}</a>` : img}</div>`;
@@ -737,7 +767,8 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
         const was = b.showCompare !== false && p?.compareAt ? p.compareAt : "";
         const r = b.imageRadius ? `border-radius:${b.imageRadius}px;` : "";
         const fit = b.imageSquare ? "aspect-ratio:1/1;object-fit:cover;" : "height:auto;";
-        const img = !show.image ? "" : p?.image ? `<img src="${esc(p.image)}" alt="" style="display:block;width:100%;${fit}border:0;${r}">` : PLACEHOLDER("&nbsp;", 70);
+        const out = shaper(p?.image ?? "", b.imageSquare ? "square" : undefined, theme.width / cols);
+        const img = !show.image ? "" : p?.image ? `<img src="${esc(out.src)}"${out.attr} alt="" style="display:block;width:100%;max-width:100%;${fit}border:0;${r}">` : PLACEHOLDER("&nbsp;", 70);
         return `<td valign="top" width="${w}%" style="padding:${gap}px">
 <a href="${esc(p?.href || "#")}" style="text-decoration:none;color:${color};display:block;text-align:${align}">${img}
 ${show.title ? `<div style="font-family:${fontCss(b.titleFont, f)};font-size:${b.titleSize ?? 18}px;${b.titleBold ? "font-weight:700;" : ""}margin-top:12px;color:${col(b.titleColor, color)}">${esc(title)}</div>` : ""}
@@ -817,7 +848,8 @@ ${icons ? `<td valign="top" width="45%" style="text-align:right">${icons}</td>` 
         const gap = b.spacing === false ? 0 : 8;
         const list: (EmailCollection | null)[] = b.collections.length ? b.collections : Array.from({ length: cols }, () => null);
         const card = (x: EmailCollection | null) => {
-          const img = b.showImage === false ? "" : x?.image ? `<img src="${esc(x.image)}" alt="" style="display:block;width:100%;aspect-ratio:1/1;object-fit:cover;border:0">` : PLACEHOLDER("&nbsp;", 60);
+          const out = shaper(x?.image ?? "", "square", theme.width / cols);
+          const img = b.showImage === false ? "" : x?.image ? `<img src="${esc(out.src)}"${out.attr} alt="" style="display:block;width:100%;max-width:100%;aspect-ratio:1/1;object-fit:cover;border:0">` : PLACEHOLDER("&nbsp;", 60);
           const href = x?.href || "#";
           return `<td valign="top" width="${w}%" style="padding:${gap}px;text-align:${b.align}"><a href="${esc(href)}" style="display:block;text-decoration:none;color:${c}">${img}
 ${b.showTitle !== false ? `<div style="font-family:${fontCss(b.titleFont, f)};font-size:${b.titleSize ?? 18}px;font-weight:700;margin-top:10px;color:${c}">${esc(x ? x.title : "Collection title")}</div>` : ""}</a>
@@ -868,7 +900,7 @@ ${b.showRequirements && b.requirements ? `<div style="font-size:12px;line-height
       const showTxt = b.showText !== false;
       const showBtn = b.showButton !== false && Boolean(b.buttonText);
       const a = b.align ?? "left";
-      const imgHtml = showImg ? imageEl(b.image, m(b.alt ?? ""), b.imageShape ?? "square", b.imageHref ? m(b.imageHref) : "") : "";
+      const imgHtml = showImg ? imageEl(b.image, m(b.alt ?? ""), b.imageShape ?? "square", b.imageHref ? m(b.imageHref) : "", shaper, mobile ? theme.width : theme.width / 2) : "";
       const txtHtml = `<div style="font-family:${st.font};color:${st.color};text-align:${a}">
 ${b.heading ? `<div style="font-size:22px;font-weight:700;line-height:1.25;margin-bottom:8px">${esc(m(b.heading))}</div>` : ""}
 ${showTxt ? `<div style="font-size:${st.size}px;line-height:1.6">${rich(b.text, st.link)}</div>` : ""}
@@ -886,7 +918,7 @@ ${showBtn ? `<div style="margin-top:14px">${btnHtml(editing ? b.buttonText : m(b
       const items = (b.items.length ? b.items : [{ image: "", title: "", text: "", href: "" }]).slice(0, 3);
       const w = Math.floor(100 / items.length);
       const col1 = (it: ColumnItem, i: number) => {
-        const img = it.showImage !== false ? imageEl(it.image, m(it.alt ?? ""), b.imageShape ?? "none", it.imageHref ? m(it.imageHref) : "") : "";
+        const img = it.showImage !== false ? imageEl(it.image, m(it.alt ?? ""), b.imageShape ?? "none", it.imageHref ? m(it.imageHref) : "", shaper, theme.width / items.length) : "";
         const label = it.buttonText ?? "";
         const txt = `${it.title ? `<div style="font-size:17px;font-weight:700;margin-top:10px">${esc(m(it.title))}</div>` : ""}
 ${it.showText !== false ? `<div style="font-size:${st.size}px;line-height:1.55;margin-top:10px">${rich(it.text, st.link, `items.${i}.text`)}</div>` : ""}
