@@ -481,11 +481,12 @@ export const MERGE_ALIASES: Record<string, string> = {
   "unsubscribe.url": "unsubscribe_url",
 };
 
-export function applyMergeTags(text: string, ctx: MergeContext): string {
+/** Put the recipient's values in. `encode` is applied to each value (Custom HTML escapes them). */
+export function applyMergeTags(text: string, ctx: MergeContext, encode: (v: string) => string = (v) => v): string {
   return String(text ?? "").replace(/\{\{\s*([a-z_]+(?:\.[a-z_]+)?)\s*\}\}/gi, (m, key) => {
     const k = String(key).toLowerCase();
     const v = ctx[MERGE_ALIASES[k] ?? k];
-    return v == null ? m : v;
+    return v == null ? m : encode(v);
   });
 }
 
@@ -941,7 +942,8 @@ ${it.showButton !== false && label ? `<div style="margin-top:12px">${btnHtml(edi
           ? `<div style="background:#f3f4f6;padding:46px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif"><div style="font:700 30px monospace;line-height:1">{/}</div><div style="margin-top:8px">Custom HTML</div></div>`
           : "";
       // Cleaned on the server when the template is saved (sanitizeTemplateHtml in actions); the canvas also drops scripts and handlers.
-      return applyMergeTags(editing ? previewSafe(html) : html, ctx);
+      // Values (a customer's name…) are text, never markup: escaped as they go in.
+      return applyMergeTags(editing ? previewSafe(html) : html, ctx, (v) => esc(v).replace(/'/g, "&#39;"));
     }
     default:
       return "";
