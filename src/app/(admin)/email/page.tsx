@@ -104,6 +104,7 @@ function EmailInner() {
       <PageHeader
         title={ar ? "التسويق بالبريد" : "Email marketing"}
         subtitle={ar ? "قوالب وشرائح وحملات بريدية" : "Templates, segments & email campaigns"}
+        actions={<a href="/email/brand" className="btn-outline">{ar ? "إعدادات البراند" : "Brand settings"}</a>}
       />
 
       <div className="mb-4">
