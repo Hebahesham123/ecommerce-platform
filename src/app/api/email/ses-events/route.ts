@@ -1,4 +1,4 @@
-import { applySesEvent, isSnsUrl, verifySns, type SnsMessage } from "@/lib/email-ses-events";
+import { applySesEvent, isSnsUrl, maySubscribe, verifySns, type SnsMessage } from "@/lib/email-ses-events";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -6,8 +6,9 @@ export const dynamic = "force-dynamic";
 /**
  * SES delivery events, posted by Amazon SNS (see lib/email-ses-events).
  * SNS sends JSON as text/plain. Anything whose signature doesn't verify gets
- * a 403 and changes nothing. A subscription is confirmed by fetching its
- * SubscribeURL, which must itself be an SNS https URL.
+ * a 403 and changes nothing. A subscription is confirmed (by fetching its
+ * SubscribeURL, which must itself be an SNS https URL) only for a topic pinned
+ * in SES_SNS_TOPIC_ARN.
  */
 export async function POST(req: Request) {
   if (!isSupabaseConfigured()) return new Response("Not ready", { status: 503 });
@@ -23,6 +24,7 @@ export async function POST(req: Request) {
   if (!v.ok) return new Response(`Forbidden: ${v.error}`, { status: 403 });
 
   if (m.Type === "SubscriptionConfirmation") {
+    if (!maySubscribe(m)) return new Response("Forbidden: topic_not_pinned", { status: 403 });
     if (!m.SubscribeURL || !isSnsUrl(m.SubscribeURL)) return new Response("Bad subscribe URL", { status: 400 });
     const r = await fetch(m.SubscribeURL, { redirect: "error", signal: AbortSignal.timeout(5000) }).catch(() => null);
     return Response.json({ ok: !!r?.ok, confirmed: !!r?.ok });

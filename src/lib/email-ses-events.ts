@@ -9,8 +9,10 @@ import { getServerSupabase } from "@/lib/supabase/server";
  * SES publishes what happened to each email (delivered, bounced, complained)
  * to an SNS topic; the topic posts it here. Nothing is believed until the SNS
  * signature checks out against Amazon's certificate, fetched only from an
- * sns.<region>.amazonaws.com https URL. A topic can be pinned with
- * SES_SNS_TOPIC_ARN (a comma-separated list is fine).
+ * sns.<region>.amazonaws.com https URL. The topic is pinned with
+ * SES_SNS_TOPIC_ARN (a comma-separated list is fine). In production every
+ * message is refused while it is unset, and a subscription is only ever
+ * confirmed for a pinned topic.
  *
  * What it does with an event:
  *   Delivery            email_sends.delivered_at
@@ -76,12 +78,28 @@ async function fetchCert(url: string): Promise<string> {
  * Check an SNS message's signature. `getCert` is swappable for tests; the
  * real one only ever fetches from an SNS https URL.
  */
+/** Topics allowed to post here (SES_SNS_TOPIC_ARN, comma-separated). */
+export function snsPinnedTopics(): string[] {
+  return String(process.env.SES_SNS_TOPIC_ARN ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+}
+
+/**
+ * Whether a verified SubscriptionConfirmation may be confirmed: only for a
+ * pinned topic, in every environment (confirming starts the flow of events).
+ */
+export function maySubscribe(m: SnsMessage): boolean {
+  return snsPinnedTopics().includes(m.TopicArn);
+}
+
 export async function verifySns(m: SnsMessage, getCert: (url: string) => Promise<string> = fetchCert): Promise<{ ok: boolean; error?: string }> {
   if (!m || typeof m !== "object" || !m.Signature || !m.SigningCertURL || !m.Type) return { ok: false, error: "not_sns" };
   if (!isSnsUrl(m.SigningCertURL, true)) return { ok: false, error: "bad_cert_url" };
   const algo = m.SignatureVersion === "2" ? "RSA-SHA256" : m.SignatureVersion === "1" ? "RSA-SHA1" : "";
   if (!algo) return { ok: false, error: "bad_signature_version" };
-  const pinned = String(process.env.SES_SNS_TOPIC_ARN ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  // Any AWS account can create a topic and sign with Amazon's key, so the
+  // topic must be pinned. In production nothing is accepted without a pin.
+  const pinned = snsPinnedTopics();
+  if (!pinned.length && process.env.NODE_ENV === "production") return { ok: false, error: "topic_not_pinned" };
   if (pinned.length && !pinned.includes(m.TopicArn)) return { ok: false, error: "unknown_topic" };
   // Old messages replayed later are refused (SNS retries within an hour).
   const at = Date.parse(m.Timestamp);
