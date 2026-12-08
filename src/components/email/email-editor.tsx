@@ -232,7 +232,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
     return () => clearTimeout(t);
   }, [toast]);
   const insert = (kind: SectionKind, at: number) => {
-    const blk = newBlock(kind, dir);
+    const blk = newBlock(kind, dir, shop.shop_timezone || DEFAULT_TIMEZONE);
     setBlocks((bs) => {
       // Never below the footer.
       const fi = bs.findIndex((b) => b.type === "footer");

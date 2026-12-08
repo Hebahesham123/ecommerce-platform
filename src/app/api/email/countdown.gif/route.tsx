@@ -1,6 +1,7 @@
 import { ImageResponse } from "next/og";
 import { decodePng, encodeGif, type GifFrame } from "@/lib/gif";
 import { DEFAULT_TIMEZONE, wallTimeToEpoch } from "@/lib/email";
+import { gifFont } from "@/lib/email-fonts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -14,8 +15,8 @@ export const runtime = "nodejs";
  * left right now and 60 one-second frames of it counting down (the GIF plays
  * once and rests on its last frame). After the end it shows 00 : 00 : 00 : 00.
  *
- * Mail apps only show the fonts a GIF has drawn in it; the server has Noto Sans
- * only, so every `font` is drawn in it for now (the spec allows the fallback).
+ * It is drawn in the section's `font` (a picker key): a free look-alike of it,
+ * see lib/email-fonts.
  */
 
 const CHARS = "0123456789:";
@@ -24,22 +25,24 @@ const COLON_W = 22;
 const DIGIT_H = 70;
 const LABEL_W = 84;
 const LABEL_H = 22;
-const LABELS = ["DAYS", "HOURS", "MINUTES", "SECONDS"];
+const LABELS = ["Days", "Hours", "Minutes", "Seconds"];
 const WIDTH = 520;
 const PAD = 12;
 
 type Atlas = { w: number; h: number; a: Uint8Array };
-let atlas: Promise<Atlas> | null = null;
+const atlases = new Map<string, Promise<Atlas>>();
 
-/** White glyphs on transparent, once per server: digits and ":" on one row, the four labels under them. */
-function glyphs(): Promise<Atlas> {
+/** White glyphs on transparent, once per server and font: digits and ":" on one row, the four labels under them. */
+function glyphs(fontKey: string): Promise<Atlas> {
+  let atlas = atlases.get(fontKey);
   if (!atlas) {
     const w = Math.max(10 * DIGIT_W + COLON_W, LABELS.length * LABEL_W);
     const h = DIGIT_H + LABEL_H;
     atlas = (async () => {
+      const font = await gifFont(fontKey);
       const res = new ImageResponse(
         (
-          <div style={{ display: "flex", flexDirection: "column", width: w, height: h }}>
+          <div style={{ display: "flex", flexDirection: "column", width: w, height: h, fontFamily: font.family }}>
             <div style={{ display: "flex" }}>
               {CHARS.split("").map((c) => (
                 <div key={c} style={{ width: c === ":" ? COLON_W : DIGIT_W, height: DIGIT_H, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 58, color: "#fff", lineHeight: 1 }}>
@@ -49,23 +52,24 @@ function glyphs(): Promise<Atlas> {
             </div>
             <div style={{ display: "flex" }}>
               {LABELS.map((l) => (
-                <div key={l} style={{ width: LABEL_W, height: LABEL_H, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: "#fff", letterSpacing: 1.5 }}>
+                <div key={l} style={{ width: LABEL_W, height: LABEL_H, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, color: "#fff", letterSpacing: 0.5 }}>
                   {l}
                 </div>
               ))}
             </div>
           </div>
         ),
-        { width: w, height: h },
+        { width: w, height: h, fonts: [{ name: font.family, data: font.data, weight: 400, style: "normal" }] },
       );
       const img = decodePng(Buffer.from(await res.arrayBuffer()));
       const a = new Uint8Array(img.width * img.height);
       for (let i = 0; i < a.length; i++) a[i] = img.rgba[i * 4 + 3];
       return { w: img.width, h: img.height, a };
     })().catch((e) => {
-      atlas = null;
+      atlases.delete(fontKey);
       throw e;
     });
+    atlases.set(fontKey, atlas);
   }
   return atlas;
 }
@@ -83,7 +87,7 @@ export async function GET(req: Request) {
 
   // 16 shades from the background to the text colour; a pixel's shade is how much glyph covers it.
   const palette = Array.from({ length: 16 }, (_, i) => bg.map((b, k) => Math.round(b + ((fg[k] - b) * i) / 15)));
-  const g = await glyphs();
+  const g = await glyphs((q.get("font") ?? "").toLowerCase().replace(/[^a-z]/g, "").slice(0, 20));
 
   const left0 = Number.isFinite(end) ? Math.max(0, Math.floor((end - Date.now()) / 1000)) : 0;
   const daysDigits = Math.max(2, String(Math.floor(left0 / 86400)).length);

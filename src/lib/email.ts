@@ -671,6 +671,16 @@ function offsetMs(epoch: number, tz: string): number {
   return Date.UTC(v("year"), v("month") - 1, v("day"), v("hour"), v("minute"), v("second")) - epoch;
 }
 
+/** An instant as "2026-12-09T18:00" on the clocks of `tz` (to the minute). */
+export function epochToWall(epoch: number, tz: string): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+      .formatToParts(new Date(epoch))
+      .map((x) => [x.type, x.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
 /** "2026-12-09T18:00" on the clocks of `tz` (e.g. Africa/Cairo) → epoch ms; NaN when unreadable. */
 export function wallTimeToEpoch(wall: string, tz: string): number {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(wall);
@@ -1261,7 +1271,7 @@ const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString(
 export type SectionKind = EmailBlockType | "express";
 
 /** A new section. `dir` is the email's direction: text that isn't centred starts on its side (right in an Arabic email). */
-export function newBlock(type: SectionKind, dir: "ltr" | "rtl" = "ltr"): EmailBlock {
+export function newBlock(type: SectionKind, dir: "ltr" | "rtl" = "ltr", tz: string = DEFAULT_TIMEZONE): EmailBlock {
   const id = uid();
   const start: Align = dir === "rtl" ? "right" : "left";
   switch (type) {
@@ -1316,9 +1326,9 @@ export function newBlock(type: SectionKind, dir: "ltr" | "rtl" = "ltr"): EmailBl
     case "video":
       return { id, type, thumb: "", href: "", align: "center", caption: "", background: "#FFFFFF" };
     case "countdown": {
-      // Spec defaults: ends tomorrow, Futura, black on white, no padding.
-      const end = inDays(1);
-      return { id, type, heading: "", endsAt: end, endDate: end.slice(0, 10), endTime: "12:00", href: "", font: "futura", color: "#000000", hideLabels: false, boxBg: "#111111", boxColor: "#ffffff", background: "#FFFFFF", padY: 0, padX: 0 };
+      // Ends 24 hours from now on the store's clocks (to the minute), Futura, black on white, no padding.
+      const end = epochToWall(Date.now() + 86_400_000, tz);
+      return { id, type, heading: "", endsAt: end, endDate: end.slice(0, 10), endTime: end.slice(11, 16), href: "", font: "futura", color: "#000000", hideLabels: false, boxBg: "#111111", boxColor: "#ffffff", background: "#FFFFFF", padY: 0, padX: 0 };
     }
     case "collection":
       return {
