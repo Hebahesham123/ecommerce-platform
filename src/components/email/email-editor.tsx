@@ -48,7 +48,7 @@ import {
 import { errText } from "@/app/(admin)/email/email-errors";
 import { EmailColors, SectionSettings } from "./section-settings";
 import { htmlToMarkup } from "./inline-edit";
-import { ChangeTemplateDialog, SaveTemplateDialog, UtmDialog, withTemplate } from "./template-dialogs";
+import { ChangeTemplateDialog, SaveTemplateDialog, SendTestDialog, UtmDialog, withTemplate } from "./template-dialogs";
 import { EmailThumb } from "@/app/(admin)/email/templates-gallery";
 
 /**
@@ -415,27 +415,26 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
               </Popover>
             )}
           </div>
-          <div className="relative">
-            <button onClick={() => setTestOpen((o) => !o)} className="h-9 rounded-full bg-surface-page px-4 text-sm font-semibold text-ink hover:bg-surface-hover">
-              {L(ar, "Send test", "إرسال تجربة")}
-            </button>
-            {testOpen && (
-              <SendTest
-                ar={ar}
-                onClose={() => setTestOpen(false)}
-                onSend={async (to) => {
-                  if (!(await persist())) return { ok: false, text: errText(saveError ?? "save_failed", ar) };
-                  const r = await sendTestAction(campaignInput(SAMPLE_CONTEXT.discount_code), to);
-                  return r.ok ? { ok: true, text: L(ar, `Test sent to ${r.data.sent} address(es).`, `اتبعتت التجربة لـ ${r.data.sent} إيميل.`) } : { ok: false, text: errText(r.error, ar) };
-                }}
-              />
-            )}
-          </div>
+          <button onClick={() => setTestOpen(true)} className="h-9 rounded-full bg-surface-page px-4 text-sm font-semibold text-ink hover:bg-surface-hover">
+            {L(ar, "Send test", "إرسال تجربة")}
+          </button>
           <button onClick={() => setReviewOpen(true)} className="h-9 rounded-full bg-black px-4 text-sm font-semibold text-white hover:bg-black/85">
             {L(ar, "Review", "مراجعة")}
           </button>
         </div>
       </div>
+
+      {testOpen && (
+        <SendTestDialog
+          ar={ar}
+          onClose={() => setTestOpen(false)}
+          onSend={async (to) => {
+            if (!(await persist())) return { ok: false, text: errText(saveError ?? "save_failed", ar) };
+            const r = await sendTestAction(campaignInput(SAMPLE_CONTEXT.discount_code), to.join(","));
+            return r.ok ? { ok: true, text: L(ar, `Test sent to ${r.data.sent} address(es).`, `اتبعتت التجربة لـ ${r.data.sent} إيميل.`) } : { ok: false, text: errText(r.error, ar) };
+          }}
+        />
+      )}
 
       {dialog === "utm" && (
         <UtmDialog
@@ -1093,30 +1092,6 @@ function AddSectionMenu({ ar, onPick, onClose, className = "" }: { ar: boolean; 
           );
         })}
       </div>
-    </Popover>
-  );
-}
-
-function SendTest({ ar, onClose, onSend }: { ar: boolean; onClose: () => void; onSend: (to: string) => Promise<{ ok: boolean; text: string }> }) {
-  const [to, setTo] = useState(() => (typeof window !== "undefined" ? localStorage.getItem("email_test_to") ?? "" : ""));
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  async function go() {
-    setBusy(true);
-    setNote(null);
-    localStorage.setItem("email_test_to", to.trim());
-    setNote(await onSend(to.trim()));
-    setBusy(false);
-  }
-  return (
-    <Popover onClose={onClose} className="end-0 top-11 w-80 p-4">
-      <div className="mb-1 text-sm font-semibold text-ink">{L(ar, "Send test email", "إرسال إيميل تجربة")}</div>
-      <p className="mb-3 text-xs text-ink-soft">{L(ar, "Up to 5 addresses, separated by commas. Sample customer details are used.", "لحد 5 إيميلات، افصلي بينهم بفاصلة. بيتبعت ببيانات عميل تجريبية.")}</p>
-      <form onSubmit={(e) => { e.preventDefault(); void go(); }} className="flex gap-2">
-        <input required autoFocus value={to} onChange={(e) => setTo(e.target.value)} placeholder="name@example.com, other@example.com" dir="ltr" className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm outline-none focus:border-ink" />
-        <button disabled={busy || !to.trim()} className="h-9 shrink-0 rounded-full bg-black px-4 text-sm font-semibold text-white disabled:opacity-40">{busy ? "…" : L(ar, "Send", "إرسال")}</button>
-      </form>
-      {note && <p className={`mt-2 text-xs ${note.ok ? "text-emerald-700" : "text-rose-600"}`}>{note.text}</p>}
     </Popover>
   );
 }

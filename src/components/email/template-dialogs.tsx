@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { IcX } from "@/components/icons";
 import { STARTER_META, UTM_MAX, resolveUtm, starterTemplates, uid, type EmailBlock, type EmailTemplate, type UtmDefaults, type UtmParams } from "@/lib/email";
-import { getUtmDefaultsAction, listTemplatesAction } from "@/app/(admin)/email/actions";
+import { getUtmDefaultsAction, listTemplatesAction, staffEmailAction } from "@/app/(admin)/email/actions";
 import { EmailThumb } from "@/app/(admin)/email/templates-gallery";
 
 /**
@@ -207,6 +207,115 @@ export function ChangeTemplateDialog({ onPick, onClose, ar }: { onPick: (t: Emai
       )}
       <div className="mb-2 text-sm font-semibold text-ink">{L(ar, "Templates", "القوالب")}</div>
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">{sorted.map((t) => tile(t, name(t)))}</div>
+    </Modal>
+  );
+}
+
+// ---- Send test ----------------------------------------------------------------------
+
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+export const TEST_MAX = 5;
+
+/**
+ * Send test email: a chip input. Enter, comma, space or a paste turns what was
+ * typed into chips; × or Backspace on an empty input removes one. Pre-filled
+ * with the signed-in staff member's address when the login is an email, else
+ * with the addresses used last time on this browser.
+ */
+export function SendTestDialog({ onSend, onClose, ar }: { onSend: (to: string[]) => Promise<{ ok: boolean; text: string }>; onClose: () => void; ar: boolean }) {
+  const [chips, setChips] = useState<string[]>(() => {
+    try {
+      return (localStorage.getItem("email_test_to") ?? "").split(/[\s,;]+/).filter((x) => EMAIL_RE.test(x)).slice(0, TEST_MAX);
+    } catch {
+      return [];
+    }
+  });
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void staffEmailAction().then((me) => {
+      if (live && me && EMAIL_RE.test(me)) setChips((c) => (c.includes(me) ? c : [me, ...c].slice(0, TEST_MAX)));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  function commit(raw: string) {
+    const parts = raw.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+    if (!parts.length) return;
+    setChips((c) => {
+      const next = [...c];
+      for (const p of parts) if (!next.includes(p)) next.push(p);
+      return next;
+    });
+    setDraft("");
+    setNote(null);
+  }
+  const all = draft.trim() ? [...chips, ...draft.split(/[\s,;]+/).filter(Boolean)] : chips;
+  const bad = all.filter((x) => !EMAIL_RE.test(x));
+  const tooMany = all.length > TEST_MAX;
+  async function go() {
+    if (draft.trim()) commit(draft);
+    if (!all.length || bad.length || tooMany) return;
+    setBusy(true);
+    setNote(null);
+    try { localStorage.setItem("email_test_to", all.join(",")); } catch {}
+    const r = await onSend(all);
+    setBusy(false);
+    setNote(r);
+  }
+  return (
+    <Modal
+      ar={ar}
+      title={L(ar, "Send test email", "إرسال إيميل تجربة")}
+      onClose={onClose}
+      footer={
+        <>
+          <button onClick={onClose} className={btnGrey}>{L(ar, "Cancel", "إلغاء")}</button>
+          <button onClick={() => void go()} disabled={busy || !all.length || bad.length > 0 || tooMany} className={btnBlack}>{busy ? "…" : L(ar, "Send", "إرسال")}</button>
+        </>
+      }
+    >
+      <label htmlFor="test-to" className="mb-1.5 block text-sm font-medium text-ink">{L(ar, "Email addresses", "الإيميلات")}</label>
+      <div className={`flex min-h-10 flex-wrap items-center gap-1.5 rounded-lg border bg-surface px-2 py-1.5 focus-within:border-brand-600 ${bad.length || tooMany ? "border-rose-500" : "border-line"}`} dir="ltr">
+        {chips.map((c) => (
+          <span key={c} className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[13px] ${EMAIL_RE.test(c) ? "bg-surface-page text-ink" : "bg-rose-50 text-rose-700"}`}>
+            {c}
+            <button type="button" aria-label={L(ar, `Remove ${c}`, `شيل ${c}`)} onClick={() => { setChips((x) => x.filter((y) => y !== c)); setNote(null); }} className="flex h-4 w-4 items-center justify-center rounded text-ink-muted hover:bg-surface-hover hover:text-ink">
+              <IcX className="h-3 w-3" />
+            </button>
+          </span>
+        ))}
+        <input
+          id="test-to"
+          autoFocus
+          value={draft}
+          onChange={(e) => { setDraft(e.target.value); setNote(null); }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === "," || e.key === ";" || (e.key === " " && draft.trim())) {
+              e.preventDefault();
+              if (e.key === "Enter" && !draft.trim()) void go();
+              else commit(draft);
+            } else if (e.key === "Backspace" && !draft && chips.length) setChips((c) => c.slice(0, -1));
+          }}
+          onBlur={() => commit(draft)}
+          onPaste={(e) => {
+            const t = e.clipboardData.getData("text");
+            if (/[\s,;]/.test(t)) { e.preventDefault(); commit(draft + t); }
+          }}
+          placeholder={chips.length ? "" : "name@example.com"}
+          className="h-7 min-w-[8rem] flex-1 bg-transparent px-1 text-sm text-ink outline-none"
+        />
+      </div>
+      <p className={`mt-1.5 text-xs ${bad.length || tooMany ? "text-rose-600" : "text-ink-soft"}`}>
+        {bad.length
+          ? L(ar, `Not a valid email: ${bad[0]}`, `إيميل مش صحيح: ${bad[0]}`)
+          : tooMany
+            ? L(ar, `Send up to ${TEST_MAX} emails at once — remove ${all.length - TEST_MAX}.`, `لحد ${TEST_MAX} إيميلات في المرة — شيلي ${all.length - TEST_MAX}.`)
+            : L(ar, `Send up to ${TEST_MAX} emails at once`, `ابعتي لحد ${TEST_MAX} إيميلات في المرة`)}
+      </p>
+      <p className="mt-1 text-xs text-ink-soft">{L(ar, "Sample customer details fill the personalization.", "البيانات الشخصية بتتملي ببيانات عميل تجريبية.")}</p>
+      {note && <p role="status" className={`mt-3 rounded-lg px-3 py-2 text-sm ${note.ok ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-700"}`}>{note.text}</p>}
     </Modal>
   );
 }

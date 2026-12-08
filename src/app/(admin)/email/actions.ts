@@ -554,6 +554,12 @@ export async function audienceCountAction(segmentId: string | null): Promise<R<{
 
 /** A real email of the campaign (or a template) to one address, with sample customer values. */
 /** `to` may hold up to 5 addresses, separated by commas, spaces or new lines. */
+/** The signed-in staff member's address for the Send test dialog, when the login is one. */
+export async function staffEmailAction(): Promise<string> {
+  const who = await requireAdmin();
+  return isEmail(who) ? who.toLowerCase() : "";
+}
+
 export async function sendTestAction(input: CampaignInput, to: string): Promise<R<{ sent: number }>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
