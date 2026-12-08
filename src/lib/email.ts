@@ -656,9 +656,24 @@ function hex6(c: string): string {
  * go through api/email/image, which cuts them to shape: Gmail and Outlook
  * ignore aspect-ratio and object-fit (Outlook also border-radius). `shown` is
  * the width it is shown at; `bg` the colour behind it, for the corners.
+ *
+ * Only pictures the endpoint may read are sent through it: a path on the
+ * site, or a host in `hosts` (the store's own, see cropHosts in
+ * email-links). Any other picture (stock photos, other sites) keeps its own
+ * address; its shape is then only the CSS one.
  */
-export function shapedSrc(src: string, shape: ImageShape | undefined, shown: number, bg: string, base: string): string {
-  if (!src || !shape || shape === "none" || !/^(https?:\/\/|\/[^/])/i.test(src)) return src;
+export function shapedSrc(src: string, shape: ImageShape | undefined, shown: number, bg: string, base: string, hosts: string[] = []): string {
+  if (!src || !shape || shape === "none") return src;
+  const onSite = /^\/[^/]/.test(src);
+  if (!onSite) {
+    let host = "";
+    try {
+      host = /^https?:\/\//i.test(src) ? new URL(src).hostname.toLowerCase() : "";
+    } catch {
+      /* not a web address */
+    }
+    if (!host || !hosts.includes(host)) return src;
+  }
   const q = new URLSearchParams({ src, shape, w: String(Math.max(40, Math.min(600, Math.round(shown)))), bg: hex6(bg) });
   return `${base}/api/email/image?${q.toString()}`;
 }
@@ -735,8 +750,13 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
   const root = (ctx.site_url || "").replace(/\/+$/, "");
   const behind = col(b.background ?? "", col(theme.cardBg, "#ffffff"));
   // A shaped picture also gets its width in px: Outlook sizes pictures by that attribute, not by CSS.
-  const shaper: Shaper = (src, shape, shown) =>
-    editing || !shape || shape === "none" || !src ? { src, attr: "" } : { src: shapedSrc(src, shape, shown, behind, root), attr: ` width="${Math.round(shown)}"` };
+  // ctx.__crop_hosts: the hosts api/email/image reads from, comma-separated (set by the sender).
+  const cropHosts = (ctx.__crop_hosts || "").split(",").filter(Boolean);
+  const shaper: Shaper = (src, shape, shown) => {
+    if (editing || !shape || shape === "none" || !src) return { src, attr: "" };
+    const out = shapedSrc(src, shape, shown, behind, root, cropHosts);
+    return out === src ? { src, attr: "" } : { src: out, attr: ` width="${Math.round(shown)}"` };
+  };
   switch (b.type) {
     case "logo": {
       const showLogo = b.mode === "logo" || (b.mode !== "name" && Boolean(b.src));

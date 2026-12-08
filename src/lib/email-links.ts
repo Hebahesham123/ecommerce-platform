@@ -48,6 +48,30 @@ export function siteBase(): string {
   return raw || "https://srv2120209.hstgr.cloud";
 }
 
+const hostOf = (u: string | undefined) => {
+  try {
+    return u ? new URL(u.trim()).hostname.toLowerCase() : "";
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * The hosts api/email/image may read pictures from: this store's own site,
+ * its media storage (S3_PUBLIC_URL) and its own Supabase project. Pictures
+ * anywhere else (stock photos, other sites) are sent as they are.
+ */
+export function cropHosts(): string[] {
+  const hosts = [
+    siteBase(),
+    process.env.S3_PUBLIC_URL,
+    process.env.R2_PUBLIC_URL,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+    process.env.DATABASE_API_URL,
+  ].map(hostOf);
+  return [...new Set(hosts.filter(Boolean))];
+}
+
 export const unsubscribeUrl = (token: string) => `${siteBase()}/api/email/u/${encodeURIComponent(token)}`;
 export const openPixelUrl = (token: string) => `${siteBase()}/api/email/o/${encodeURIComponent(token)}`;
 

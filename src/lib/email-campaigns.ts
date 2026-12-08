@@ -4,7 +4,7 @@ import { DEFAULT_BRAND, applyMergeTags, renderEmailHtml, type EmailBrand, type E
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";
 import { bulkSender } from "@/lib/mailer";
-import { htmlToText, newToken, siteBase, trackEmailHtml, unsubscribeUrl } from "@/lib/email-links";
+import { cropHosts, htmlToText, newToken, siteBase, trackEmailHtml, unsubscribeUrl } from "@/lib/email-links";
 
 /**
  * Sending a campaign, the Shopify Email way:
@@ -182,6 +182,7 @@ export function renderForRecipient(
     ...send.merge,
     ...info,
     site_url: siteBase(),
+    __crop_hosts: cropHosts().join(","),
     discount_code: campaign.discount_code || "",
     unsubscribe_url: unsubscribeUrl(send.token),
   };
