@@ -20,7 +20,22 @@ export type EmailProduct = {
   compareAt?: string;
   image: string;
   href: string;
+  /** The product's key (its first variant's id), for availability checks. Older sections have none. */
+  id?: string;
+  /** The variant a checkout link adds to the cart (express checkout). */
+  variantId?: string;
+  description?: string;
 };
+
+/** How many items a section's picker lets you choose. */
+export const PICK_MAX = { products: 6, express: 1, collections: 9 } as const;
+
+/** A collection card in a collection section. */
+export type EmailCollection = { id: string; handle: string; title: string; image: string; href: string; count?: number };
+
+/** Where a "Dynamic" product section's products come from. */
+export type DynamicRule = "newest" | "bestsellers" | "collection";
+export const dynamicKey = (rule: DynamicRule | undefined, handle?: string) => (rule === "collection" ? `collection:${handle ?? ""}` : rule ?? "newest");
 
 /** Fonts a section's text can use. "" (Default) means the email's own font. All are email-safe stacks. */
 export const EMAIL_FONTS: { key: string; label: string; css: string }[] = [
@@ -122,6 +137,21 @@ export type EmailBlock =
       showCompare?: boolean;
       compareColor?: string;
       buttonRadius?: number;
+      /** Dynamic sections: newest products, best sellers or one collection's products. */
+      rule?: DynamicRule;
+      ruleHandle?: string;
+      ruleTitle?: string;
+      showDescription?: boolean;
+      descriptionColor?: string;
+      /** Express checkout: one product whose button goes straight to checkout with it in the cart. */
+      express?: boolean;
+      buttonFont?: string;
+      buttonShape?: ButtonShape;
+      buttonOutline?: boolean;
+      buttonFull?: boolean;
+      buttonSize?: number;
+      /** A short line under the checkout button. */
+      checkoutNote?: string;
     }>
   | S<{
       type: "footer";
@@ -154,9 +184,72 @@ export type EmailBlock =
     }>
   | S<{ type: "video"; thumb: string; href: string; align: Align; caption?: string }>
   | S<{ type: "countdown"; heading: string; endsAt: string; color: string; boxBg: string; boxColor: string }>
-  | S<{ type: "collection"; image: string; title: string; text: string; href: string; buttonText: string; align: Align; color: string; handle?: string }>
-  | S<{ type: "giftcard"; title: string; amount: string; text: string; href: string; buttonText: string; cardBg: string; cardColor: string; align: Align }>
-  | S<{ type: "discount"; title: string; code: string; text: string; href: string; buttonText: string; align: Align; color: string; accent: string }>
+  | S<{
+      type: "collection";
+      image: string;
+      title: string;
+      text: string;
+      href: string;
+      buttonText: string;
+      align: Align;
+      color: string;
+      handle?: string;
+      /** Newer sections: up to 9 collections in a grid. Older ones have one collection in the fields above. */
+      collections?: EmailCollection[];
+      columns?: 1 | 2 | 3;
+      spacing?: boolean;
+      showImage?: boolean;
+      showTitle?: boolean;
+      showButton?: boolean;
+      titleFont?: string;
+      titleSize?: number;
+      buttonBg?: string;
+      buttonColor?: string;
+      buttonShape?: ButtonShape;
+    }>
+  | S<{
+      type: "giftcard";
+      title: string;
+      amount: string;
+      text: string;
+      href: string;
+      buttonText: string;
+      cardBg: string;
+      cardColor: string;
+      align: Align;
+      /** The gift card product it sells, picked in "Select gift card". */
+      productId?: string;
+      productTitle?: string;
+      image?: string;
+    }>
+  | S<{
+      type: "discount";
+      title: string;
+      code: string;
+      text: string;
+      href: string;
+      buttonText: string;
+      align: Align;
+      color: string;
+      accent: string;
+      /** The discount picked in the panel; title and requirements are filled from it. */
+      discountId?: string;
+      /** The discount's updated_at when it was picked: a later change shows a warning. */
+      discountStamp?: string;
+      header?: string;
+      requirements?: string;
+      showHeader?: boolean;
+      showTitle?: boolean;
+      showDescription?: boolean;
+      showCode?: boolean;
+      showButton?: boolean;
+      showRequirements?: boolean;
+      /** Where "Apply discount" lands after the code is saved (a store path). */
+      redirect?: string;
+      buttonBg?: string;
+      buttonColor?: string;
+      buttonShape?: ButtonShape;
+    }>
   | S<{ type: "imagetext"; image: string; heading: string; text: string; href: string; buttonText: string; imageSide: "left" | "right"; color: string }>
   | S<{ type: "columns"; items: ColumnItem[]; align: Align; color: string }>
   | S<{ type: "html"; html: string }>;
@@ -199,6 +292,81 @@ export const DEFAULT_THEME: EmailTheme = {
 
 /** The look the new templates use: square, white page, no outer grey. */
 const CLEAN_THEME: EmailTheme = { ...DEFAULT_THEME, pageBg: "#ffffff", radius: 0, border: "" };
+
+// ---- Brand ------------------------------------------------------------------
+/**
+ * The store's email branding (Marketing → Email → Brand settings), kept in
+ * store_settings.data.email_brand. New footers use its shop details and social
+ * links; "Apply template branding" pushes all of it onto an email.
+ */
+export type EmailBrand = {
+  logo: string;
+  logoWidth: number;
+  storeName: string;
+  /** Buttons and accents. */
+  primary: string;
+  /** Text on buttons. */
+  onPrimary: string;
+  /** Headings and body text. */
+  text: string;
+  /** Email background (content and page). */
+  background: string;
+  headingFont: string;
+  bodyFont: string;
+  address: string;
+  phone: string;
+  email: string;
+  socials: Record<string, string>;
+};
+
+export const DEFAULT_BRAND: EmailBrand = {
+  logo: "",
+  logoWidth: 140,
+  storeName: "",
+  primary: "#111111",
+  onPrimary: "#ffffff",
+  text: "#1f2937",
+  background: "#ffffff",
+  headingFont: "",
+  bodyFont: "",
+  address: "",
+  phone: "",
+  email: "",
+  socials: {},
+};
+
+/** Put the brand on every section: logo/name, colours, fonts, footer socials. Content is left alone. */
+export function applyBranding(t: EmailTemplate, brand: EmailBrand): EmailTemplate {
+  const body = EMAIL_FONTS.find((x) => x.key === brand.bodyFont && x.css)?.css;
+  const theme: EmailTheme = { ...t.theme, text: brand.text, accent: brand.primary, cardBg: brand.background, fontFamily: body ?? t.theme.fontFamily };
+  const hf = brand.headingFont || undefined;
+  const bf = brand.bodyFont || undefined;
+  const blocks = t.blocks.map((b): EmailBlock => {
+    switch (b.type) {
+      case "logo":
+        return brand.logo
+          ? { ...b, mode: "logo", src: brand.logo, width: brand.logoWidth || b.width }
+          : { ...b, mode: "name", text: brand.storeName || b.text, font: hf, color: brand.text };
+      case "heading":
+        return { ...b, color: brand.text, font: hf };
+      case "text":
+        return { ...b, color: brand.text, font: bf };
+      case "button":
+        return { ...b, bg: brand.primary, color: brand.onPrimary, font: bf };
+      case "products":
+        return { ...b, buttonBg: brand.primary, buttonColor: brand.onPrimary, titleColor: brand.text, priceColor: brand.text, titleFont: hf, priceFont: bf };
+      case "collection":
+        return { ...b, color: brand.text, buttonBg: brand.primary, buttonColor: brand.onPrimary, titleFont: hf };
+      case "discount":
+        return { ...b, color: brand.text, accent: brand.primary, buttonBg: brand.primary, buttonColor: brand.onPrimary };
+      case "footer":
+        return { ...b, font: bf, socials: { ...(b.socials ?? {}), ...brand.socials }, facebook: undefined, instagram: undefined, tiktok: undefined };
+      default:
+        return b;
+    }
+  });
+  return { ...t, theme, blocks };
+}
 
 // ---- Merge tags -------------------------------------------------------------
 export const MERGE_TAGS: { tag: string; label: string }[] = [
@@ -267,6 +435,17 @@ function btnHtml(text: string, href: string, bg: string, color: string, font: st
     : `background:${bg};color:${color};border:2px solid ${bg}`;
   return `<a href="${esc(href || "#")}" style="display:${opts.fullWidth ? "block" : "inline-block"};${style};font-family:${font};font-size:${opts.size ?? 15}px;font-weight:700;text-decoration:none;padding:12px 28px;border-radius:${r}px;text-align:center">${opts.edit ? `<span data-edit="text">${esc(text)}</span>` : esc(text)}</a>`;
 }
+
+/**
+ * Express checkout: the theme storefront's own "Buy it now" link. It adds one of
+ * the variant to the shopper's cart (the sf_cart cookie) and opens checkout.
+ */
+export const checkoutHref = (base: string, variantId: string) =>
+  `${base}/shop/cart/add?id=${encodeURIComponent(variantId)}&quantity=1&return_to=/checkout`;
+
+/** "Apply discount": /discount/CODE saves the code for checkout, then opens `redirect` in the store. */
+export const discountHref = (base: string, code: string, redirect?: string) =>
+  `${base}/discount/${encodeURIComponent(code)}?redirect=${encodeURIComponent(redirect || "/")}`;
 
 /** Default padding of each section type, [top/bottom, left/right]. */
 function defaultPad(t: EmailBlockType): [number, number] {
@@ -343,6 +522,10 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
       const color = col(b.textColor, theme.text);
       const show = { image: b.showImage !== false, title: b.showTitle !== false, price: b.showPrice !== false, button: Boolean(b.showButton) };
       const list: (EmailProduct | null)[] = b.items.length ? b.items : Array.from({ length: cols }, () => null);
+      const base = (ctx.site_url || "").replace(/\/+$/, "");
+      // Express checkout: the button puts the product in the cart and opens checkout.
+      const buttonHref = (p: EmailProduct | null) => (b.express && p?.variantId ? checkoutHref(base, p.variantId) : p?.href || "#");
+      const btnOpts = { radius: b.buttonRadius, shape: b.buttonShape, outline: b.buttonOutline, fullWidth: b.buttonFull, size: b.buttonSize };
       const cell = (p: EmailProduct | null) => {
         const title = p ? p.title : "Product title";
         const price = p ? p.price : "0.00 EGP";
@@ -354,7 +537,8 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
 <a href="${esc(p?.href || "#")}" style="text-decoration:none;color:${color};display:block;text-align:${align}">${img}
 ${show.title ? `<div style="font-family:${fontCss(b.titleFont, f)};font-size:${b.titleSize ?? 18}px;${b.titleBold ? "font-weight:700;" : ""}margin-top:12px;color:${col(b.titleColor, color)}">${esc(title)}</div>` : ""}
 ${show.price ? `<div style="font-family:${fontCss(b.priceFont, f)};font-size:${b.priceSize ?? 16}px;margin-top:4px;color:${col(b.priceColor, color)}">${was ? `<span style="text-decoration:line-through;color:${col(b.compareColor, color)};margin-inline-end:6px">${esc(was)}</span>` : ""}${esc(price)}</div>` : ""}
-</a>${show.button ? `<div style="margin-top:12px;text-align:${align}">${btnHtml(b.buttonText || "Shop now", p?.href || "#", col(b.buttonBg, "#111111"), col(b.buttonColor, "#ffffff"), f, { radius: b.buttonRadius })}</div>` : ""}</td>`;
+${b.showDescription && p?.description ? `<div style="font-family:${f};font-size:14px;line-height:1.5;margin-top:6px;color:${col(b.descriptionColor, color)}">${esc(p.description.length > 160 ? `${p.description.slice(0, 157)}…` : p.description)}</div>` : ""}
+</a>${show.button ? `<div style="margin-top:12px;text-align:${align}">${btnHtml(b.buttonText || (b.express ? "Checkout" : "Shop now"), buttonHref(p), col(b.buttonBg, "#111111"), col(b.buttonColor, "#ffffff"), fontCss(b.buttonFont, f), btnOpts)}</div>` : ""}${b.express && b.checkoutNote ? `<div style="font-family:${f};font-size:12px;margin-top:8px;color:${color};opacity:.75;text-align:${align}">${esc(m(b.checkoutNote))}</div>` : ""}</td>`;
       };
       const rows: string[] = [];
       for (let i = 0; i < list.length; i += cols) {
@@ -427,6 +611,27 @@ ${icons ? `<td valign="top" width="45%" style="text-align:right">${icons}</td>` 
     }
     case "collection": {
       const c = col(b.color, theme.text);
+      if (b.collections) {
+        // A grid of collection cards: picture, name, button.
+        const cols = b.columns ?? 3;
+        const w = Math.floor(100 / cols);
+        const gap = b.spacing === false ? 0 : 8;
+        const list: (EmailCollection | null)[] = b.collections.length ? b.collections : Array.from({ length: cols }, () => null);
+        const card = (x: EmailCollection | null) => {
+          const img = b.showImage === false ? "" : x?.image ? `<img src="${esc(x.image)}" alt="" style="display:block;width:100%;aspect-ratio:1/1;object-fit:cover;border:0">` : PLACEHOLDER("&nbsp;", 60);
+          const href = x?.href || "#";
+          return `<td valign="top" width="${w}%" style="padding:${gap}px;text-align:${b.align}"><a href="${esc(href)}" style="display:block;text-decoration:none;color:${c}">${img}
+${b.showTitle !== false ? `<div style="font-family:${fontCss(b.titleFont, f)};font-size:${b.titleSize ?? 18}px;font-weight:700;margin-top:10px;color:${c}">${esc(x ? x.title : "Collection title")}</div>` : ""}</a>
+${b.showButton !== false && b.buttonText ? `<div style="margin-top:10px">${btnHtml(m(b.buttonText), href, col(b.buttonBg, "#111111"), col(b.buttonColor, "#ffffff"), f, { shape: b.buttonShape ?? "square", size: 14 })}</div>` : ""}</td>`;
+        };
+        const rows: string[] = [];
+        for (let i = 0; i < list.length; i += cols) {
+          const slice = list.slice(i, i + cols);
+          rows.push(`<tr>${slice.map(card).join("")}${`<td width="${w}%"></td>`.repeat(cols - slice.length)}</tr>`);
+        }
+        const head = b.title ? `<div style="font-family:${fontCss(b.titleFont, f)};font-size:24px;font-weight:700;color:${c};text-align:${b.align};padding:0 ${gap}px 8px">${esc(m(b.title))}</div>` : "";
+        return `${head}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed">${rows.join("")}</table>`;
+      }
       return `<div style="text-align:${b.align}">${b.image ? `<img src="${esc(b.image)}" alt="" style="display:block;width:100%;height:auto;border:0">` : PLACEHOLDER("Collection image", 80)}
 <div style="font-family:${f};font-size:24px;font-weight:700;color:${c};margin-top:16px">${esc(m(b.title))}</div>
 ${b.text ? `<div style="font-family:${f};font-size:15px;line-height:1.6;color:${c};margin-top:6px">${richText(m(b.text))}</div>` : ""}
@@ -435,21 +640,28 @@ ${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.hr
     case "giftcard": {
       const bg = col(b.cardBg, "#111111");
       const fg = col(b.cardColor, "#ffffff");
-      return `<div style="text-align:${b.align}"><div style="display:inline-block;width:100%;max-width:340px;background:${bg};color:${fg};border-radius:14px;padding:26px 24px;text-align:left;font-family:${f};box-sizing:border-box">
+      const art = b.image ? `<img src="${esc(b.image)}" alt="" style="display:inline-block;width:100%;max-width:340px;height:auto;border:0;border-radius:14px">` : "";
+      return `<div style="text-align:${b.align}">${art || `<div style="display:inline-block;width:100%;max-width:340px;background:${bg};color:${fg};border-radius:14px;padding:26px 24px;text-align:left;font-family:${f};box-sizing:border-box">
 <div style="font-size:13px;letter-spacing:1px;text-transform:uppercase;opacity:.85">${esc(m("{{shop_name}}"))}</div>
 <div style="font-size:34px;font-weight:700;margin-top:34px">${esc(m(b.amount))}</div>
-<div style="font-size:13px;opacity:.85">Gift card</div></div>
+<div style="font-size:13px;opacity:.85">Gift card</div></div>`}
 <div style="font-family:${f};font-size:22px;font-weight:700;color:${theme.text};margin-top:18px">${esc(m(b.title))}</div>
 ${b.text ? `<div style="font-family:${f};font-size:15px;line-height:1.6;color:${theme.text};margin-top:6px">${richText(m(b.text))}</div>` : ""}
 ${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.href), "#111111", "#ffffff", f)}</div>` : ""}</div>`;
     }
     case "discount": {
       const c = col(b.color, theme.text);
+      const code = m(b.code || "{{discount_code}}");
+      // Picked discounts link to /discount/CODE, which saves the code for checkout; older sections keep their own link.
+      const href = b.discountId || !b.href || b.href === "https://" ? discountHref((ctx.site_url || "").replace(/\/+$/, ""), code, b.redirect) : m(b.href);
+      const on = (v: boolean | undefined) => v !== false;
       return `<div style="text-align:${b.align};font-family:${f};color:${c}">
-${b.title ? `<div style="font-size:24px;font-weight:700">${esc(m(b.title))}</div>` : ""}
-${b.text ? `<div style="font-size:15px;line-height:1.6;margin-top:6px">${richText(m(b.text))}</div>` : ""}
-<div style="display:inline-block;margin-top:16px;border:2px dashed ${col(b.accent, c)};padding:12px 26px;font-size:22px;font-weight:700;letter-spacing:2px">${esc(m(b.code || "{{discount_code}}"))}</div>
-${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.href), col(b.accent, "#111111"), "#ffffff", f)}</div>` : ""}</div>`;
+${b.showHeader && b.header ? `<div style="font-size:13px;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:8px;opacity:.8">${esc(m(b.header))}</div>` : ""}
+${on(b.showTitle) && b.title ? `<div style="font-size:24px;font-weight:700">${esc(m(b.title))}</div>` : ""}
+${on(b.showDescription) && b.text ? `<div style="font-size:15px;line-height:1.6;margin-top:6px">${richText(m(b.text))}</div>` : ""}
+${on(b.showCode) ? `<div style="display:inline-block;margin-top:16px;border:2px dashed ${col(b.accent, c)};padding:12px 26px;font-size:22px;font-weight:700;letter-spacing:2px">${esc(code)}</div>` : ""}
+${on(b.showButton) && b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), href, col(b.buttonBg ?? b.accent, "#111111"), col(b.buttonColor, "#ffffff"), f, { shape: b.buttonShape })}</div>` : ""}
+${b.showRequirements && b.requirements ? `<div style="font-size:12px;line-height:1.5;margin-top:12px;opacity:.75">${esc(b.requirements)}</div>` : ""}</div>`;
     }
     case "imagetext": {
       const c = col(b.color, theme.text);
@@ -492,7 +704,30 @@ ${it.text ? `<div style="font-size:14px;line-height:1.55;margin-top:4px">${richT
  */
 export type EmailIssue = { code: string; level: "error" | "warning"; blockId?: string };
 
-export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; subject?: string }): { errors: EmailIssue[]; warnings: EmailIssue[] } {
+/**
+ * What the store says right now about the products and discounts an email uses
+ * (see catalogStatusAction). Left out, those checks are skipped.
+ */
+export type CatalogStatus = {
+  /** By product key: "partial" = some of its variants can't be bought. A key that is missing is gone. */
+  products: Record<string, "available" | "partial" | "unavailable">;
+  /** By discount id; a missing id was deleted. */
+  discounts: Record<string, { active: boolean; updatedAt: string }>;
+};
+
+/** The product keys and discount ids a template uses, for catalogStatusAction. */
+export function catalogRefs(t: EmailTemplate): { products: string[]; discounts: string[] } {
+  const products = new Set<string>();
+  const discounts = new Set<string>();
+  for (const b of t.blocks) {
+    if (b.hidden) continue;
+    if (b.type === "products" && b.source !== "dynamic") for (const p of b.items) if (p.id) products.add(p.id);
+    if (b.type === "discount" && b.discountId) discounts.add(b.discountId);
+  }
+  return { products: [...products], discounts: [...discounts] };
+}
+
+export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; subject?: string; catalog?: CatalogStatus | null }): { errors: EmailIssue[]; warnings: EmailIssue[] } {
   const errors: EmailIssue[] = [];
   const warnings: EmailIssue[] = [];
   if (!o.segmentId) errors.push({ code: "choose_segment", level: "error" });
@@ -502,8 +737,27 @@ export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; s
   const noLink = (h: string | undefined) => !h || h === "#" || h === "https://" || h === "http://";
   for (const b of t.blocks) {
     if (b.hidden) continue;
-    if (b.type === "products" && b.source !== "dynamic" && b.items.length === 0) errors.push({ code: "add_products", level: "error", blockId: b.id });
-    if (b.type === "collection" && !b.handle && !/^https?:\/\/[^/]+\/./.test(b.href)) errors.push({ code: "choose_collection", level: "error", blockId: b.id });
+    const cat = o.catalog;
+    if (b.type === "products" && b.source !== "dynamic") {
+      if (b.items.length === 0) errors.push({ code: b.express ? "choose_express_product" : "add_products", level: "error", blockId: b.id });
+      if (cat) {
+        const st = b.items.filter((p) => p.id).map((p) => cat.products[p.id as string] ?? "unavailable");
+        if (st.includes("unavailable")) errors.push({ code: "product_unavailable", level: "error", blockId: b.id });
+        else if (st.includes("partial")) warnings.push({ code: "product_partly_unavailable", level: "warning", blockId: b.id });
+      }
+    }
+    if (b.type === "collection" && (b.collections ? b.collections.length === 0 : !b.handle && !/^https?:\/\/[^/]+\/./.test(b.href)))
+      errors.push({ code: "choose_collection", level: "error", blockId: b.id });
+    if (b.type === "discount") {
+      if (!b.discountId && !b.code.trim()) errors.push({ code: "choose_discount", level: "error", blockId: b.id });
+      if (b.discountId && cat) {
+        const d = cat.discounts[b.discountId];
+        if (!d || !d.active) errors.push({ code: "discount_unavailable", level: "error", blockId: b.id });
+        else if (b.discountStamp && d.updatedAt && new Date(d.updatedAt).getTime() !== new Date(b.discountStamp).getTime())
+          warnings.push({ code: "discount_changed", level: "warning", blockId: b.id });
+      }
+    }
+    if (b.type === "giftcard" && !b.productId && noLink(b.href)) errors.push({ code: "choose_gift_card", level: "error", blockId: b.id });
     if (b.type === "button" && noLink(b.href)) warnings.push({ code: "link_empty", level: "warning", blockId: b.id });
   }
   return { errors, warnings };
@@ -558,13 +812,22 @@ ${body}
 }
 
 // ---- Dynamic products -------------------------------------------------------
-/** Fill every "dynamic" product section with the given products (newest first). */
-export function fillDynamicProducts(t: EmailTemplate, newest: EmailProduct[]): EmailTemplate {
+/** The product lists a template's "dynamic" sections need, as dynamicKey()s. */
+export function dynamicKeys(t: EmailTemplate): string[] {
+  return [...new Set(t.blocks.flatMap((b) => (b.type === "products" && b.source === "dynamic" ? [dynamicKey(b.rule, b.ruleHandle)] : [])))];
+}
+
+/**
+ * Fill every "dynamic" product section from `lists` (by dynamicKey). A plain
+ * array is the newest products, for every section (older callers).
+ */
+export function fillDynamicProducts(t: EmailTemplate, lists: EmailProduct[] | Record<string, EmailProduct[]>): EmailTemplate {
   if (!t.blocks.some((b) => b.type === "products" && b.source === "dynamic")) return t;
+  const pick = (k: string) => (Array.isArray(lists) ? lists : lists[k] ?? []);
   return {
     ...t,
     blocks: t.blocks.map((b) =>
-      b.type === "products" && b.source === "dynamic" ? { ...b, items: newest.slice(0, Math.max(1, b.limit ?? b.columns ?? 2)) } : b,
+      b.type === "products" && b.source === "dynamic" ? { ...b, items: pick(dynamicKey(b.rule, b.ruleHandle)).slice(0, Math.max(1, b.limit ?? b.columns ?? 2)) } : b,
     ),
   };
 }
@@ -601,7 +864,25 @@ export function newBlock(type: SectionKind): EmailBlock {
     case "products":
       return { id, type, heading: "", columns: 2, items: [], source: "static", align: "center", showImage: true, showTitle: true, showPrice: true, showButton: false, buttonText: "Shop now", spacing: true };
     case "express":
-      return { id, type: "products", heading: "", columns: 1, items: [], source: "static", align: "center", showImage: true, showTitle: true, showPrice: true, showButton: true, buttonText: "Buy now", spacing: true };
+      return {
+        id,
+        type: "products",
+        express: true,
+        heading: "",
+        columns: 1,
+        items: [],
+        source: "static",
+        align: "center",
+        showImage: true,
+        showTitle: true,
+        showPrice: true,
+        showButton: true,
+        buttonText: "Checkout",
+        buttonShape: "rounded",
+        buttonFull: true,
+        checkoutNote: "",
+        spacing: true,
+      };
     case "footer":
       return {
         id,
@@ -619,11 +900,48 @@ export function newBlock(type: SectionKind): EmailBlock {
     case "countdown":
       return { id, type, heading: "Sale ends in", endsAt: inDays(3), color: "#111111", boxBg: "#111111", boxColor: "#ffffff" };
     case "collection":
-      return { id, type, image: "", title: "Shop the collection", text: "Discover pieces picked for the season.", href: "https://", buttonText: "Shop collection", align: "center", color: "#111111" };
+      return {
+        id,
+        type,
+        image: "",
+        title: "",
+        text: "",
+        href: "",
+        buttonText: "Shop now",
+        align: "center",
+        color: "#111111",
+        collections: [],
+        columns: 3,
+        spacing: true,
+        showImage: true,
+        showTitle: true,
+        showButton: true,
+        buttonShape: "square",
+      };
     case "giftcard":
       return { id, type, title: "Give the perfect gift", amount: "500 EGP", text: "Let them choose what they love.", href: "https://", buttonText: "Buy a gift card", cardBg: "#111111", cardColor: "#ffffff", align: "center" };
     case "discount":
-      return { id, type, title: "A treat for you", code: "{{discount_code}}", text: "Use this code at checkout.", href: "https://", buttonText: "Shop now", align: "center", color: "#111111", accent: "#111111" };
+      return {
+        id,
+        type,
+        header: "Exclusive offer",
+        title: "",
+        code: "",
+        text: "Use this code at checkout.",
+        href: "",
+        buttonText: "Apply discount",
+        align: "center",
+        color: "#111111",
+        accent: "#111111",
+        showHeader: true,
+        showTitle: true,
+        showDescription: true,
+        showCode: true,
+        showButton: true,
+        showRequirements: true,
+        redirect: "/",
+        buttonShape: "rounded",
+      };
     case "imagetext":
       return { id, type, image: "", heading: "Tell your story", text: "Pair an image with a short message.", href: "https://", buttonText: "Learn more", imageSide: "left", color: "#111111" };
     case "columns":
@@ -662,6 +980,12 @@ export const BLOCK_LABELS: Record<EmailBlockType, { en: string; ar: string }> = 
   columns: { en: "Multicolumn", ar: "أعمدة" },
   html: { en: "Custom HTML", ar: "HTML مخصص" },
 };
+
+/** A section's name on the canvas and in its panel (an express checkout is a product section underneath). */
+export function blockLabel(b: EmailBlock, ar: boolean): string {
+  if (b.type === "products" && b.express) return ar ? "شراء سريع" : "Express checkout";
+  return ar ? BLOCK_LABELS[b.type].ar : BLOCK_LABELS[b.type].en;
+}
 
 /** The "Add section" menu, in Shopify's groups. */
 export const SECTION_GROUPS: { id: string; en: string; ar: string; items: { kind: SectionKind; en: string; ar: string }[] }[] = [
