@@ -12,6 +12,10 @@ import { SOCIAL_NETWORKS, type SocialNetwork } from "./social-icons";
 export type Align = "left" | "center" | "right";
 export type ButtonShape = "square" | "rounded" | "pill";
 export type ImageShape = "none" | "square" | "rounded" | "circle";
+/** A button's width: fits its label, half the space, or all of it. */
+export type ButtonWidth = "auto" | "narrow" | "wide";
+/** Older sections had a "Full width" on/off: on is Wide. */
+export const buttonWidthOf = (w: ButtonWidth | undefined, full?: boolean): ButtonWidth => w ?? (full ? "wide" : "auto");
 
 export type EmailProduct = {
   title: string;
@@ -116,7 +120,9 @@ export type TextButtonStyle = {
   buttonColor?: string;
   buttonOutline?: boolean;
   buttonShape?: ButtonShape;
+  /** Older sections; see buttonWidth. */
   buttonFull?: boolean;
+  buttonWidth?: ButtonWidth;
   imageShape?: ImageShape;
 };
 
@@ -149,7 +155,9 @@ export type EmailBlock =
       color: string;
       radius?: number;
       outline?: boolean;
+      /** Older sections; see buttonWidth. */
       fullWidth?: boolean;
+      buttonWidth?: ButtonWidth;
       font?: string;
       size?: number;
       /** Square / rounded / pill; wins over `radius` when set. */
@@ -200,6 +208,7 @@ export type EmailBlock =
       buttonShape?: ButtonShape;
       buttonOutline?: boolean;
       buttonFull?: boolean;
+      buttonWidth?: ButtonWidth;
       buttonSize?: number;
       /** A short line under the checkout button. */
       checkoutNote?: string;
@@ -286,6 +295,7 @@ export type EmailBlock =
       productId?: string;
       productTitle?: string;
       image?: string;
+      buttonWidth?: ButtonWidth;
     }>
   | S<{
       type: "discount";
@@ -314,6 +324,7 @@ export type EmailBlock =
       buttonBg?: string;
       buttonColor?: string;
       buttonShape?: ButtonShape;
+      buttonWidth?: ButtonWidth;
     }>
   | S<
       {
@@ -588,12 +599,12 @@ const PLACEHOLDER = (label: string, h = 64) =>
 
 const SHAPE_RADIUS: Record<ButtonShape, number> = { square: 0, rounded: 8, pill: 999 };
 
-function btnHtml(text: string, href: string, bg: string, color: string, font: string, opts: { radius?: number; outline?: boolean; fullWidth?: boolean; shape?: ButtonShape; size?: number; edit?: boolean | string } = {}): string {
+function btnHtml(text: string, href: string, bg: string, color: string, font: string, opts: { radius?: number; outline?: boolean; width?: ButtonWidth; shape?: ButtonShape; size?: number; edit?: boolean | string } = {}): string {
   const r = opts.shape ? SHAPE_RADIUS[opts.shape] : opts.radius ?? 4;
   const style = opts.outline
     ? `background:transparent;color:${bg};border:2px solid ${bg}`
     : `background:${bg};color:${color};border:2px solid ${bg}`;
-  return `<a href="${esc(href || "#")}" style="display:${opts.fullWidth ? "block" : "inline-block"};${style};font-family:${font};font-size:${opts.size ?? 15}px;font-weight:700;text-decoration:none;padding:12px 28px;border-radius:${r}px;text-align:center">${opts.edit ? `<span data-edit="${typeof opts.edit === "string" ? opts.edit : "text"}">${esc(text)}</span>` : esc(text)}</a>`;
+  return `<a href="${esc(href || "#")}" style="${opts.width === "wide" ? "display:block;" : opts.width === "narrow" ? "display:inline-block;width:50%;box-sizing:border-box;" : "display:inline-block;"}${style};font-family:${font};font-size:${opts.size ?? 15}px;font-weight:700;text-decoration:none;padding:12px 28px;border-radius:${r}px;text-align:center">${opts.edit ? `<span data-edit="${typeof opts.edit === "string" ? opts.edit : "text"}">${esc(text)}</span>` : esc(text)}</a>`;
 }
 
 /**
@@ -763,7 +774,7 @@ function tbStyle(b: TextButtonStyle, theme: EmailTheme, f: string) {
     btnFont: fontCss(b.buttonFont, f),
     btnBg: col(b.buttonBg, "#111111"),
     btnColor: col(b.buttonColor, "#ffffff"),
-    btnOpts: { shape: b.buttonShape ?? "rounded", outline: b.buttonOutline, fullWidth: b.buttonFull, size: b.buttonSize ?? 16 } as { shape: ButtonShape; outline?: boolean; fullWidth?: boolean; size: number },
+    btnOpts: { shape: b.buttonShape ?? "rounded", outline: b.buttonOutline, width: buttonWidthOf(b.buttonWidth, b.buttonFull), size: b.buttonSize ?? 14 } as { shape: ButtonShape; outline?: boolean; width: ButtonWidth; size: number },
   };
 }
 
@@ -848,7 +859,7 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
     case "text":
       return `<div style="margin:0;font-family:${fontCss(b.font, f)};font-size:${b.size ?? 16}px;line-height:1.6;color:${col(b.color, theme.text)};text-align:${b.align}">${rich(b.text, col(b.linkColor ?? "", ""))}</div>`;
     case "button":
-      return `<div style="text-align:${b.align}">${btnHtml(editing ? b.text : m(b.text), m(b.href || "#"), col(b.bg, "#111111"), col(b.color, "#ffffff"), fontCss(b.font, f), { ...b, edit: editing })}</div>`;
+      return `<div style="text-align:${b.align}">${btnHtml(editing ? b.text : m(b.text), m(b.href || "#"), col(b.bg, "#111111"), col(b.color, "#ffffff"), fontCss(b.font, f), { radius: b.radius, outline: b.outline, shape: b.shape, size: b.size, width: buttonWidthOf(b.buttonWidth, b.fullWidth), edit: editing })}</div>`;
     case "divider": {
       const w = Math.min(100, Math.max(5, b.width ?? 100));
       const a = b.align ?? "center";
@@ -867,7 +878,7 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
       const base = (ctx.site_url || "").replace(/\/+$/, "");
       // Express checkout: the button puts the product in the cart and opens checkout.
       const buttonHref = (p: EmailProduct | null) => (b.express && p?.variantId ? checkoutHref(base, p.variantId) : p?.href || "#");
-      const btnOpts = { radius: b.buttonRadius, shape: b.buttonShape, outline: b.buttonOutline, fullWidth: b.buttonFull, size: b.buttonSize };
+      const btnOpts = { radius: b.buttonRadius, shape: b.buttonShape, outline: b.buttonOutline, width: buttonWidthOf(b.buttonWidth, b.buttonFull ?? (b.express ? true : undefined)), size: b.buttonSize };
       const cell = (p: EmailProduct | null) => {
         const title = p ? p.title : "Product title";
         const price = p ? p.price : "0.00 EGP";
@@ -985,7 +996,7 @@ ${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.hr
 <div style="font-size:13px;opacity:.85">Gift card</div></div>`}
 <div style="font-family:${f};font-size:22px;font-weight:700;color:${theme.text};margin-top:18px">${esc(m(b.title))}</div>
 ${b.text ? `<div style="font-family:${f};font-size:15px;line-height:1.6;color:${theme.text};margin-top:6px">${richText(m(b.text))}</div>` : ""}
-${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.href), "#111111", "#ffffff", f)}</div>` : ""}</div>`;
+${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.href), "#111111", "#ffffff", f, { width: buttonWidthOf(b.buttonWidth) })}</div>` : ""}</div>`;
     }
     case "discount": {
       const c = col(b.color, theme.text);
@@ -998,7 +1009,7 @@ ${b.showHeader && b.header ? `<div style="font-size:13px;letter-spacing:1.5px;te
 ${on(b.showTitle) && b.title ? `<div style="font-size:24px;font-weight:700">${esc(m(b.title))}</div>` : ""}
 ${on(b.showDescription) && b.text ? `<div style="font-size:15px;line-height:1.6;margin-top:6px">${richText(m(b.text))}</div>` : ""}
 ${on(b.showCode) ? `<div style="display:inline-block;margin-top:16px;border:2px dashed ${col(b.accent, c)};padding:12px 26px;font-size:22px;font-weight:700;letter-spacing:2px">${esc(code)}</div>` : ""}
-${on(b.showButton) && b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), href, col(b.buttonBg ?? b.accent, "#111111"), col(b.buttonColor, "#ffffff"), f, { shape: b.buttonShape })}</div>` : ""}
+${on(b.showButton) && b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), href, col(b.buttonBg ?? b.accent, "#111111"), col(b.buttonColor, "#ffffff"), f, { shape: b.buttonShape, width: buttonWidthOf(b.buttonWidth) })}</div>` : ""}
 ${b.showRequirements && b.requirements ? `<div style="font-size:12px;line-height:1.5;margin-top:12px;opacity:.75">${esc(b.requirements)}</div>` : ""}</div>`;
     }
     case "imagetext": {

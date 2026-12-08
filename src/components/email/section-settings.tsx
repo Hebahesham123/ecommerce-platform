@@ -7,7 +7,7 @@ import { IcEye, IcEyeOff, IcChevron, IcX, IcSearch } from "@/components/icons";
 import { listStoreProducts } from "@/app/store/actions";
 import { listCollections } from "@/app/(admin)/collections/actions";
 import { SOCIAL_NETWORKS } from "@/lib/social-icons";
-import { EMAIL_FONTS, PICK_MAX, DEFAULT_TIMEZONE, MERGE_TAGS, blockLabel, countdownEnd, tzLabel, upgradeCountdown, videoInfo, wallTimeToEpoch, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, type DynamicRule } from "@/lib/email";
+import { EMAIL_FONTS, PICK_MAX, buttonWidthOf, type ButtonWidth, DEFAULT_TIMEZONE, MERGE_TAGS, blockLabel, countdownEnd, tzLabel, upgradeCountdown, videoInfo, wallTimeToEpoch, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, type DynamicRule } from "@/lib/email";
 import { toEmailProduct } from "@/lib/email-picker";
 import { discountRequirements, discountTitle } from "@/lib/email-discount";
 import { CollectionsPicker, DiscountPicker, GiftCardPanel, ProductPicker, type PickerCollection } from "./pickers";
@@ -223,6 +223,19 @@ function Info({ text }: { text: string }) {
 }
 
 /** Square / rounded / pill. */
+/** A button's Width: Auto (fits the label), Narrow (half the space) or Wide (all of it). */
+function WidthSelect({ value, onChange, ar }: { value: ButtonWidth; onChange: (v: ButtonWidth) => void; ar: boolean }) {
+  return (
+    <Field label={L(ar, "Width", "العرض")}>
+      <select value={value} onChange={(e) => onChange(e.target.value as ButtonWidth)} className={inputCls} aria-label={L(ar, "Width", "العرض")}>
+        <option value="auto">{L(ar, "Auto", "تلقائي")}</option>
+        <option value="narrow">{L(ar, "Narrow", "ضيق")}</option>
+        <option value="wide">{L(ar, "Wide", "عريض")}</option>
+      </select>
+    </Field>
+  );
+}
+
 function ShapePicker({ value, onChange, ar }: { value: ButtonShape; onChange: (v: ButtonShape) => void; ar: boolean }) {
   const r: Record<ButtonShape, number> = { square: 0, rounded: 5, pill: 9 };
   return (
@@ -889,9 +902,7 @@ function Body({
               <Segmented value={b.outline ? "outline" : "solid"} onChange={(v) => set({ outline: v === "outline" })} options={[{ v: "solid", label: L(ar, "Solid", "ممتلئ") }, { v: "outline", label: L(ar, "Outline", "إطار") }]} />
             </Field>
             <ShapePicker value={shape} onChange={(sh) => set({ shape: sh })} ar={ar} />
-            <Field label={L(ar, "Width", "العرض")}>
-              <Segmented value={b.fullWidth ? "full" : "auto"} onChange={(v) => set({ fullWidth: v === "full" })} options={[{ v: "auto", label: L(ar, "Auto", "تلقائي") }, { v: "full", label: L(ar, "Full", "كامل") }]} />
-            </Field>
+            <WidthSelect value={buttonWidthOf(b.buttonWidth, b.fullWidth)} onChange={(buttonWidth) => set({ buttonWidth, fullWidth: undefined })} ar={ar} />
           </Group>
           <SectionLayout block={b} set={set} ar={ar}>
             <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
@@ -1265,6 +1276,7 @@ function GiftCardBody({ b, set, ar, picking, setPicking }: Omit<PanelProps<GiftB
       <SectionLayout block={b} set={set} ar={ar}>
         <ColorRow label={L(ar, "Card color", "لون الكارت")} value={b.cardBg} onChange={(cardBg) => set({ cardBg })} />
         <ColorRow label={L(ar, "Card text color", "لون نص الكارت")} value={b.cardColor} onChange={(cardColor) => set({ cardColor })} />
+        <WidthSelect value={buttonWidthOf(b.buttonWidth)} onChange={(buttonWidth) => set({ buttonWidth })} ar={ar} />
         <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
       </SectionLayout>
     </>
@@ -1362,7 +1374,7 @@ function SubBody2({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<Em
               <Segmented value={b.buttonOutline ? "outline" : "fill"} onChange={(v) => set({ buttonOutline: v === "outline" })} options={[{ v: "fill", label: L(ar, "Fill", "مليان") }, { v: "outline", label: L(ar, "Outline", "إطار") }]} />
             </Field>
             <ShapePicker value={b.buttonShape ?? "rounded"} onChange={(buttonShape) => set({ buttonShape })} ar={ar} />
-            <Check label={L(ar, "Full width", "بعرض السكشن")} checked={Boolean(b.buttonFull)} onChange={(buttonFull) => set({ buttonFull })} />
+            <WidthSelect value={buttonWidthOf(b.buttonWidth, b.buttonFull ?? (b.express ? true : undefined))} onChange={(buttonWidth) => set({ buttonWidth, buttonFull: undefined })} ar={ar} />
           </Group>
         </>
       );
@@ -1424,6 +1436,7 @@ function SubBody2({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<Em
               <ColorRow label={L(ar, "Button color", "لون الزرار")} value={b.buttonBg ?? b.accent ?? "#111111"} onChange={(buttonBg) => set({ buttonBg })} />
               <ColorRow label={L(ar, "Label color", "لون النص")} value={b.buttonColor ?? "#ffffff"} onChange={(buttonColor) => set({ buttonColor })} />
               <ShapePicker value={b.buttonShape ?? "rounded"} onChange={(buttonShape) => set({ buttonShape })} ar={ar} />
+              <WidthSelect value={buttonWidthOf(b.buttonWidth)} onChange={(buttonWidth) => set({ buttonWidth })} ar={ar} />
             </Group>
           </>
         );
@@ -1610,9 +1623,7 @@ function ButtonStyle({ b, set, ar, shared }: P3<ImageTextBlock | ColumnsBlock> &
         <Segmented value={b.buttonOutline ? "outline" : "solid"} onChange={(v) => set({ buttonOutline: v === "outline" })} options={[{ v: "solid", label: L(ar, "Solid", "ممتلئ") }, { v: "outline", label: L(ar, "Outline", "إطار") }]} />
       </Field>
       <ShapePicker value={b.buttonShape ?? "rounded"} onChange={(buttonShape) => set({ buttonShape })} ar={ar} />
-      <Field label={L(ar, "Width", "العرض")}>
-        <Segmented value={b.buttonFull ? "full" : "auto"} onChange={(v) => set({ buttonFull: v === "full" })} options={[{ v: "auto", label: L(ar, "Auto", "تلقائي") }, { v: "full", label: L(ar, "Full", "كامل") }]} />
-      </Field>
+      <WidthSelect value={buttonWidthOf(b.buttonWidth, b.buttonFull)} onChange={(buttonWidth) => set({ buttonWidth, buttonFull: undefined } as Partial<EmailBlock>)} ar={ar} />
     </Group>
   );
 }
