@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/ban-ts-comment, @typescript-eslint/no-explicit-any -- untyped port from dashboard-web, see the next line */
 // @ts-nocheck — faithful port from dashboard-web; Supabase rows are untyped here
 import { NextResponse } from 'next/server'
 import { getChatServerClient } from '@/lib/chat/supabase-server'

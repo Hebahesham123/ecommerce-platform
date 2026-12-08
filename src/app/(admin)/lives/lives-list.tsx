@@ -25,7 +25,7 @@ import {
   listLiveCollectionsAction,
   setLiveProductsAction,
   setLiveStatusAction,
-  useTestStreamAction as testStreamAction,
+  useTestStreamAction,
 } from "./actions";
 import { listStoreProducts, type StoreProduct } from "../../store/actions";
 import type { LiveCollection, ProviderCheck } from "@/lib/live-service";
@@ -847,7 +847,7 @@ function LiveDrawer({
                         : "No streaming account yet. You can rehearse everything — going on air, chat, pinning, ending, the replay — on a fixed clip. Note it is NOT your camera: it is a stand-in so the steps can be walked."}
                     </p>
                     <button
-                      onClick={() => run("test", () => testStreamAction(live.id))}
+                      onClick={() => run("test", () => useTestStreamAction(live.id))}
                       disabled={busy === "test"}
                       className="btn-outline mt-2 h-9 px-3 text-xs"
                     >

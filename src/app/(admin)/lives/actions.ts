@@ -168,7 +168,6 @@ export async function hideLiveMessageAction(id: string, hidden: boolean): Promis
 /** Walk the whole flow on a sample video, while there is no account yet. */
 export async function useTestStreamAction(id: string): Promise<Result<LiveStream>> {
   await requireAdmin();
-  // eslint-disable-next-line react-hooks/rules-of-hooks -- a server action named use…, not a React hook
   return useTestStream(id);
 }
 
