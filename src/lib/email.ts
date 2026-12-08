@@ -607,6 +607,27 @@ export function countdownEnd(b: Extract<EmailBlock, { type: "countdown" }>): str
   return (b.endsAt || "").slice(0, 16);
 }
 
+type CountdownBlock = Extract<EmailBlock, { type: "countdown" }>;
+
+/**
+ * An older countdown (one endsAt, numbers in boxBg/boxColor boxes) in today's
+ * fields: the end as date + time, and the boxes' colours on the whole section
+ * (background, and the text colour for the heading and the numbers), since the
+ * timer picture has one text colour on one background. Newer ones are as they are.
+ */
+export function upgradeCountdown(b: CountdownBlock): CountdownBlock {
+  if (b.endDate) return b;
+  const [date, time] = (b.endsAt || "").slice(0, 16).split("T");
+  return {
+    ...b,
+    endDate: date || undefined,
+    endTime: time || "00:00",
+    font: b.font ?? "futura",
+    color: b.boxColor || b.color || "#000000",
+    background: b.boxBg || b.background,
+  };
+}
+
 /** The animated GIF (api/email/countdown.gif) that counts down each time the email is opened. */
 export function countdownSrc(b: Extract<EmailBlock, { type: "countdown" }>, base: string, tz: string): string {
   const q = new URLSearchParams({
@@ -1029,6 +1050,7 @@ export function footerSocials(b: Extract<EmailBlock, { type: "footer" }>): { net
 
 export function blockHtml(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string {
   if (b.hidden) return "";
+  if (b.type === "countdown") b = upgradeCountdown(b);
   const [dy, dx] = defaultPad(b.type);
   const py = b.padY ?? dy;
   const px = b.padX ?? dx;
@@ -1417,10 +1439,10 @@ export function starterTemplates(): EmailTemplate[] {
     ], CLEAN_THEME),
     tpl("bfcm-cyber", "Cyber Monday", "Cyber Monday: last chance ⚡", "The deals end at midnight", [
       header(),
-      b({ type: "countdown", heading: "Deals end in", endsAt: inDays(1), color: BLACK, boxBg: BLACK, boxColor: WHITE, padY: 28 }),
+      b({ type: "countdown", heading: "Deals end in", endsAt: inDays(1), endDate: inDays(1).slice(0, 10), endTime: "12:00", font: "futura", color: WHITE, background: BLACK, boxBg: BLACK, boxColor: WHITE, padY: 28 }),
       h("CYBER MONDAY", 44, WHITE, BLACK),
       p("One last day to save. Use the code below at checkout.", "#d4d4d4", BLACK),
-      b({ type: "discount", title: "", code: "{{discount_code}}", text: "", href: "https://", buttonText: "Use my code", align: "center", color: WHITE, accent: WHITE, background: BLACK }),
+      b({ type: "discount", title: "", code: "{{discount_code}}", text: "", href: "https://", buttonText: "Use my code", align: "center", color: WHITE, accent: WHITE, buttonColor: BLACK, background: BLACK }),
       footer(),
     ], CLEAN_THEME),
 
@@ -1570,7 +1592,7 @@ export function starterTemplates(): EmailTemplate[] {
     ], CLEAN_THEME),
     tpl("flash-sale", "Flash sale", "⚡ Flash sale: 24 hours only", "Don't miss out", [
       header(),
-      b({ type: "countdown", heading: "Flash sale ends in", endsAt: inDays(1), color: BLACK, boxBg: "#e11d48", boxColor: WHITE, padY: 28 }),
+      b({ type: "countdown", heading: "Flash sale ends in", endsAt: inDays(1), endDate: inDays(1).slice(0, 10), endTime: "12:00", font: "futura", color: WHITE, background: "#e11d48", boxBg: "#e11d48", boxColor: WHITE, padY: 28 }),
       h("Up to 40% off", 38, "#e11d48"),
       p("Our favourites at prices that won't last.", "#333333"),
       btn("SHOP NOW", "#e11d48"),

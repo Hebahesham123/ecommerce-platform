@@ -7,7 +7,7 @@ import { IcEye, IcEyeOff, IcChevron, IcX, IcSearch } from "@/components/icons";
 import { listStoreProducts } from "@/app/store/actions";
 import { listCollections } from "@/app/(admin)/collections/actions";
 import { SOCIAL_NETWORKS } from "@/lib/social-icons";
-import { EMAIL_FONTS, PICK_MAX, DEFAULT_TIMEZONE, MERGE_TAGS, blockLabel, countdownEnd, tzLabel, videoInfo, wallTimeToEpoch, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, type DynamicRule } from "@/lib/email";
+import { EMAIL_FONTS, PICK_MAX, DEFAULT_TIMEZONE, MERGE_TAGS, blockLabel, countdownEnd, tzLabel, upgradeCountdown, videoInfo, wallTimeToEpoch, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, type DynamicRule } from "@/lib/email";
 import { toEmailProduct } from "@/lib/email-picker";
 import { discountRequirements, discountTitle } from "@/lib/email-discount";
 import { CollectionsPicker, DiscountPicker, GiftCardPanel, ProductPicker, type PickerCollection } from "./pickers";
@@ -1405,7 +1405,10 @@ function VideoPanel({ b, set, ar }: P3<VideoBlock>) {
   );
 }
 
-function CountdownPanel({ b, set, ar, tz }: P3<CountdownBlock> & { tz: string }) {
+function CountdownPanel({ b: raw, set: setRaw, ar, tz }: P3<CountdownBlock> & { tz: string }) {
+  // An older countdown is shown, and saved on the first change, in today's fields.
+  const b = upgradeCountdown(raw);
+  const set: Upd<EmailBlock> = (patch) => setRaw(b === raw ? patch : ({ ...b, ...patch } as Partial<EmailBlock>));
   const [date, time = "00:00"] = countdownEnd(b).split("T");
   const expired = wallTimeToEpoch(`${date}T${time}`, tz) <= Date.now();
   return (
