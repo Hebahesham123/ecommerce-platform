@@ -663,8 +663,8 @@ export function ThemeEditor() {
                 </span>
                 <p className="mt-1">
                   {ar
-                    ? "المظهر مأخوذ من ثيم مستورد، وهذه الأقسام لم تُنشأ هنا. الأقسام التي تشير إليها ستظهر فارغة حتى توجّهيها لقسم موجود — وهي معلّمة بالأصفر."
-                    : "This came from an imported theme, and these collections were never recreated here. Sections pointing at them will be empty until you repoint them — they're marked in amber."}
+                    ? "المظهر مأخوذ من ثيم شوبيفاي، وهذه الأقسام لم تُنشأ هنا. الأقسام التي تشير إليها ستظهر فارغة حتى توجّهيها لقسم موجود — وهي معلّمة بالأصفر."
+                    : "This came from your Shopify theme, and these collections were never recreated here. Sections pointing at them will be empty until you repoint them — they're marked in amber."}
                 </p>
               </div>
             )}

@@ -79,7 +79,7 @@ export const SECTIONS: Section[] = [
     icon: "overview",
     fields: [
       { key: "plan_name", label: { ar: "الخطة الحالية", en: "Current plan" }, type: "select", half: true,
-        options: sel(["basic","أساسية","Basic"],["shopify","قياسية","Standard"],["advanced","متقدمة","Advanced"],["plus","بلس","Plus"]) },
+        options: sel(["basic","أساسية","Basic"],["shopify","شوبيفاي","Shopify"],["advanced","متقدمة","Advanced"],["plus","بلس","Plus"]) },
       { key: "status", label: { ar: "الحالة", en: "Status" }, type: "select", half: true,
         options: sel(["active","نشطة","Active"],["trial","تجريبية","Trial"],["paused","موقوفة","Paused"]) },
       { key: "trial_ends", label: { ar: "انتهاء التجربة", en: "Trial ends" }, type: "text", half: true, placeholder: "YYYY-MM-DD" },
