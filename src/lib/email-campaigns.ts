@@ -4,7 +4,7 @@ import { DEFAULT_BRAND, applyMergeTags, renderEmailHtml, type EmailBrand, type E
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";
 import { bulkSender } from "@/lib/mailer";
-import { cropHosts, htmlToText, newToken, siteBase, trackEmailHtml, unsubscribeUrl } from "@/lib/email-links";
+import { cropHosts, htmlToText, newToken, sendBlocker, siteBase, trackEmailHtml, unsubscribeUrl } from "@/lib/email-links";
 
 /**
  * Sending a campaign, the Shopify Email way:
@@ -33,15 +33,13 @@ export function isEmail(v: unknown): v is string {
   return typeof v === "string" && v.length <= 254 && EMAIL_RE.test(v.trim());
 }
 
+/**
+ * The store's name, for subjects and pages: Settings → General → Store name,
+ * else the Sender tab's From name. Empty when neither is set: this code runs
+ * for many stores, so there is no built-in name to fall back on.
+ */
 export async function shopName(): Promise<string> {
-  try {
-    const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
-    const all = (data?.data ?? {}) as Record<string, unknown>;
-    const general = (all.general ?? {}) as Record<string, unknown>;
-    return String(general.store_name ?? all.store_name ?? "").trim() || "BeautyBar";
-  } catch {
-    return "BeautyBar";
-  }
+  return (await shopInfo()).shop_name;
 }
 
 /** Marketing → Email → Brand settings (store_settings.data.email_brand), defaults filled in. */
@@ -58,6 +56,9 @@ export async function readEmailBrand(): Promise<EmailBrand> {
 /**
  * The shop's details an email footer can show ({{shop_name}}, {{shop_address}},
  * {{shop_phone}}, {{shop_email}}): the email brand settings first, then Settings → General.
+ * The name falls back to the Sender tab's From name; the timezone is empty
+ * when General → Timezone was never set (the email then uses DEFAULT_TIMEZONE,
+ * and the editor says so). Nothing falls back to one particular store.
  */
 export async function shopInfo(): Promise<Record<string, string>> {
   try {
@@ -67,16 +68,17 @@ export async function shopInfo(): Promise<Record<string, string>> {
     const brand = (all.email_brand ?? {}) as Partial<EmailBrand>;
     const v = (k: string) => String(g[k] ?? all[k] ?? "").trim();
     const own = (x: unknown) => String(x ?? "").trim();
+    const smtp = (all.smtp ?? {}) as Record<string, unknown>;
     return {
-      shop_name: own(brand.storeName) || v("store_name") || "BeautyBar",
+      shop_name: own(brand.storeName) || v("store_name") || own(smtp.fromName),
       shop_address: own(brand.address) || [v("address1"), v("city"), v("governorate"), v("zip"), v("country")].filter(Boolean).join(", "),
       shop_phone: own(brand.phone) || v("store_phone"),
       shop_email: own(brand.email) || v("store_email"),
       // Settings → General → Timezone; countdown end times are in it.
-      shop_timezone: v("timezone") || "Africa/Cairo",
+      shop_timezone: v("timezone"),
     };
   } catch {
-    return { shop_name: "BeautyBar", shop_address: "", shop_phone: "", shop_email: "", shop_timezone: "Africa/Cairo" };
+    return { shop_name: "", shop_address: "", shop_phone: "", shop_email: "", shop_timezone: "" };
   }
 }
 
@@ -236,6 +238,12 @@ async function runOnce(): Promise<void> {
   const { data: active } = await sb.from("email_campaigns").select("*").eq("status", "sending").order("started_at").limit(10);
   if (!active?.length) return;
 
+  // No address for the links or no key to sign them: wait, rather than send emails whose links don't work.
+  const blocked = sendBlocker();
+  if (blocked) {
+    for (const c of active as Row[]) await sb.from("email_campaigns").update({ last_error: blocked }).eq("id", String(c.id));
+    return;
+  }
   const mailer = await bulkSender();
   if (!mailer) {
     for (const c of active as Row[])

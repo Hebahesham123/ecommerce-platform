@@ -17,14 +17,16 @@ import type { UtmParams } from "@/lib/email";
  *    needs nothing else to work.
  *
  * The token is random per recipient per campaign; the signing key is
- * EMAIL_LINK_SECRET, or one derived from the server's database key when that
- * is not set, so nothing has to be configured for links to be safe.
+ * EMAIL_LINK_SECRET, or one derived from this deployment's own database key
+ * when that is not set. With neither there is no key, and signing fails
+ * rather than using one every deployment would share.
  */
 
 function secret(): string {
   const own = (process.env.EMAIL_LINK_SECRET ?? "").trim();
   if (own) return own;
-  const base = process.env.DATABASE_API_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY ?? "beautybar-email";
+  const base = (process.env.DATABASE_API_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!base) throw new Error("Email links can't be signed: set EMAIL_LINK_SECRET (or the database key).");
   return crypto.createHmac("sha256", base).update("email-links/v1").digest("hex");
 }
 
@@ -42,10 +44,31 @@ export function verifyLink(token: string, url: string, sig: string): boolean {
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 }
 
-/** The public address of the site, for links inside emails. */
+/**
+ * The public address of this store, for links inside emails: the
+ * deployment's NEXT_PUBLIC_SITE_URL. Never another store's: without it,
+ * sending is refused (see sendBlocker), and in development it is the local
+ * server.
+ */
 export function siteBase(): string {
   const raw = (process.env.NEXT_PUBLIC_SITE_URL ?? "").trim().replace(/\/+$/, "");
-  return raw || "https://srv2120209.hstgr.cloud";
+  if (raw) return raw;
+  return process.env.NODE_ENV === "production" ? "" : `http://localhost:${process.env.PORT || 3000}`;
+}
+
+/**
+ * Why marketing email can't go out from this deployment yet, as an error code
+ * (email-errors.ts), or null: no public address for its links, or no key to
+ * sign them with.
+ */
+export function sendBlocker(): string | null {
+  if (!siteBase()) return "site_url_missing";
+  try {
+    secret();
+  } catch {
+    return "link_secret_missing";
+  }
+  return null;
 }
 
 const hostOf = (u: string | undefined) => {

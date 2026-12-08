@@ -797,7 +797,7 @@ function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | 
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "اسم المُرسِل" : "Sender name"}</span>
-          <input value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="BeautyBar" className={input} />
+          <input value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder={ar ? "اسم متجرك" : "Your store's name"} className={input} />
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "بريد المُرسِل (إن كان مختلفاً)" : "From address (if different)"}</span>

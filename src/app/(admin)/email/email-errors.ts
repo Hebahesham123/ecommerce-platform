@@ -1,5 +1,7 @@
 // Messages for the errors the email actions return, shared by the Email page and the editor.
 export const ERRORS: Record<string, { ar: string; en: string }> = {
+  site_url_missing: { ar: "عنوان المتجر مش متظبط على السيرفر (NEXT_PUBLIC_SITE_URL)، فروابط الإيميل مش هتشتغل.", en: "The store's address isn't set on the server (NEXT_PUBLIC_SITE_URL), so links in the email wouldn't work." },
+  link_secret_missing: { ar: "مفتاح توقيع الروابط مش متظبط على السيرفر (EMAIL_LINK_SECRET).", en: "The key that signs email links isn't set on the server (EMAIL_LINK_SECRET)." },
   smtp_not_configured: { ar: "أضيفي بريد الإرسال أولاً من تبويب «المُرسِل».", en: "Set up the sending mailbox first, in the Sender tab." },
   choose_template: { ar: "اختاري قالباً.", en: "Choose a template." },
   subject_required: { ar: "اكتبي موضوع الإيميل.", en: "Add a subject." },
