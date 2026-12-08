@@ -4,7 +4,7 @@ import { renderEmailHtml, type EmailTemplate, type MergeContext } from "@/lib/em
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";
 import { bulkSender } from "@/lib/mailer";
-import { htmlToText, newToken, trackEmailHtml, unsubscribeUrl } from "@/lib/email-links";
+import { htmlToText, newToken, siteBase, trackEmailHtml, unsubscribeUrl } from "@/lib/email-links";
 
 /**
  * Sending a campaign, the Shopify Email way:
@@ -41,6 +41,24 @@ export async function shopName(): Promise<string> {
     return String(general.store_name ?? all.store_name ?? "").trim() || "BeautyBar";
   } catch {
     return "BeautyBar";
+  }
+}
+
+/** The shop's details an email footer can show ({{shop_name}}, {{shop_address}}, {{shop_phone}}, {{shop_email}}), from Settings → General. */
+export async function shopInfo(): Promise<Record<string, string>> {
+  try {
+    const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
+    const all = (data?.data ?? {}) as Record<string, unknown>;
+    const g = (all.general ?? {}) as Record<string, unknown>;
+    const v = (k: string) => String(g[k] ?? all[k] ?? "").trim();
+    return {
+      shop_name: v("store_name") || "BeautyBar",
+      shop_address: [v("address1"), v("city"), v("governorate"), v("zip"), v("country")].filter(Boolean).join(", "),
+      shop_phone: v("store_phone"),
+      shop_email: v("store_email"),
+    };
+  } catch {
+    return { shop_name: "BeautyBar", shop_address: "", shop_phone: "", shop_email: "" };
   }
 }
 
@@ -131,15 +149,17 @@ export function renderForRecipient(
   template: EmailTemplate,
   campaign: { name: string; subject: string; preheader: string; discount_code: string },
   send: { token: string; merge: Record<string, string> },
-  shop: string,
+  shop: string | Record<string, string>,
 ): { subject: string; html: string; text: string } {
+  const info = typeof shop === "string" ? { shop_name: shop } : shop;
   const ctx: MergeContext = {
     first_name: "",
     name: "",
     order_count: "0",
     total_spent: money(0),
     ...send.merge,
-    shop_name: shop,
+    ...info,
+    site_url: siteBase(),
     discount_code: campaign.discount_code || "",
     unsubscribe_url: unsubscribeUrl(send.token),
   };
@@ -201,7 +221,7 @@ async function runOnce(): Promise<void> {
   }
   const perMinute = Math.min(600, Math.max(1, Number(process.env.EMAIL_RATE_PER_MINUTE) || 30));
   const gap = Math.ceil(60_000 / perMinute);
-  const shop = await shopName();
+  const shop = await shopInfo();
 
   try {
     for (const c of active as Row[]) {

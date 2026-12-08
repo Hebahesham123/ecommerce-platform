@@ -1,42 +1,148 @@
 // Email marketing model + renderer.
 //
-// Templates are made of stackable BLOCKS (logo, hero image, heading, text,
-// button, product grid, divider, spacer, footer) — the Shopify-style building
-// blocks. `renderEmailHtml` turns a template into a responsive, table-based HTML
-// email with inline styles (the only thing email clients reliably support).
-//
-// Persistence is client-side (localStorage) for now so the whole feature works
-// with zero setup; it is structured to lift into Supabase later untouched.
+// A template is a stack of SECTIONS (header, text, button, image, video,
+// countdown, product, collection, gift card, discount, image with text,
+// multicolumn, divider, spacer, custom HTML, footer). `renderEmailHtml` turns a
+// template into a responsive, table-based HTML email with inline styles (the
+// only thing email clients reliably support). Templates are stored on the
+// server (email_templates); see src/lib/email-store.ts.
+
+import { SOCIAL_NETWORKS, type SocialNetwork } from "./social-icons";
 
 export type Align = "left" | "center" | "right";
 
 export type EmailProduct = {
   title: string;
   price: string; // pre-formatted, e.g. "250 EGP"
+  /** The "compare at" (was) price, pre-formatted; empty when the product isn't on sale. */
+  compareAt?: string;
   image: string;
   href: string;
 };
 
+/** Fonts a section's text can use. "" (Default) means the email's own font. All are email-safe stacks. */
+export const EMAIL_FONTS: { key: string; label: string; css: string }[] = [
+  { key: "", label: "Default", css: "" },
+  { key: "sans", label: "Sans-serif", css: "Helvetica, Arial, sans-serif" },
+  { key: "serif", label: "Serif", css: "Georgia, 'Times New Roman', serif" },
+  { key: "mono", label: "Monospace", css: "'Courier New', Courier, monospace" },
+  { key: "arial", label: "Arial", css: "Arial, Helvetica, sans-serif" },
+  { key: "georgia", label: "Georgia", css: "Georgia, serif" },
+  { key: "times", label: "Times New Roman", css: "'Times New Roman', Times, serif" },
+  { key: "verdana", label: "Verdana", css: "Verdana, Geneva, sans-serif" },
+  { key: "tahoma", label: "Tahoma", css: "Tahoma, Geneva, sans-serif" },
+  { key: "trebuchet", label: "Trebuchet MS", css: "'Trebuchet MS', Helvetica, sans-serif" },
+];
+const fontCss = (key: string | undefined, fallback: string) => EMAIL_FONTS.find((x) => x.key === key && x.css)?.css ?? fallback;
+
+/** Settings every section has: its own background and padding. Empty means the default. */
+export type SectionStyle = {
+  background?: string;
+  /** Top and bottom padding in px; null/undefined = Auto. */
+  padY?: number | null;
+  /** Left and right padding in px; null/undefined = Auto. */
+  padX?: number | null;
+  /** Shopify's "individual sides" padding: when on, each side has its own value (null = Auto). */
+  padSides?: boolean;
+  padTop?: number | null;
+  padBottom?: number | null;
+  padLeft?: number | null;
+  padRight?: number | null;
+  /** Hidden sections stay in the editor but are left out of the email (the header's eye). */
+  hidden?: boolean;
+};
+
+export type ColumnItem = { image: string; title: string; text: string; href: string };
+
+type S<T> = { id: string } & SectionStyle & T;
+
 export type EmailBlock =
-  | { id: string; type: "logo"; src: string; width: number; align: Align }
-  | { id: string; type: "image"; src: string; href: string; align: Align }
-  | { id: string; type: "heading"; text: string; align: Align; size: number; color: string }
-  | { id: string; type: "text"; text: string; align: Align; color: string }
-  | { id: string; type: "button"; text: string; href: string; align: Align; bg: string; color: string }
-  | { id: string; type: "divider"; color: string }
-  | { id: string; type: "spacer"; height: number }
-  | { id: string; type: "products"; heading: string; columns: 2 | 3; items: EmailProduct[] }
-  | { id: string; type: "footer"; text: string; unsubscribe: boolean };
+  | S<{ type: "logo"; src: string; width: number; align: Align; text?: string; size?: number; color?: string }>
+  | S<{ type: "image"; src: string; href: string; align: Align; width?: number }>
+  | S<{ type: "heading"; text: string; align: Align; size: number; color: string; italic?: boolean }>
+  | S<{ type: "text"; text: string; align: Align; color: string; size?: number }>
+  | S<{ type: "button"; text: string; href: string; align: Align; bg: string; color: string; radius?: number; outline?: boolean; fullWidth?: boolean }>
+  | S<{ type: "divider"; color: string; thickness?: number }>
+  | S<{ type: "spacer"; height: number }>
+  | S<{
+      type: "products";
+      heading: string;
+      columns: 1 | 2 | 3;
+      items: EmailProduct[];
+      /** dynamic: the newest products are filled in when the email is sent. */
+      source?: "static" | "dynamic";
+      limit?: number;
+      align?: Align;
+      showImage?: boolean;
+      showTitle?: boolean;
+      showPrice?: boolean;
+      showButton?: boolean;
+      buttonText?: string;
+      buttonBg?: string;
+      buttonColor?: string;
+      textColor?: string;
+      spacing?: boolean;
+      imageRadius?: number;
+      imageSquare?: boolean;
+      titleSize?: number;
+      titleColor?: string;
+      titleBold?: boolean;
+      priceSize?: number;
+      priceColor?: string;
+      titleFont?: string;
+      priceFont?: string;
+      /** Show the compare-at price struck through next to the price (on by default). */
+      showCompare?: boolean;
+      compareColor?: string;
+      buttonRadius?: number;
+    }>
+  | S<{
+      type: "footer";
+      /** "Additional information": free text under the shop details. */
+      text: string;
+      /** Kept for older footers; the unsubscribe link is now always there. */
+      unsubscribe: boolean;
+      /** Text colour. */
+      color?: string;
+      linkColor?: string;
+      layout?: "compact" | "expanded";
+      align?: Align;
+      font?: string;
+      size?: number;
+      showName?: boolean;
+      showAddress?: boolean;
+      showPhone?: boolean;
+      showEmail?: boolean;
+      /** Social links by network key (see lib/social-icons). */
+      socials?: Record<string, string>;
+      iconColor?: string;
+      /** Older footers' social links. */
+      facebook?: string;
+      instagram?: string;
+      tiktok?: string;
+    }>
+  | S<{ type: "video"; thumb: string; href: string; align: Align; caption?: string }>
+  | S<{ type: "countdown"; heading: string; endsAt: string; color: string; boxBg: string; boxColor: string }>
+  | S<{ type: "collection"; image: string; title: string; text: string; href: string; buttonText: string; align: Align; color: string; handle?: string }>
+  | S<{ type: "giftcard"; title: string; amount: string; text: string; href: string; buttonText: string; cardBg: string; cardColor: string; align: Align }>
+  | S<{ type: "discount"; title: string; code: string; text: string; href: string; buttonText: string; align: Align; color: string; accent: string }>
+  | S<{ type: "imagetext"; image: string; heading: string; text: string; href: string; buttonText: string; imageSide: "left" | "right"; color: string }>
+  | S<{ type: "columns"; items: ColumnItem[]; align: Align; color: string }>
+  | S<{ type: "html"; html: string }>;
 
 export type EmailBlockType = EmailBlock["type"];
 
 export type EmailTheme = {
   pageBg: string; // outer canvas
-  cardBg: string; // email body
+  cardBg: string; // "Content background"
   text: string;
   accent: string;
   fontFamily: string;
   width: number; // content width in px
+  /** "Border" around the content. Empty = none. */
+  border?: string;
+  /** Corner radius of the content; undefined keeps the older rounded look. */
+  radius?: number;
 };
 
 export type EmailTemplate = {
@@ -58,6 +164,9 @@ export const DEFAULT_THEME: EmailTheme = {
   width: 600,
 };
 
+/** The look the new templates use: square, white page, no outer grey. */
+const CLEAN_THEME: EmailTheme = { ...DEFAULT_THEME, pageBg: "#ffffff", radius: 0, border: "" };
+
 // ---- Merge tags -------------------------------------------------------------
 export const MERGE_TAGS: { tag: string; label: string }[] = [
   { tag: "{{first_name}}", label: "First name" },
@@ -72,7 +181,7 @@ export const MERGE_TAGS: { tag: string; label: string }[] = [
 export type MergeContext = Record<string, string>;
 
 export function applyMergeTags(text: string, ctx: MergeContext): string {
-  return text.replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (m, key) => {
+  return String(text ?? "").replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (m, key) => {
     const v = ctx[String(key).toLowerCase()];
     return v == null ? m : v;
   });
@@ -83,6 +192,10 @@ export const SAMPLE_CONTEXT: MergeContext = {
   first_name: "Mariam",
   name: "Mariam Hassan",
   shop_name: "BeautyBar",
+  shop_address: "",
+  shop_phone: "",
+  shop_email: "",
+  site_url: "",
   discount_code: "WELCOME10",
   order_count: "3",
   total_spent: "1,250 EGP",
@@ -93,115 +206,253 @@ export const SAMPLE_CONTEXT: MergeContext = {
 const esc = (s: string) =>
   String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
 
-// Text blocks allow a couple of simple, safe formatting tags the editor emits.
+/** A colour from a template, kept to something CSS-safe. */
+const col = (c: string | undefined, fallback: string) => (c && /^#[0-9a-f]{3,8}$|^[a-z]+$|^rgba?\([\d\s.,%]+\)$/i.test(c.trim()) ? c.trim() : fallback);
+
+// Text allows a couple of simple, safe formatting marks the editor emits.
 function richText(s: string): string {
   return esc(s)
     .replace(/\n/g, "<br>")
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
 }
 
-function pad(inner: string, px = 24): string {
-  return `<tr><td style="padding:8px ${px}px">${inner}</td></tr>`;
+const PLACEHOLDER = (label: string, h = 64) =>
+  `<div style="background:#f3f4f6;padding:${h}px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif">${label}</div>`;
+
+function btnHtml(text: string, href: string, bg: string, color: string, font: string, opts: { radius?: number; outline?: boolean; fullWidth?: boolean } = {}): string {
+  const r = opts.radius ?? 4;
+  const style = opts.outline
+    ? `background:transparent;color:${bg};border:2px solid ${bg}`
+    : `background:${bg};color:${color};border:2px solid ${bg}`;
+  return `<a href="${esc(href || "#")}" style="display:${opts.fullWidth ? "block" : "inline-block"};${style};font-family:${font};font-size:15px;font-weight:700;text-decoration:none;padding:12px 28px;border-radius:${r}px;text-align:center">${esc(text)}</a>`;
 }
 
-function blockHtml(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string {
-  switch (b.type) {
+/** Default padding of each section type, [top/bottom, left/right]. */
+function defaultPad(t: EmailBlockType): [number, number] {
+  switch (t) {
+    case "spacer":
+      return [0, 0];
+    case "image":
+    case "video":
+      return [0, 0];
+    case "footer":
+      return [28, 40];
+    case "products":
+    case "columns":
+      return [16, 16];
+    case "countdown":
+    case "giftcard":
+    case "discount":
+    case "collection":
+    case "imagetext":
+      return [24, 32];
     case "logo":
-      return pad(
-        `<div style="text-align:${b.align}">${
-          b.src
-            ? `<img src="${esc(b.src)}" width="${b.width}" alt="logo" style="display:inline-block;max-width:100%;height:auto;border:0">`
-            : `<div style="display:inline-block;color:#9ca3af;font:600 13px sans-serif;border:1px dashed #d1d5db;border-radius:8px;padding:14px 20px">Your logo</div>`
-        }</div>`,
-      );
+      return [24, 32];
+    default:
+      return [10, 32];
+  }
+}
+
+function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string {
+  const f = theme.fontFamily;
+  const m = (s: string) => applyMergeTags(s, ctx);
+  switch (b.type) {
+    case "logo": {
+      if (b.src)
+        return `<div style="text-align:${b.align}"><img src="${esc(b.src)}" width="${b.width}" alt="${esc(m(b.text || "{{shop_name}}"))}" style="display:inline-block;max-width:100%;height:auto;border:0"></div>`;
+      return `<div style="text-align:${b.align};font-family:${f};font-size:${b.size ?? 30}px;line-height:1.2;color:${col(b.color, "#333333")};letter-spacing:.5px">${esc(
+        m(b.text || "{{shop_name}}"),
+      )}</div>`;
+    }
     case "image": {
+      const w = b.width && b.width < 100 ? `${b.width}%` : "100%";
       const img = b.src
-        ? `<img src="${esc(b.src)}" alt="" style="display:block;width:100%;max-width:${theme.width - 0}px;height:auto;border:0;border-radius:10px">`
-        : `<div style="background:#eef1f4;border-radius:10px;padding:64px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif">Image</div>`;
-      const wrapped = b.href ? `<a href="${esc(applyMergeTags(b.href, ctx))}">${img}</a>` : img;
-      return `<tr><td style="padding:8px 24px;text-align:${b.align}">${wrapped}</td></tr>`;
+        ? `<img src="${esc(b.src)}" alt="" style="display:inline-block;width:${w};max-width:100%;height:auto;border:0">`
+        : PLACEHOLDER("Image", 90);
+      return `<div style="text-align:${b.align}">${b.href ? `<a href="${esc(m(b.href))}">${img}</a>` : img}</div>`;
     }
     case "heading":
-      return pad(
-        `<h1 style="margin:0;font-family:${theme.fontFamily};font-size:${b.size}px;line-height:1.25;font-weight:700;color:${b.color};text-align:${b.align}">${richText(
-          applyMergeTags(b.text, ctx),
-        )}</h1>`,
-      );
+      return `<h1 style="margin:0;font-family:${f};font-size:${b.size}px;line-height:1.2;font-weight:700;${b.italic ? "font-style:italic;" : ""}color:${col(b.color, theme.text)};text-align:${b.align}">${richText(m(b.text))}</h1>`;
     case "text":
-      return pad(
-        `<div style="margin:0;font-family:${theme.fontFamily};font-size:16px;line-height:1.6;color:${b.color};text-align:${b.align}">${richText(
-          applyMergeTags(b.text, ctx),
-        )}</div>`,
-      );
-    case "button": {
-      const href = esc(applyMergeTags(b.href || "#", ctx));
-      return pad(
-        `<div style="text-align:${b.align}"><a href="${href}" style="display:inline-block;background:${b.bg};color:${b.color};font-family:${theme.fontFamily};font-size:15px;font-weight:700;text-decoration:none;padding:13px 30px;border-radius:10px">${esc(
-          applyMergeTags(b.text, ctx),
-        )}</a></div>`,
-      );
-    }
+      return `<div style="margin:0;font-family:${f};font-size:${b.size ?? 16}px;line-height:1.6;color:${col(b.color, theme.text)};text-align:${b.align}">${richText(m(b.text))}</div>`;
+    case "button":
+      return `<div style="text-align:${b.align}">${btnHtml(m(b.text), m(b.href || "#"), col(b.bg, "#111111"), col(b.color, "#ffffff"), f, b)}</div>`;
     case "divider":
-      return pad(`<div style="border-top:1px solid ${b.color};font-size:0;line-height:0">&nbsp;</div>`, 24);
+      return `<div style="border-top:${b.thickness ?? 1}px solid ${col(b.color, "#e5e7eb")};font-size:0;line-height:0">&nbsp;</div>`;
     case "spacer":
-      return `<tr><td style="height:${b.height}px;line-height:${b.height}px;font-size:0">&nbsp;</td></tr>`;
+      return `<div style="height:${b.height}px;line-height:${b.height}px;font-size:0">&nbsp;</div>`;
     case "products": {
-      const cols = b.columns;
+      const cols = b.columns || 2;
       const w = Math.floor(100 / cols);
-      const cells =
-        b.items.length === 0
-          ? `<td style="padding:8px;color:#9ca3af;font:600 13px sans-serif;text-align:center">Add products to this block</td>`
-          : b.items
-              .map(
-                (p) =>
-                  `<td valign="top" width="${w}%" style="padding:8px">
-<a href="${esc(p.href || "#")}" style="text-decoration:none;color:${theme.text}">
-${p.image ? `<img src="${esc(p.image)}" alt="" style="display:block;width:100%;height:auto;border:0;border-radius:10px">` : `<div style="background:#eef1f4;border-radius:10px;padding:44px 0"></div>`}
-<div style="font-family:${theme.fontFamily};font-size:14px;font-weight:600;margin-top:8px">${esc(p.title)}</div>
-<div style="font-family:${theme.fontFamily};font-size:14px;color:${theme.accent};font-weight:700;margin-top:2px">${esc(p.price)}</div>
-</a></td>`,
-              )
-              .join("");
-      // chunk into rows of `cols`
-      const items = b.items.length ? b.items : [null];
+      const gap = b.spacing === false ? 0 : 8;
+      const align = b.align ?? "center";
+      const color = col(b.textColor, theme.text);
+      const show = { image: b.showImage !== false, title: b.showTitle !== false, price: b.showPrice !== false, button: Boolean(b.showButton) };
+      const list: (EmailProduct | null)[] = b.items.length ? b.items : Array.from({ length: cols }, () => null);
+      const cell = (p: EmailProduct | null) => {
+        const title = p ? p.title : "Product title";
+        const price = p ? p.price : "0.00 EGP";
+        const was = b.showCompare !== false && p?.compareAt ? p.compareAt : "";
+        const r = b.imageRadius ? `border-radius:${b.imageRadius}px;` : "";
+        const fit = b.imageSquare ? "aspect-ratio:1/1;object-fit:cover;" : "height:auto;";
+        const img = !show.image ? "" : p?.image ? `<img src="${esc(p.image)}" alt="" style="display:block;width:100%;${fit}border:0;${r}">` : PLACEHOLDER("&nbsp;", 70);
+        return `<td valign="top" width="${w}%" style="padding:${gap}px">
+<a href="${esc(p?.href || "#")}" style="text-decoration:none;color:${color};display:block;text-align:${align}">${img}
+${show.title ? `<div style="font-family:${fontCss(b.titleFont, f)};font-size:${b.titleSize ?? 18}px;${b.titleBold ? "font-weight:700;" : ""}margin-top:12px;color:${col(b.titleColor, color)}">${esc(title)}</div>` : ""}
+${show.price ? `<div style="font-family:${fontCss(b.priceFont, f)};font-size:${b.priceSize ?? 16}px;margin-top:4px;color:${col(b.priceColor, color)}">${was ? `<span style="text-decoration:line-through;color:${col(b.compareColor, color)};margin-inline-end:6px">${esc(was)}</span>` : ""}${esc(price)}</div>` : ""}
+</a>${show.button ? `<div style="margin-top:12px;text-align:${align}">${btnHtml(b.buttonText || "Shop now", p?.href || "#", col(b.buttonBg, "#111111"), col(b.buttonColor, "#ffffff"), f, { radius: b.buttonRadius })}</div>` : ""}</td>`;
+      };
       const rows: string[] = [];
-      for (let i = 0; i < items.length; i += cols) {
-        const slice = b.items.slice(i, i + cols);
-        const rowCells = slice.length
-          ? slice
-              .map(
-                (p) =>
-                  `<td valign="top" width="${w}%" style="padding:8px">
-<a href="${esc(p.href || "#")}" style="text-decoration:none;color:${theme.text}">
-${p.image ? `<img src="${esc(p.image)}" alt="" style="display:block;width:100%;height:auto;border:0;border-radius:10px">` : `<div style="background:#eef1f4;border-radius:10px;padding:44px 0"></div>`}
-<div style="font-family:${theme.fontFamily};font-size:14px;font-weight:600;margin-top:8px">${esc(p.title)}</div>
-<div style="font-family:${theme.fontFamily};font-size:14px;color:${theme.accent};font-weight:700;margin-top:2px">${esc(p.price)}</div>
-</a></td>`,
-              )
-              .join("")
-          : cells;
-        rows.push(`<tr>${rowCells}</tr>`);
+      for (let i = 0; i < list.length; i += cols) {
+        const slice = list.slice(i, i + cols);
+        while (slice.length < cols) slice.push(undefined as unknown as null);
+        rows.push(`<tr>${slice.map((p) => (p === undefined ? `<td width="${w}%"></td>` : cell(p))).join("")}</tr>`);
       }
-      const head = b.heading
-        ? `<div style="font-family:${theme.fontFamily};font-size:18px;font-weight:700;color:${theme.text};padding:0 8px 4px">${esc(
-            applyMergeTags(b.heading, ctx),
-          )}</div>`
-        : "";
-      return `<tr><td style="padding:8px 16px">${head}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${rows.join(
-        "",
-      )}</table></td></tr>`;
+      const head = b.heading ? `<div style="font-family:${f};font-size:20px;font-weight:700;color:${color};padding:0 ${gap}px 6px;text-align:${align}">${esc(m(b.heading))}</div>` : "";
+      return `${head}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed">${rows.join("")}</table>`;
     }
-    case "footer":
-      return `<tr><td style="padding:20px 24px;border-top:1px solid #eceef1;font-family:${theme.fontFamily};font-size:12px;line-height:1.6;color:#9ca3af;text-align:center">${richText(
-        applyMergeTags(b.text, ctx),
-      )}${
-        b.unsubscribe
-          ? `<div style="margin-top:8px"><a href="${esc(ctx.unsubscribe_url || "#")}" style="color:#9ca3af;text-decoration:underline">Unsubscribe</a></div>`
-          : ""
-      }</td></tr>`;
+    case "footer": {
+      const color = col(b.color, b.background ? "#ffffff" : "#6b7280");
+      const link = col(b.linkColor, color);
+      const ff = fontCss(b.font, f);
+      const size = b.size ?? 12;
+      const align: Align = b.align ?? "center";
+      const links = footerSocials(b);
+      const iconHex = col(b.iconColor, color).replace("#", "");
+      const base = (ctx.site_url || "").replace(/\/+$/, "");
+      const icons = links
+        .map(({ net, url }) => `<a href="${esc(url)}" style="display:inline-block;margin:0 6px;text-decoration:none"><img src="${esc(`${base}/api/email-icon/${net.key}?c=${iconHex}`)}" width="22" height="22" alt="${esc(net.label)}" style="display:block;border:0;width:22px;height:22px"></a>`)
+        .join("");
+      const line = (html: string) => `<div>${html}</div>`;
+      const shopLines = [
+        b.showName !== false && ctx.shop_name ? `<div style="font-weight:700;font-size:${size + 2}px;margin-bottom:2px">${esc(ctx.shop_name)}</div>` : "",
+        b.showAddress !== false && ctx.shop_address ? line(esc(ctx.shop_address)) : "",
+        b.showPhone && ctx.shop_phone ? line(`<a href="tel:${esc(ctx.shop_phone.replace(/[^\d+]/g, ""))}" style="color:${link};text-decoration:none">${esc(ctx.shop_phone)}</a>`) : "",
+        b.showEmail && ctx.shop_email ? line(`<a href="mailto:${esc(ctx.shop_email)}" style="color:${link};text-decoration:none">${esc(ctx.shop_email)}</a>`) : "",
+      ].join("");
+      const extra = b.text.trim() ? `<div style="margin-top:${shopLines ? 10 : 0}px">${richText(m(b.text))}</div>` : "";
+      const unsub = `<div style="margin-top:12px">${esc(m("No longer want to receive these emails?"))} <a href="${esc(ctx.unsubscribe_url || "#")}" style="color:${link};text-decoration:underline">Unsubscribe</a></div>`;
+      const box = (inner: string, a: Align) => `<div style="font-family:${ff};font-size:${size}px;line-height:1.6;color:${color};text-align:${a}">${inner}</div>`;
+      if (b.layout === "expanded") {
+        // Shop details on one side, social icons on the other, the unsubscribe line across the bottom.
+        return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><tr>
+<td valign="top" style="padding-right:12px">${box(shopLines + extra, "left")}</td>
+${icons ? `<td valign="top" width="45%" style="text-align:right">${icons}</td>` : ""}
+</tr><tr><td colspan="2" style="border-top:1px solid ${color}33;padding-top:4px">${box(unsub, align)}</td></tr></table>`;
+      }
+      return box(`${icons ? `<div style="margin-bottom:14px">${icons}</div>` : ""}${shopLines}${extra}${unsub}`, align);
+    }
+    case "video": {
+      const thumb = b.thumb
+        ? `<img src="${esc(b.thumb)}" alt="" style="display:block;width:100%;height:auto;border:0">`
+        : PLACEHOLDER("Video", 110);
+      const play = `<div style="margin-top:-62px;margin-bottom:14px;text-align:center"><span style="display:inline-block;width:48px;height:48px;line-height:48px;border-radius:50%;background:rgba(255,255,255,.9);color:#111;font-size:20px;text-align:center">&#9654;</span></div>`;
+      return `<a href="${esc(m(b.href || "#"))}" style="display:block;text-decoration:none">${thumb}${play}</a>${
+        b.caption ? `<div style="font-family:${f};font-size:14px;color:${theme.text};text-align:${b.align};padding:8px 24px">${esc(m(b.caption))}</div>` : ""
+      }`;
+    }
+    case "countdown": {
+      const end = new Date(b.endsAt).getTime();
+      const left = Math.max(0, isNaN(end) ? 0 : end - Date.now());
+      const parts: [number, string][] = [
+        [Math.floor(left / 86_400_000), "Days"],
+        [Math.floor((left % 86_400_000) / 3_600_000), "Hours"],
+        [Math.floor((left % 3_600_000) / 60_000), "Minutes"],
+      ];
+      const boxes = parts
+        .map(
+          ([n, l]) =>
+            `<td style="padding:0 6px"><div style="background:${col(b.boxBg, "#111111")};color:${col(b.boxColor, "#ffffff")};font-family:${f};border-radius:6px;padding:12px 0;width:72px;text-align:center"><div style="font-size:28px;font-weight:700;line-height:1">${String(n).padStart(2, "0")}</div><div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;margin-top:4px">${l}</div></div></td>`,
+        )
+        .join("");
+      return `${b.heading ? `<div style="font-family:${f};font-size:20px;font-weight:700;color:${col(b.color, theme.text)};text-align:center;margin-bottom:14px">${esc(m(b.heading))}</div>` : ""}<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto"><tr>${boxes}</tr></table>`;
+    }
+    case "collection": {
+      const c = col(b.color, theme.text);
+      return `<div style="text-align:${b.align}">${b.image ? `<img src="${esc(b.image)}" alt="" style="display:block;width:100%;height:auto;border:0">` : PLACEHOLDER("Collection image", 80)}
+<div style="font-family:${f};font-size:24px;font-weight:700;color:${c};margin-top:16px">${esc(m(b.title))}</div>
+${b.text ? `<div style="font-family:${f};font-size:15px;line-height:1.6;color:${c};margin-top:6px">${richText(m(b.text))}</div>` : ""}
+${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.href), "#111111", "#ffffff", f)}</div>` : ""}</div>`;
+    }
+    case "giftcard": {
+      const bg = col(b.cardBg, "#111111");
+      const fg = col(b.cardColor, "#ffffff");
+      return `<div style="text-align:${b.align}"><div style="display:inline-block;width:100%;max-width:340px;background:${bg};color:${fg};border-radius:14px;padding:26px 24px;text-align:left;font-family:${f};box-sizing:border-box">
+<div style="font-size:13px;letter-spacing:1px;text-transform:uppercase;opacity:.85">${esc(m("{{shop_name}}"))}</div>
+<div style="font-size:34px;font-weight:700;margin-top:34px">${esc(m(b.amount))}</div>
+<div style="font-size:13px;opacity:.85">Gift card</div></div>
+<div style="font-family:${f};font-size:22px;font-weight:700;color:${theme.text};margin-top:18px">${esc(m(b.title))}</div>
+${b.text ? `<div style="font-family:${f};font-size:15px;line-height:1.6;color:${theme.text};margin-top:6px">${richText(m(b.text))}</div>` : ""}
+${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.href), "#111111", "#ffffff", f)}</div>` : ""}</div>`;
+    }
+    case "discount": {
+      const c = col(b.color, theme.text);
+      return `<div style="text-align:${b.align};font-family:${f};color:${c}">
+${b.title ? `<div style="font-size:24px;font-weight:700">${esc(m(b.title))}</div>` : ""}
+${b.text ? `<div style="font-size:15px;line-height:1.6;margin-top:6px">${richText(m(b.text))}</div>` : ""}
+<div style="display:inline-block;margin-top:16px;border:2px dashed ${col(b.accent, c)};padding:12px 26px;font-size:22px;font-weight:700;letter-spacing:2px">${esc(m(b.code || "{{discount_code}}"))}</div>
+${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.href), col(b.accent, "#111111"), "#ffffff", f)}</div>` : ""}</div>`;
+    }
+    case "imagetext": {
+      const c = col(b.color, theme.text);
+      const img = `<td width="50%" valign="middle" style="padding:0 8px">${b.image ? `<img src="${esc(b.image)}" alt="" style="display:block;width:100%;height:auto;border:0">` : PLACEHOLDER("Image", 70)}</td>`;
+      const txt = `<td width="50%" valign="middle" style="padding:0 8px;font-family:${f};color:${c}">
+<div style="font-size:22px;font-weight:700;line-height:1.25">${esc(m(b.heading))}</div>
+${b.text ? `<div style="font-size:15px;line-height:1.6;margin-top:8px">${richText(m(b.text))}</div>` : ""}
+${b.buttonText ? `<div style="margin-top:14px">${btnHtml(m(b.buttonText), m(b.href), "#111111", "#ffffff", f)}</div>` : ""}</td>`;
+      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><tr>${b.imageSide === "right" ? txt + img : img + txt}</tr></table>`;
+    }
+    case "columns": {
+      const c = col(b.color, theme.text);
+      const n = Math.max(1, Math.min(3, b.items.length || 1));
+      const w = Math.floor(100 / n);
+      const cells = (b.items.length ? b.items : [{ image: "", title: "Column", text: "", href: "" }])
+        .slice(0, 3)
+        .map(
+          (it) => `<td valign="top" width="${w}%" style="padding:8px;font-family:${f};color:${c};text-align:${b.align}">
+${it.image ? `<img src="${esc(it.image)}" alt="" style="display:block;width:100%;height:auto;border:0">` : PLACEHOLDER("&nbsp;", 46)}
+${it.title ? `<div style="font-size:17px;font-weight:700;margin-top:10px">${it.href ? `<a href="${esc(m(it.href))}" style="color:${c};text-decoration:none">${esc(m(it.title))}</a>` : esc(m(it.title))}</div>` : ""}
+${it.text ? `<div style="font-size:14px;line-height:1.55;margin-top:4px">${richText(m(it.text))}</div>` : ""}</td>`,
+        )
+        .join("");
+      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed"><tr>${cells}</tr></table>`;
+    }
+    case "html":
+      // Cleaned on the server when the template is saved (see sanitizeTemplateHtml in actions).
+      return applyMergeTags(b.html || "", ctx);
     default:
       return "";
   }
+}
+
+/** One section as the <tr> of the email's content table. */
+/** A footer's social links in network order, older footers' Facebook/Instagram/TikTok included. */
+export function footerSocials(b: Extract<EmailBlock, { type: "footer" }>): { net: SocialNetwork; url: string }[] {
+  const urls: Record<string, string> = { facebook: b.facebook ?? "", instagram: b.instagram ?? "", tiktok: b.tiktok ?? "", ...(b.socials ?? {}) };
+  return SOCIAL_NETWORKS.flatMap((net) => {
+    const url = (urls[net.key] ?? "").trim();
+    return /^https?:\/\/\S+$/i.test(url) ? [{ net, url }] : [];
+  });
+}
+
+export function blockHtml(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string {
+  if (b.hidden) return "";
+  const [dy, dx] = defaultPad(b.type);
+  const py = b.padY ?? dy;
+  const px = b.padX ?? dx;
+  const pad = b.padSides
+    ? `${b.padTop ?? py}px ${b.padRight ?? px}px ${b.padBottom ?? py}px ${b.padLeft ?? px}px`
+    : `${py}px ${px}px`;
+  // Older footers had a thin rule above them; keep it for them.
+  const rule = b.type === "footer" && !b.background ? "border-top:1px solid #eceef1;" : "";
+  return `<tr><td style="padding:${pad};${b.background ? `background:${col(b.background, "transparent")};` : ""}${rule}">${blockInner(b, theme, ctx)}</td></tr>`;
+}
+
+/** The content box's own style (background, border, corners). */
+export function cardStyle(theme: EmailTheme): string {
+  const border = theme.border ? `border:1px solid ${col(theme.border, "#e5e7eb")};` : "";
+  return `background:${col(theme.cardBg, "#ffffff")};border-radius:${theme.radius ?? 16}px;overflow:hidden;${border}`;
 }
 
 /** Render a template to a full, responsive HTML email document. */
@@ -213,67 +464,175 @@ export function renderEmailHtml(t: EmailTemplate, ctx: MergeContext = SAMPLE_CON
     : "";
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(
     applyMergeTags(t.subject, ctx),
-  )}</title></head>
-<body style="margin:0;padding:0;background:${theme.pageBg}">${preheader}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${theme.pageBg}">
+  )}</title><style>@media only screen and (max-width:${theme.width + 40}px){.email-card{width:100%!important}}</style></head>
+<body style="margin:0;padding:0;background:${col(theme.pageBg, "#f3f4f6")}">${preheader}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${col(theme.pageBg, "#f3f4f6")}">
 <tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="${theme.width}" cellpadding="0" cellspacing="0" style="width:${theme.width}px;max-width:100%;background:${theme.cardBg};border-radius:16px;overflow:hidden">
+<table role="presentation" class="email-card" width="${theme.width}" cellpadding="0" cellspacing="0" style="width:${theme.width}px;max-width:100%;${cardStyle(theme)}">
 ${body}
 </table>
 </td></tr></table>
 </body></html>`;
 }
 
-// ---- Block factory ----------------------------------------------------------
+// ---- Dynamic products -------------------------------------------------------
+/** Fill every "dynamic" product section with the given products (newest first). */
+export function fillDynamicProducts(t: EmailTemplate, newest: EmailProduct[]): EmailTemplate {
+  if (!t.blocks.some((b) => b.type === "products" && b.source === "dynamic")) return t;
+  return {
+    ...t,
+    blocks: t.blocks.map((b) =>
+      b.type === "products" && b.source === "dynamic" ? { ...b, items: newest.slice(0, Math.max(1, b.limit ?? b.columns ?? 2)) } : b,
+    ),
+  };
+}
+
+// ---- Section factory ----------------------------------------------------------
 let seq = 0;
 export function uid(): string {
   seq += 1;
-  return `b${seq}_${Math.floor(performance.now?.() ?? 0)}`;
+  return `b${seq}_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`;
 }
 
-export function newBlock(type: EmailBlockType): EmailBlock {
+const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 16);
+
+/** What "Add section" offers. `express` is a product section set up as "Buy now". */
+export type SectionKind = EmailBlockType | "express";
+
+export function newBlock(type: SectionKind): EmailBlock {
+  const id = uid();
   switch (type) {
     case "logo":
-      return { id: uid(), type, src: "", width: 140, align: "center" };
+      return { id, type, src: "", width: 140, align: "center", text: "{{shop_name}}", size: 30, color: "#333333" };
     case "image":
-      return { id: uid(), type, src: "", href: "", align: "center" };
+      return { id, type, src: "", href: "", align: "center" };
     case "heading":
-      return { id: uid(), type, text: "Your headline here", align: "center", size: 26, color: "#111111" };
+      return { id, type, text: "Your headline here", align: "center", size: 28, color: "#111111" };
     case "text":
-      return { id: uid(), type, text: "Write your message here. Use **bold** and new lines freely.", align: "center", color: "#4b5563" };
+      return { id, type, text: "Write your message here. Use **bold** and new lines freely.", align: "center", color: "#333333" };
     case "button":
-      return { id: uid(), type, text: "Shop now", href: "https://", align: "center", bg: "#111111", color: "#ffffff" };
+      return { id, type, text: "Shop now", href: "https://", align: "center", bg: "#111111", color: "#ffffff", radius: 4 };
     case "divider":
-      return { id: uid(), type, color: "#e5e7eb" };
+      return { id, type, color: "#e5e7eb", thickness: 1 };
     case "spacer":
-      return { id: uid(), type, height: 24 };
+      return { id, type, height: 32 };
     case "products":
-      return { id: uid(), type, heading: "You may also like", columns: 3, items: [] };
+      return { id, type, heading: "", columns: 2, items: [], source: "static", align: "center", showImage: true, showTitle: true, showPrice: true, showButton: false, buttonText: "Shop now", spacing: true };
+    case "express":
+      return { id, type: "products", heading: "", columns: 1, items: [], source: "static", align: "center", showImage: true, showTitle: true, showPrice: true, showButton: true, buttonText: "Buy now", spacing: true };
     case "footer":
       return {
-        id: uid(),
+        id,
         type,
-        text: "{{shop_name}} · Cairo, Egypt\nYou're receiving this because you shopped with us.",
+        text: "",
         unsubscribe: true,
+        background: "#000000",
+        color: "#ffffff",
+        layout: "compact",
+        align: "center",
+        socials: {},
       };
+    case "video":
+      return { id, type, thumb: "", href: "https://", align: "center", caption: "" };
+    case "countdown":
+      return { id, type, heading: "Sale ends in", endsAt: inDays(3), color: "#111111", boxBg: "#111111", boxColor: "#ffffff" };
+    case "collection":
+      return { id, type, image: "", title: "Shop the collection", text: "Discover pieces picked for the season.", href: "https://", buttonText: "Shop collection", align: "center", color: "#111111" };
+    case "giftcard":
+      return { id, type, title: "Give the perfect gift", amount: "500 EGP", text: "Let them choose what they love.", href: "https://", buttonText: "Buy a gift card", cardBg: "#111111", cardColor: "#ffffff", align: "center" };
+    case "discount":
+      return { id, type, title: "A treat for you", code: "{{discount_code}}", text: "Use this code at checkout.", href: "https://", buttonText: "Shop now", align: "center", color: "#111111", accent: "#111111" };
+    case "imagetext":
+      return { id, type, image: "", heading: "Tell your story", text: "Pair an image with a short message.", href: "https://", buttonText: "Learn more", imageSide: "left", color: "#111111" };
+    case "columns":
+      return {
+        id,
+        type,
+        align: "center",
+        color: "#111111",
+        items: [
+          { image: "", title: "Column one", text: "A short line of text.", href: "" },
+          { image: "", title: "Column two", text: "A short line of text.", href: "" },
+        ],
+      };
+    case "html":
+      return { id, type, html: '<p style="font-family:Arial,sans-serif;font-size:16px;text-align:center">Your HTML here</p>' };
   }
 }
 
-export const BLOCK_LABELS: Record<EmailBlockType, string> = {
-  logo: "Logo",
-  image: "Image",
-  heading: "Heading",
-  text: "Text",
-  button: "Button",
-  divider: "Divider",
-  spacer: "Spacer",
-  products: "Product grid",
-  footer: "Footer",
+/** Section names, in both languages, for the canvas tab and the settings panel. */
+export const BLOCK_LABELS: Record<EmailBlockType, { en: string; ar: string }> = {
+  logo: { en: "Header", ar: "الهيدر" },
+  image: { en: "Image", ar: "صورة" },
+  heading: { en: "Heading", ar: "عنوان" },
+  text: { en: "Text", ar: "نص" },
+  button: { en: "Button", ar: "زرار" },
+  divider: { en: "Divider", ar: "فاصل" },
+  spacer: { en: "Spacer", ar: "مسافة" },
+  products: { en: "Product", ar: "منتج" },
+  footer: { en: "Footer", ar: "الفوتر" },
+  video: { en: "Video", ar: "فيديو" },
+  countdown: { en: "Countdown", ar: "عدّ تنازلي" },
+  collection: { en: "Collection", ar: "مجموعة" },
+  giftcard: { en: "Gift card", ar: "كارت هدية" },
+  discount: { en: "Discount", ar: "خصم" },
+  imagetext: { en: "Image with text", ar: "صورة مع نص" },
+  columns: { en: "Multicolumn", ar: "أعمدة" },
+  html: { en: "Custom HTML", ar: "HTML مخصص" },
 };
 
+/** The "Add section" menu, in Shopify's groups. */
+export const SECTION_GROUPS: { id: string; en: string; ar: string; items: { kind: SectionKind; en: string; ar: string }[] }[] = [
+  {
+    id: "elements",
+    en: "Elements",
+    ar: "عناصر",
+    items: [
+      { kind: "text", en: "Text", ar: "نص" },
+      { kind: "heading", en: "Heading", ar: "عنوان" },
+      { kind: "button", en: "Button", ar: "زرار" },
+      { kind: "image", en: "Image", ar: "صورة" },
+      { kind: "video", en: "Video", ar: "فيديو" },
+      { kind: "countdown", en: "Countdown", ar: "عدّ تنازلي" },
+      { kind: "divider", en: "Divider", ar: "فاصل" },
+    ],
+  },
+  {
+    id: "product",
+    en: "Product",
+    ar: "منتجات",
+    items: [
+      { kind: "products", en: "Product", ar: "منتج" },
+      { kind: "collection", en: "Collection", ar: "مجموعة" },
+      { kind: "express", en: "Express checkout", ar: "شراء سريع" },
+      { kind: "giftcard", en: "Gift card", ar: "كارت هدية" },
+      { kind: "discount", en: "Discount", ar: "خصم" },
+    ],
+  },
+  {
+    id: "layout",
+    en: "Layout",
+    ar: "تخطيط",
+    items: [
+      { kind: "imagetext", en: "Image with text", ar: "صورة مع نص" },
+      { kind: "columns", en: "Multicolumn", ar: "أعمدة" },
+      { kind: "spacer", en: "Spacer", ar: "مسافة" },
+    ],
+  },
+  {
+    id: "custom",
+    en: "Custom",
+    ar: "مخصص",
+    items: [
+      { kind: "html", en: "Custom HTML", ar: "HTML مخصص" },
+      { kind: "logo", en: "Header", ar: "الهيدر" },
+    ],
+  },
+];
+
 // ---- Starter templates ------------------------------------------------------
-function tpl(id: string, name: string, subject: string, preheader: string, blocks: EmailBlock[]): EmailTemplate {
-  return { id, name, subject, preheader, theme: { ...DEFAULT_THEME }, blocks, updatedAt: 0 };
+function tpl(id: string, name: string, subject: string, preheader: string, blocks: EmailBlock[], theme: EmailTheme = DEFAULT_THEME): EmailTemplate {
+  return { id, name, subject, preheader, theme: { ...theme }, blocks, updatedAt: 0 };
 }
 // Distributive omit so each union member keeps its own props (a plain
 // Omit<Union, "id"> would collapse to just the shared keys).
@@ -281,52 +640,294 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 let s = 0;
 const b = (block: DistributiveOmit<EmailBlock, "id">) => ({ ...block, id: `s${s++}` }) as EmailBlock;
 
+// Pieces the new templates share.
+const BLACK = "#000000";
+const WHITE = "#ffffff";
+const header = (bg = WHITE, color = "#333333") => b({ type: "logo", src: "", width: 140, align: "center", text: "{{shop_name}}", size: 30, color, background: bg });
+const footer = () => b({ type: "footer", text: "", unsubscribe: true, background: BLACK, color: WHITE, layout: "compact", align: "center", socials: {} });
+const h = (text: string, size: number, color: string, bg?: string, align: Align = "center", italic = false) =>
+  b({ type: "heading", text, align, size, color, background: bg, italic, padY: bg ? 18 : undefined });
+const p = (text: string, color: string, bg?: string, align: Align = "center", size = 15) => b({ type: "text", text, align, color, background: bg, size });
+const btn = (text: string, bg = BLACK, color = WHITE, sectionBg?: string, outline = false) =>
+  b({ type: "button", text, href: "https://", align: "center", bg, color, radius: 0, outline, background: sectionBg, padY: 18 });
+const withBg = (blk: EmailBlock, bg: string) => ({ ...blk, background: bg }) as EmailBlock;
+const img = (bg?: string) => b({ type: "image", src: "", href: "https://", align: "center", background: bg });
+const grid = (heading: string, columns: 1 | 2 | 3, extra: Partial<Extract<EmailBlock, { type: "products" }>> = {}) =>
+  b({ type: "products", heading, columns, items: [], source: "static", align: "center", showImage: true, showTitle: true, showPrice: true, showButton: false, buttonText: "Shop now", spacing: true, ...extra } as never);
+
 export function starterTemplates(): EmailTemplate[] {
   s = 0;
   return [
+    // ---- the originals (their ids are what older stores were seeded with) ----
     tpl("welcome", "Welcome", "Welcome to {{shop_name}} 🎉", "A little gift to get you started", [
-      b({ type: "logo", src: "", width: 140, align: "center" }),
+      b({ type: "logo", src: "", width: 140, align: "center", text: "{{shop_name}}", size: 28, color: "#111111" }),
       b({ type: "heading", text: "Welcome, {{first_name}} 👋", align: "center", size: 26, color: "#111111" }),
       b({ type: "text", text: "Thanks for joining **{{shop_name}}**. Here's **10% off** your first order.", align: "center", color: "#4b5563" }),
       b({ type: "heading", text: "{{discount_code}}", align: "center", size: 22, color: "#111111" }),
-      b({ type: "button", text: "Start shopping", href: "https://", align: "center", bg: "#111111", color: "#ffffff" }),
-      b({ type: "footer", text: "{{shop_name}} · Cairo, Egypt", unsubscribe: true }),
+      b({ type: "button", text: "Start shopping", href: "https://", align: "center", bg: "#111111", color: "#ffffff", radius: 10 }),
+      b({ type: "footer", text: "", unsubscribe: true }),
     ]),
     tpl("sale", "Big sale", "Up to 50% off — today only", "Your favorites are on sale", [
       b({ type: "image", src: "", href: "https://", align: "center" }),
       b({ type: "heading", text: "The sale is on 🔥", align: "center", size: 28, color: "#111111" }),
       b({ type: "text", text: "Up to **50% off** across the store. Ends tonight.", align: "center", color: "#4b5563" }),
-      b({ type: "button", text: "Shop the sale", href: "https://", align: "center", bg: "#e11d48", color: "#ffffff" }),
-      b({ type: "products", heading: "Trending now", columns: 3, items: [] }),
-      b({ type: "footer", text: "{{shop_name}}", unsubscribe: true }),
+      b({ type: "button", text: "Shop the sale", href: "https://", align: "center", bg: "#e11d48", color: "#ffffff", radius: 10 }),
+      grid("Trending now", 3),
+      b({ type: "footer", text: "", unsubscribe: true }),
     ]),
     tpl("abandoned", "Abandoned cart", "You left something behind 🛒", "Complete your order before it sells out", [
-      b({ type: "logo", src: "", width: 140, align: "center" }),
+      b({ type: "logo", src: "", width: 140, align: "center", text: "{{shop_name}}", size: 28, color: "#111111" }),
       b({ type: "heading", text: "Still thinking it over?", align: "center", size: 24, color: "#111111" }),
       b({ type: "text", text: "Your cart is waiting, {{first_name}}. Grab it before it's gone.", align: "center", color: "#4b5563" }),
-      b({ type: "products", heading: "In your cart", columns: 2, items: [] }),
-      b({ type: "button", text: "Finish checkout", href: "https://", align: "center", bg: "#111111", color: "#ffffff" }),
-      b({ type: "footer", text: "{{shop_name}}", unsubscribe: true }),
+      grid("In your cart", 2),
+      b({ type: "button", text: "Finish checkout", href: "https://", align: "center", bg: "#111111", color: "#ffffff", radius: 10 }),
+      b({ type: "footer", text: "", unsubscribe: true }),
     ]),
     tpl("vip", "VIP offer", "A thank-you, {{first_name}} 💜", "Because you're one of our best", [
       b({ type: "heading", text: "You're a VIP 💜", align: "center", size: 26, color: "#111111" }),
       b({ type: "text", text: "You've placed **{{order_count}}** orders with us. Here's an exclusive **15% off**.", align: "center", color: "#4b5563" }),
       b({ type: "heading", text: "{{discount_code}}", align: "center", size: 22, color: "#7c3aed" }),
-      b({ type: "button", text: "Shop as a VIP", href: "https://", align: "center", bg: "#7c3aed", color: "#ffffff" }),
-      b({ type: "footer", text: "{{shop_name}}", unsubscribe: true }),
+      b({ type: "button", text: "Shop as a VIP", href: "https://", align: "center", bg: "#7c3aed", color: "#ffffff", radius: 10 }),
+      b({ type: "footer", text: "", unsubscribe: true }),
     ]),
     tpl("newsletter", "Newsletter", "New in this week ✨", "Fresh arrivals just for you", [
-      b({ type: "logo", src: "", width: 140, align: "center" }),
-      b({ type: "heading", text: "New arrivals ✨", align: "center", size: 26, color: "#111111" }),
-      b({ type: "text", text: "Hand-picked pieces we think you'll love.", align: "center", color: "#4b5563" }),
-      b({ type: "products", heading: "", columns: 3, items: [] }),
-      b({ type: "button", text: "See everything", href: "https://", align: "center", bg: "#111111", color: "#ffffff" }),
-      b({ type: "footer", text: "{{shop_name}}", unsubscribe: true }),
-    ]),
-    tpl("blank", "Blank", "", "", [
-      b({ type: "logo", src: "", width: 140, align: "center" }),
-      b({ type: "text", text: "Start writing…", align: "center", color: "#4b5563" }),
-      b({ type: "footer", text: "{{shop_name}}", unsubscribe: true }),
-    ]),
-  ];
+      header(),
+      h("This week at {{shop_name}}", 30, BLACK),
+      p("Hand-picked pieces, stories from the team, and what's coming next.", "#333333"),
+      b({ type: "imagetext", image: "", heading: "Behind the scenes", text: "How our newest pieces were made.", href: "https://", buttonText: "Read more", imageSide: "left", color: BLACK, padY: 20 }),
+      b({ type: "imagetext", image: "", heading: "Styling notes", text: "Three ways to wear this season's favourite.", href: "https://", buttonText: "See the looks", imageSide: "right", color: BLACK, padY: 20 }),
+      grid("New this week", 3),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("blank", "Blank", "", "", [header(), footer()], CLEAN_THEME),
+
+    // ---- featured: Black Friday / Cyber Monday ----
+    tpl("bfcm-sale", "Black Friday", "Black Friday is here 🖤", "Our biggest sale of the year starts now", [
+      header(BLACK, WHITE),
+      h("BLACK\nFRIDAY", 56, WHITE, BLACK),
+      p("Our biggest sale of the year. Up to **50% off** everything, this weekend only.", "#d4d4d4", BLACK),
+      withBg(btn("SHOP THE SALE", WHITE, BLACK, BLACK), BLACK),
+      b({ type: "spacer", height: 24, background: BLACK }),
+      grid("Best sellers", 2),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("bfcm-cyber", "Cyber Monday", "Cyber Monday: last chance ⚡", "The deals end at midnight", [
+      header(),
+      b({ type: "countdown", heading: "Deals end in", endsAt: inDays(1), color: BLACK, boxBg: BLACK, boxColor: WHITE, padY: 28 }),
+      h("CYBER MONDAY", 44, WHITE, BLACK),
+      p("One last day to save. Use the code below at checkout.", "#d4d4d4", BLACK),
+      b({ type: "discount", title: "", code: "{{discount_code}}", text: "", href: "https://", buttonText: "Use my code", align: "center", color: WHITE, accent: WHITE, background: BLACK }),
+      footer(),
+    ], CLEAN_THEME),
+
+    // ---- announcements ----
+    tpl("new-product", "New product", "Introducing our latest product", "The wait is finally over", [
+      p("INTRODUCING", WHITE, BLACK, "left", 11),
+      h("OUR LATEST\nPRODUCT", 44, WHITE, BLACK, "left", true),
+      b({ type: "divider", color: "#555555", background: BLACK, padY: 14 }),
+      p("The wait is finally over.\n\nBy listening to your feedback, we've crafted a product that truly fits your needs.\n\nDiscover our latest creation.", WHITE, BLACK, "left", 14),
+      withBg(img(), BLACK),
+      withBg(btn("SHOP NOW", WHITE, BLACK, BLACK), BLACK),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("save-the-date", "Save the date", "Save the date 📅", "Something special is coming", [
+      p("SAVE THE DATE", WHITE, BLACK, "left", 11),
+      img(),
+      h("Mark your calendar", 32, BLACK),
+      p("We're hosting something special and you're invited. More details soon.", "#333333"),
+      btn("ADD TO CALENDAR", BLACK, WHITE, undefined, true),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("shop-local", "Shop local", "Your support means the world", "Thank you for shopping local", [
+      header(BLACK, WHITE),
+      withBg(img(), BLACK),
+      h("Your support means\nthe world to us", 34, "#333333"),
+      p("Every order supports a small local team. Thank you for being part of our story.", "#555555"),
+      btn("VISIT THE STORE"),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("announcement", "Announcement", "News from {{shop_name}}", "Something we wanted you to hear first", [
+      header(),
+      h("Big news 📣", 34, BLACK),
+      p("Share an update with your customers — a new store, new hours, or a new collection.", "#333333"),
+      btn("LEARN MORE"),
+      footer(),
+    ], CLEAN_THEME),
+
+    // ---- holidays and occasions ----
+    tpl("holiday", "Holiday sale", "Our holiday sale starts now 🎁", "Gifts for everyone on your list", [
+      header(),
+      img(),
+      h("Happy holidays", 36, "#b91c1c"),
+      p("Celebrate with **20% off** sitewide. Use the code below at checkout.", "#333333"),
+      b({ type: "discount", title: "", code: "{{discount_code}}", text: "", href: "https://", buttonText: "Shop gifts", align: "center", color: "#b91c1c", accent: "#b91c1c" }),
+      grid("Gift ideas", 3),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("ramadan", "Ramadan Kareem", "Ramadan Kareem from {{shop_name}} 🌙", "Our Ramadan collection is here", [
+      header("#0f2a24", "#e9d8a6"),
+      h("Ramadan Kareem", 40, "#e9d8a6", "#0f2a24"),
+      p("Wishing you and your family a blessed month. Discover our Ramadan collection.", "#e5e7eb", "#0f2a24"),
+      withBg(btn("SHOP THE COLLECTION", "#e9d8a6", "#0f2a24", "#0f2a24"), "#0f2a24"),
+      grid("", 2),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("giftguide", "Gift guide", "The gift guide is here 🎁", "Something for everyone", [
+      header(),
+      h("The gift guide", 36, BLACK),
+      p("Thoughtful picks for everyone on your list.", "#333333"),
+      b({ type: "columns", align: "center", color: BLACK, items: [
+        { image: "", title: "For her", text: "", href: "https://" },
+        { image: "", title: "For him", text: "", href: "https://" },
+        { image: "", title: "Under 500", text: "", href: "https://" },
+      ] }),
+      b({ type: "giftcard", title: "Not sure? Send a gift card", amount: "500 EGP", text: "Let them pick what they love.", href: "https://", buttonText: "Buy a gift card", cardBg: BLACK, cardColor: WHITE, align: "center" }),
+      footer(),
+    ], CLEAN_THEME),
+
+    // ---- newsletters ----
+    tpl("reengage", "Subscriber re-engagement", "Do you still want to hear from us?", "We miss you", [
+      header(),
+      p("Hi {{first_name}},\n\nIt's been a while since you've opened an email from us. Are you still interested in receiving news and updates from {{shop_name}}?\n\nIf not, no worries — you can easily unsubscribe. You're welcome back anytime!\n\n**— The {{shop_name}} team**", "#333333", undefined, "left", 14),
+      b({ type: "divider", color: "#999999" }),
+      p("*See what's new*", "#333333", undefined, "left", 13),
+      b({ type: "divider", color: "#999999" }),
+      p("*Catch restocked favorites*", "#333333", undefined, "left", 13),
+      b({ type: "divider", color: "#999999" }),
+      p("*Shop our sale*", "#333333", undefined, "left", 13),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("thankyou", "Thank you", "Thank you, {{first_name}} 💛", "We're so glad you're here", [
+      header(),
+      h("Thank you for\nshopping with us", 32, BLACK),
+      p("Every order means the world to our team. We hope you love it as much as we do.", "#333333"),
+      grid("You might also like", 3),
+      footer(),
+    ], CLEAN_THEME),
+
+    // ---- product highlights ----
+    tpl("new-collection", "New collection", "Our new collection is here", "Fresh styles for the season", [
+      withBg(img(), BLACK),
+      h("NEW COLLECTION", 34, WHITE, BLACK),
+      p("Fresh styles for the season, available now.", "#d4d4d4", BLACK),
+      withBg(btn("EXPLORE", WHITE, BLACK, BLACK), BLACK),
+      b({ type: "spacer", height: 20, background: BLACK }),
+      grid("", 2),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("collections", "Collections", "Find your new essentials", "Shop our latest collections", [
+      header(),
+      h("Find your new essentials", 30, BLACK, undefined, "center", true),
+      p("*We're thrilled to unveil our latest collections. Every piece showcases our commitment to craftsmanship and style.*", "#333333", undefined, "center", 13),
+      b({ type: "collection", image: "", title: "Complete the look", text: "", href: "https://", buttonText: "Shop collection", align: "center", color: BLACK }),
+      grid("", 2),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("favorites", "Customer favorites", "Meet the favorites", "Our most-loved picks, ready to ship", [
+      h("Meet the favorites", 34, WHITE, BLACK),
+      p("Our most-loved picks, ready to ship", "#e5e5e5", BLACK, "center", 13),
+      b({ type: "spacer", height: 16, background: BLACK }),
+      grid("", 2),
+      btn("SHOP BEST SELLERS"),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("teaser", "Product teaser", "Get ready for something new", "Coming soon to {{shop_name}}", [
+      p("COMING SOON", WHITE, BLACK, "center", 11),
+      h("Get ready for\nsomething new", 34, WHITE, BLACK),
+      b({ type: "video", thumb: "", href: "https://", align: "center", caption: "" }),
+      p("Be the first to know when it drops.", "#333333"),
+      btn("NOTIFY ME"),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("new-arrivals", "New arrivals", "New arrivals this season", "Discover the latest additions to our store", [
+      h("New arrivals\nthis season", 44, WHITE, BLACK),
+      p("Discover the latest additions to our store.", WHITE, BLACK, "center", 14),
+      withBg(grid("", 2, { textColor: WHITE, source: "dynamic", limit: 2 }), BLACK),
+      withBg(btn("SHOP NEW IN", WHITE, BLACK, BLACK), BLACK),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("restock", "Back in stock", "It's back, {{first_name}} 🙌", "Your favorite is available again", [
+      h("It's back!", 40, WHITE, BLACK),
+      p("Great news {{first_name}}, our **sold-out best-seller** has finally made its grand return!\n\nGrab it now before it's gone.", WHITE, BLACK),
+      withBg(grid("", 1, { textColor: WHITE, showButton: true, buttonText: "BUY NOW", buttonBg: WHITE, buttonColor: BLACK }), BLACK),
+      footer(),
+    ], CLEAN_THEME),
+
+    // ---- promotions ----
+    tpl("upcoming-sale", "Upcoming sale", "Special offer inside 🏷️", "Your exclusive discount is waiting", [
+      header(),
+      p("SPECIAL OFFER", WHITE, BLACK, "left", 11),
+      h("20% off your entire order", 26, WHITE, BLACK, "left"),
+      p("Use code **{{discount_code}}** at checkout, or click the button below to apply the discount to your order.", WHITE, BLACK, "left", 13),
+      b({ type: "button", text: "ACCESS THE SALE", href: "https://", align: "left", bg: WHITE, color: BLACK, radius: 0, background: BLACK, padY: 16 }),
+      withBg(b({ type: "spacer", height: 10 }), BLACK),
+      img(),
+      footer(),
+    ], CLEAN_THEME),
+    tpl("flash-sale", "Flash sale", "⚡ Flash sale: 24 hours only", "Don't miss out", [
+      header(),
+      b({ type: "countdown", heading: "Flash sale ends in", endsAt: inDays(1), color: BLACK, boxBg: "#e11d48", boxColor: WHITE, padY: 28 }),
+      h("Up to 40% off", 38, "#e11d48"),
+      p("Our favourites at prices that won't last.", "#333333"),
+      btn("SHOP NOW", "#e11d48"),
+      grid("", 3),
+      footer(),
+    ], CLEAN_THEME),
+  ].map((t) => ({ ...t, blocks: t.blocks.map(cleanStarter) }));
 }
+
+// The helpers above leave undefined keys behind; drop them so saved JSON stays small.
+function cleanStarter(blk: EmailBlock): EmailBlock {
+  const o = { ...blk } as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
+  return o as EmailBlock;
+}
+
+/** The starters a brand-new store gets saved into "Your templates" the first time. */
+export const SEEDED_STARTERS = ["welcome", "sale", "abandoned", "vip", "newsletter", "blank"];
+
+// ---- Template library categories ---------------------------------------------
+// How the gallery on Email → Templates groups the starters. A starter can sit
+// in more than one category.
+export type StarterCategory = "bfcm" | "announcements" | "holidays" | "newsletters" | "products" | "promotions";
+
+export const FEATURED_COLLECTIONS: { id: StarterCategory; en: string; ar: string }[] = [
+  { id: "bfcm", en: "Black Friday Cyber Monday", ar: "بلاك فرايداي وسايبر مونداي" },
+];
+
+export const STARTER_CATEGORIES: { id: StarterCategory; en: string; ar: string }[] = [
+  { id: "announcements", en: "Announcements", ar: "إعلانات" },
+  { id: "holidays", en: "Holidays and occasions", ar: "أعياد ومناسبات" },
+  { id: "newsletters", en: "Newsletters", ar: "نشرات إخبارية" },
+  { id: "products", en: "Product highlights", ar: "إبراز المنتجات" },
+  { id: "promotions", en: "Promotions", ar: "عروض" },
+];
+
+/** Arabic name, categories and the "Featured" sort position (lower first). */
+export const STARTER_META: Record<string, { ar: string; categories: StarterCategory[]; rank: number }> = {
+  "new-product": { ar: "منتج جديد", categories: ["announcements", "products"], rank: 1 },
+  "new-collection": { ar: "مجموعة جديدة", categories: ["products"], rank: 2 },
+  collections: { ar: "مجموعات", categories: ["products"], rank: 3 },
+  blank: { ar: "فارغ", categories: [], rank: 4 },
+  favorites: { ar: "مفضلات العملاء", categories: ["products"], rank: 5 },
+  reengage: { ar: "إعادة تفاعل المشتركين", categories: ["newsletters"], rank: 6 },
+  teaser: { ar: "تشويقة منتج", categories: ["announcements", "products"], rank: 7 },
+  "new-arrivals": { ar: "وصل حديثًا", categories: ["products"], rank: 8 },
+  "shop-local": { ar: "ادعم المحلي", categories: ["announcements"], rank: 9 },
+  restock: { ar: "رجع للمخزون", categories: ["products", "announcements"], rank: 10 },
+  "upcoming-sale": { ar: "تخفيضات قادمة", categories: ["promotions"], rank: 11 },
+  "save-the-date": { ar: "احجز الموعد", categories: ["announcements", "holidays"], rank: 12 },
+  "bfcm-sale": { ar: "بلاك فرايداي", categories: ["bfcm", "holidays", "promotions"], rank: 13 },
+  "bfcm-cyber": { ar: "سايبر مونداي", categories: ["bfcm", "holidays", "promotions"], rank: 14 },
+  "flash-sale": { ar: "تخفيضات سريعة", categories: ["promotions"], rank: 15 },
+  holiday: { ar: "تخفيضات الأعياد", categories: ["holidays", "promotions"], rank: 16 },
+  ramadan: { ar: "رمضان كريم", categories: ["holidays"], rank: 17 },
+  giftguide: { ar: "دليل الهدايا", categories: ["holidays", "products"], rank: 18 },
+  newsletter: { ar: "نشرة إخبارية", categories: ["newsletters"], rank: 19 },
+  announcement: { ar: "إعلان", categories: ["announcements"], rank: 20 },
+  thankyou: { ar: "شكرًا", categories: ["newsletters"], rank: 21 },
+  welcome: { ar: "ترحيب", categories: ["promotions"], rank: 22 },
+  sale: { ar: "تخفيضات كبيرة", categories: ["promotions"], rank: 23 },
+  vip: { ar: "عرض VIP", categories: ["promotions"], rank: 24 },
+  abandoned: { ar: "سلة متروكة", categories: ["promotions"], rank: 25 },
+};
