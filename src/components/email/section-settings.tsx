@@ -4,11 +4,16 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ImagePicker } from "@/components/image-picker";
 import { IcEye, IcEyeOff, IcChevron, IcX, IcSearch } from "@/components/icons";
-import { listStoreProducts, type StoreProduct } from "@/app/store/actions";
+import { listStoreProducts } from "@/app/store/actions";
 import { listCollections } from "@/app/(admin)/collections/actions";
-import type { Collection } from "@/lib/collections";
 import { SOCIAL_NETWORKS } from "@/lib/social-icons";
-import { BLOCK_LABELS, EMAIL_FONTS, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailProduct, type EmailTheme, type ColumnItem } from "@/lib/email";
+import { EMAIL_FONTS, PICK_MAX, blockLabel, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, type DynamicRule } from "@/lib/email";
+import { toEmailProduct } from "@/lib/email-picker";
+import { discountRequirements, discountTitle } from "@/lib/email-discount";
+import { CollectionsPicker, DiscountPicker, GiftCardPanel, ProductPicker, type PickerCollection } from "./pickers";
+import { pickerCollectionsAction } from "@/app/(admin)/email/actions";
+import { listDiscounts } from "@/app/(admin)/discounts/actions";
+import type { Discount } from "@/lib/discounts";
 
 /**
  * The left-hand panel of the email editor: the settings of the selected section
@@ -96,7 +101,7 @@ function Num({ value, onChange, min = 0, max = 200, suffix }: { value: number; o
 }
 
 /** Shopify's font dropdown, with the "A" glyph in front. */
-function FontSelect({ value, onChange, ar }: { value: string | undefined; onChange: (v: string) => void; ar: boolean }) {
+export function FontSelect({ value, onChange, ar }: { value: string | undefined; onChange: (v: string) => void; ar: boolean }) {
   return (
     <Field label={L(ar, "Font", "الخط")}>
 
@@ -300,7 +305,7 @@ export function fileNameOf(url: string): string {
   }
 }
 
-function ImageField({ label, value, onChange, ar, name, freeImages }: { label: string; value: string; onChange: (v: string) => void; ar: boolean; name?: string; freeImages?: boolean }) {
+export function ImageField({ label, value, onChange, ar, name, freeImages }: { label: string; value: string; onChange: (v: string) => void; ar: boolean; name?: string; freeImages?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <Field label={label}>
@@ -432,134 +437,6 @@ function SectionLayout({ block, set, ar, children, after, title }: { block: Emai
   );
 }
 
-// ---- product picker ------------------------------------------------------------
-
-function ProductPicker({ ar, onPick, onClose }: { ar: boolean; onPick: (p: EmailProduct[]) => void; onClose: () => void }) {
-  const [list, setList] = useState<StoreProduct[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [q, setQ] = useState("");
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    listStoreProducts().then((r) => (r.ok ? setList(r.data) : setErr(r.error)));
-  }, []);
-  const shown = (list ?? []).filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase()));
-  const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  return createPortal(
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-surface shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center border-b border-line bg-surface-page px-5 py-3">
-          <div className="flex-1 text-[15px] font-semibold text-ink">{L(ar, "Add products", "إضافة منتجات")}</div>
-          <button onClick={onClose} className="btn-ghost h-8 w-8 p-0"><IcX className="h-4 w-4" /></button>
-        </div>
-        <div className="border-b border-line p-3">
-          <div className="relative">
-            <IcSearch className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
-            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={L(ar, "Search products", "ابحث عن منتج")} className={`${inputCls} ps-8`} />
-          </div>
-        </div>
-        <div className="min-h-[12rem] flex-1 overflow-y-auto">
-          {err ? (
-            <p className="p-6 text-center text-sm text-rose-600">{err}</p>
-          ) : !list ? (
-            <p className="p-6 text-center text-sm text-ink-soft">{L(ar, "Loading…", "جاري التحميل…")}</p>
-          ) : shown.length === 0 ? (
-            <p className="p-6 text-center text-sm text-ink-soft">{L(ar, "No products found.", "لا توجد منتجات.")}</p>
-          ) : (
-            shown.map((p) => (
-              <label key={p.id} className="flex cursor-pointer items-center gap-3 border-b border-line px-5 py-2.5 hover:bg-surface-hover">
-                <input type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)} className="h-4 w-4 accent-black" />
-                <span className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-line bg-surface-page">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {p.image ? <img src={p.image} alt="" className="h-full w-full object-cover" /> : null}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm text-ink">{p.name}</span>
-                <span className="text-xs text-ink-soft">{p.priceMin != null ? `${p.priceMin} EGP` : ""}</span>
-              </label>
-            ))
-          )}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-line px-5 py-3">
-          <button onClick={onClose} className="h-9 rounded-full bg-surface-page px-4 text-sm font-medium text-ink hover:bg-surface-hover">{L(ar, "Cancel", "إلغاء")}</button>
-          <button
-            disabled={picked.size === 0}
-            onClick={() =>
-              onPick(
-                (list ?? [])
-                  .filter((p) => picked.has(p.id))
-                  .map((p) => ({ title: p.name, price: p.priceMin != null ? `${p.priceMin} EGP` : "", compareAt: compareAtOf(p), image: p.image ?? "", href: `${typeof window !== "undefined" ? window.location.origin : ""}/store/product/${p.id}` })),
-              )
-            }
-            className="h-9 rounded-full bg-black px-4 text-sm font-semibold text-white disabled:opacity-40"
-          >
-            {L(ar, "Add", "إضافة")}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-/** The cheapest variant's "was" price, when it is above what it sells for. */
-function compareAtOf(p: StoreProduct): string {
-  const v = p.variants.find((x) => x.price === p.priceMin && x.compareAt != null && x.compareAt > (x.price ?? 0));
-  return v ? `${v.compareAt} EGP` : "";
-}
-
-/** Pick one of the store's collections: sets its link, and its title and picture when empty. */
-function CollectionPicker({ ar, current, onPick, onClose }: { ar: boolean; current?: string; onPick: (c: Collection) => void; onClose: () => void }) {
-  const [list, setList] = useState<Collection[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [q, setQ] = useState("");
-  useEffect(() => {
-    listCollections().then((r) => (r.ok ? setList(r.data) : setErr(r.error)));
-  }, []);
-  const shown = (list ?? []).filter((c) => !q || c.title.toLowerCase().includes(q.toLowerCase()));
-  return createPortal(
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-surface shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center border-b border-line bg-surface-page px-5 py-3">
-          <div className="flex-1 text-[15px] font-semibold text-ink">{L(ar, "Select collection", "اختيار مجموعة")}</div>
-          <button onClick={onClose} className="btn-ghost h-8 w-8 p-0"><IcX className="h-4 w-4" /></button>
-        </div>
-        <div className="border-b border-line p-3">
-          <div className="relative">
-            <IcSearch className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
-            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={L(ar, "Search collections", "ابحث عن مجموعة")} className={`${inputCls} ps-8`} />
-          </div>
-        </div>
-        <div className="min-h-[12rem] flex-1 overflow-y-auto">
-          {err ? (
-            <p className="p-6 text-center text-sm text-rose-600">{err}</p>
-          ) : !list ? (
-            <p className="p-6 text-center text-sm text-ink-soft">{L(ar, "Loading…", "جاري التحميل…")}</p>
-          ) : shown.length === 0 ? (
-            <div className="p-6 text-center text-sm text-ink-soft">
-              {L(ar, "No collections yet.", "مفيش مجموعات لسه.")}{" "}
-              <a href="/collections" className="text-brand-600 hover:underline">{L(ar, "Create one", "اعملي واحدة")}</a>
-            </div>
-          ) : (
-            shown.map((c) => (
-              <button key={c.id} onClick={() => onPick(c)} className={`flex w-full items-center gap-3 border-b border-line px-5 py-2.5 text-start hover:bg-surface-hover ${current === c.handle ? "bg-surface-hover" : ""}`}>
-                <span className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-line bg-surface-page">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {c.imageUrl ? <img src={c.imageUrl} alt="" className="h-full w-full object-cover" /> : null}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-ink">{c.title}</span>
-                  {!c.isPublished && <span className="text-xs text-amber-600">{L(ar, "Hidden from the store", "مخفية من المتجر")}</span>}
-                </span>
-                {current === c.handle && <span className="text-sm">✓</span>}
-              </button>
-            ))
-          )}
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 /** A Shopify "content" row: name, an eye to hide it (shown on hover, or always when hidden), a chevron that opens its own settings page. */
 function ContentRow({ label, icon, shown, onToggle, onOpen, ar }: { label: string; icon: ReactNode; shown: boolean; onToggle?: () => void; onOpen?: () => void; ar: boolean }) {
   return (
@@ -615,9 +492,24 @@ const ico = {
 
 type Sub = { key: string; title: string } | null;
 
-export function SectionSettings({ block, onChange, onClose, ar }: { block: EmailBlock; onChange: (b: EmailBlock) => void; onClose: () => void; ar: boolean }) {
+export function SectionSettings({
+  block,
+  onChange,
+  onClose,
+  ar,
+  autoPick = false,
+  onPicked,
+}: {
+  block: EmailBlock;
+  onChange: (b: EmailBlock) => void;
+  onClose: () => void;
+  ar: boolean;
+  /** Open the section's picker straight away (a collection or express checkout that was just added). */
+  autoPick?: boolean;
+  onPicked?: () => void;
+}) {
   const set = (patch: Partial<EmailBlock>) => onChange({ ...block, ...patch } as EmailBlock);
-  const title = ar ? BLOCK_LABELS[block.type].ar : BLOCK_LABELS[block.type].en;
+  const title = blockLabel(block, ar);
   // A content row's own page (Shopify's "‹ Title"); back to the section when another one is selected.
   const [sub, setSub] = useState<Sub>(null);
   useEffect(() => setSub(null), [block.id]);
@@ -632,7 +524,7 @@ export function SectionSettings({ block, onChange, onClose, ar }: { block: Email
       ) : (
         <>
           <PanelHeader title={title} onClose={onClose} ar={ar} />
-          <Body block={block} set={set} ar={ar} openSub={(key, t) => setSub({ key, title: t })} />
+          <Body block={block} set={set} ar={ar} openSub={(key, t) => setSub({ key, title: t })} autoPick={autoPick} onPicked={onPicked} />
         </>
       )}
     </div>
@@ -752,6 +644,8 @@ function FooterSub({ block: b, set, ar, which }: { block: FooterBlock; set: Upd<
 /** The pages behind a product section's content rows. */
 function SubBody({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<EmailBlock>; ar: boolean; which: string }) {
   if (b.type === "footer") return <FooterSub block={b} set={set} ar={ar} which={which} />;
+  const extra = SubBody2({ block: b, set, ar, which });
+  if (extra) return <>{extra}</>;
   if (b.type !== "products") return null;
   switch (which) {
     case "image":
@@ -803,8 +697,26 @@ function SubBody({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<Ema
   return null;
 }
 
-function Body({ block: b, set, ar, openSub }: { block: EmailBlock; set: Upd<EmailBlock>; ar: boolean; openSub: (key: string, title: string) => void }) {
-  const [picking, setPicking] = useState(false);
+function Body({
+  block: b,
+  set,
+  ar,
+  openSub,
+  autoPick,
+  onPicked,
+}: {
+  block: EmailBlock;
+  set: Upd<EmailBlock>;
+  ar: boolean;
+  openSub: (key: string, title: string) => void;
+  autoPick?: boolean;
+  onPicked?: () => void;
+}) {
+  const [picking, setPickingRaw] = useState(Boolean(autoPick));
+  const setPicking = (v: boolean) => {
+    setPickingRaw(v);
+    if (!v) onPicked?.();
+  };
   switch (b.type) {
     case "logo": {
       const mode = b.mode ?? (b.src ? "logo" : "name");
@@ -942,85 +854,12 @@ function Body({ block: b, set, ar, openSub }: { block: EmailBlock; set: Upd<Emai
           <Field label={L(ar, "Height", "الارتفاع")}><Num value={b.height} min={4} max={160} onChange={(height) => set({ height })} /></Field>
         </SectionLayout>
       );
-    case "products": {
-      const dynamic = b.source === "dynamic";
-      return (
-        <>
-          <Group>
-            <Segmented
-              value={dynamic ? "dynamic" : "static"}
-              onChange={(v) => set({ source: v as "static" | "dynamic" })}
-              options={[
-                { v: "dynamic", label: <>{ico.dynamic} {L(ar, "Dynamic", "تلقائي")}</> },
-                { v: "static", label: <>{ico.static} {L(ar, "Static", "ثابت")}</> },
-              ]}
-            />
-            {dynamic ? (
-              <>
-                <p className="text-xs text-ink-soft">{L(ar, "Shows your newest products, filled in when the email is sent.", "بيعرض أحدث منتجاتك، وبيتملا وقت إرسال الإيميل.")}</p>
-                <Field label={L(ar, "Number of products", "عدد المنتجات")}><Num value={b.limit ?? b.columns} min={1} max={9} suffix="" onChange={(limit) => set({ limit })} /></Field>
-              </>
-            ) : (
-              <>
-                <button type="button" onClick={() => setPicking(true)} className="h-9 w-full rounded-full bg-black text-sm font-semibold text-white hover:bg-black/85">
-                  {L(ar, "Add products", "إضافة منتجات")}
-                </button>
-                {b.items.length > 0 && (
-                  <ul className="space-y-1">
-                    {b.items.map((it, i) => (
-                      <li key={i} className="flex items-center gap-2 rounded-lg border border-line px-2 py-1.5">
-                        <span className="h-8 w-8 shrink-0 overflow-hidden rounded bg-surface-page">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          {it.image ? <img src={it.image} alt="" className="h-full w-full object-cover" /> : null}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-xs text-ink">{it.title}</span>
-                        <button type="button" onClick={() => set({ items: b.items.filter((_, j) => j !== i) })} aria-label="Remove" className="text-ink-soft hover:text-rose-600">
-                          <IcX className="h-3.5 w-3.5" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-            {picking && <ProductPicker ar={ar} onClose={() => setPicking(false)} onPick={(items) => { set({ items: [...b.items, ...items] }); setPicking(false); }} />}
-          </Group>
-          <Group title={L(ar, "Content", "المحتوى")}>
-            <div className="-mx-2">
-              <ContentRow ar={ar} label={L(ar, "Image", "الصورة")} icon={ico.image} shown={b.showImage !== false} onToggle={() => set({ showImage: b.showImage === false })} onOpen={() => openSub("image", L(ar, "Image", "الصورة"))} />
-              <ContentRow ar={ar} label={L(ar, "Title", "الاسم")} icon={ico.title} shown={b.showTitle !== false} onToggle={() => set({ showTitle: b.showTitle === false })} onOpen={() => openSub("title", L(ar, "Title", "الاسم"))} />
-              <ContentRow ar={ar} label={L(ar, "Price", "السعر")} icon={ico.price} shown={b.showPrice !== false} onToggle={() => set({ showPrice: b.showPrice === false })} onOpen={() => openSub("price", L(ar, "Price", "السعر"))} />
-              <ContentRow ar={ar} label={L(ar, "Button", "الزرار")} icon={ico.button} shown={Boolean(b.showButton)} onToggle={() => set({ showButton: !b.showButton })} onOpen={() => openSub("button", L(ar, "Button", "الزرار"))} />
-            </div>
-            {b.heading ? <Field label={L(ar, "Heading", "العنوان")}><Text value={b.heading} onChange={(heading) => set({ heading })} /></Field> : null}
-          </Group>
-          <SectionLayout
-            block={b}
-            set={set}
-            ar={ar}
-            after={<Check label={L(ar, "Show column spacing", "إظهار المسافة بين الأعمدة")} checked={b.spacing !== false} onChange={(spacing) => set({ spacing })} />}
-          >
-            <Field label={L(ar, "Columns", "الأعمدة")}>
-              <Segmented
-                value={b.columns}
-                onChange={(columns) => set({ columns })}
-                options={([1, 2, 3] as const).map((n) => ({
-                  v: n,
-                  title: String(n),
-                  label: (
-                    <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <rect x="3" y="3" width="14" height="14" rx="3" />
-                      {n >= 2 && <path d={n === 2 ? "M10 3v14" : "M7.7 3v14M12.3 3v14"} />}
-                    </svg>
-                  ),
-                }))}
-              />
-            </Field>
-            <AlignField value={b.align ?? "center"} onChange={(align) => set({ align })} ar={ar} />
-          </SectionLayout>
-        </>
+    case "products":
+      return b.express ? (
+        <ExpressPanel b={b} set={set} ar={ar} openSub={openSub} picking={picking} setPicking={setPicking} />
+      ) : (
+        <ProductsPanel b={b} set={set} ar={ar} openSub={openSub} picking={picking} setPicking={setPicking} />
       );
-    }
     case "footer":
       return (
         <>
@@ -1069,84 +908,11 @@ function Body({ block: b, set, ar, openSub }: { block: EmailBlock; set: Upd<Emai
         </>
       );
     case "collection":
-      return (
-        <>
-          <Group title={L(ar, "Content", "المحتوى")}>
-            <Field label={L(ar, "Collection", "المجموعة")}>
-              {b.handle ? (
-                <div className="flex items-center gap-2 rounded-lg border border-line px-3 py-2">
-                  <span className="min-w-0 flex-1 truncate text-sm text-ink">{b.title}</span>
-                  <button type="button" onClick={() => setPicking(true)} className="text-xs font-medium text-brand-600 hover:underline">{L(ar, "Change", "تغيير")}</button>
-                </div>
-              ) : (
-                <button type="button" onClick={() => setPicking(true)} className="h-9 w-full rounded-full bg-black text-sm font-semibold text-white hover:bg-black/85">
-                  {L(ar, "Select collection", "اختيار مجموعة")}
-                </button>
-              )}
-            </Field>
-            {picking && (
-              <CollectionPicker
-                ar={ar}
-                current={b.handle}
-                onClose={() => setPicking(false)}
-                onPick={(c) => {
-                  set({
-                    handle: c.handle,
-                    title: c.title,
-                    href: `${window.location.origin}/shop/collections/${c.handle}`,
-                    image: c.imageUrl || b.image,
-                    text: b.text || c.description || "",
-                  });
-                  setPicking(false);
-                }}
-              />
-            )}
-            <ImageField label={L(ar, "Image", "الصورة")} value={b.image} onChange={(image) => set({ image })} ar={ar} />
-            <Field label={L(ar, "Title", "العنوان")}><Text value={b.title} onChange={(title) => set({ title })} /></Field>
-            <Field label={L(ar, "Text", "النص")}><Area value={b.text} onChange={(text) => set({ text })} rows={3} /></Field>
-            <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.buttonText} onChange={(buttonText) => set({ buttonText })} /></Field>
-          </Group>
-          <SectionLayout block={b} set={set} ar={ar}>
-            <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color} onChange={(color) => set({ color })} />
-            <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
-          </SectionLayout>
-        </>
-      );
+      return <CollectionPanel b={b} set={set} ar={ar} openSub={openSub} picking={picking} setPicking={setPicking} />;
     case "giftcard":
-      return (
-        <>
-          <Group title={L(ar, "Content", "المحتوى")}>
-            <Field label={L(ar, "Amount", "القيمة")}><Text value={b.amount} onChange={(amount) => set({ amount })} /></Field>
-            <Field label={L(ar, "Title", "العنوان")}><Text value={b.title} onChange={(title) => set({ title })} /></Field>
-            <Field label={L(ar, "Text", "النص")}><Area value={b.text} onChange={(text) => set({ text })} rows={3} /></Field>
-            <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.buttonText} onChange={(buttonText) => set({ buttonText })} /></Field>
-            <Field label={L(ar, "Link", "الرابط")}><Text value={b.href} onChange={(href) => set({ href })} placeholder="https://" dir="ltr" /></Field>
-          </Group>
-          <SectionLayout block={b} set={set} ar={ar}>
-            <ColorRow label={L(ar, "Card color", "لون الكارت")} value={b.cardBg} onChange={(cardBg) => set({ cardBg })} />
-            <ColorRow label={L(ar, "Card text color", "لون نص الكارت")} value={b.cardColor} onChange={(cardColor) => set({ cardColor })} />
-            <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
-          </SectionLayout>
-        </>
-      );
+      return <GiftCardBody b={b} set={set} ar={ar} picking={picking} setPicking={setPicking} />;
     case "discount":
-      return (
-        <>
-          <Group title={L(ar, "Content", "المحتوى")}>
-            <Field label={L(ar, "Title", "العنوان")}><Text value={b.title} onChange={(title) => set({ title })} /></Field>
-            <Field label={L(ar, "Discount code", "كود الخصم")}><Text value={b.code} onChange={(code) => set({ code })} dir="ltr" /></Field>
-            <p className="text-xs text-ink-soft">{L(ar, "Leave {{discount_code}} to type the code when you send.", "سيبي {{discount_code}} علشان تكتبي الكود وقت الإرسال.")}</p>
-            <Field label={L(ar, "Text", "النص")}><Area value={b.text} onChange={(text) => set({ text })} rows={3} /></Field>
-            <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.buttonText} onChange={(buttonText) => set({ buttonText })} /></Field>
-            <Field label={L(ar, "Link", "الرابط")}><Text value={b.href} onChange={(href) => set({ href })} placeholder="https://" dir="ltr" /></Field>
-          </Group>
-          <SectionLayout block={b} set={set} ar={ar}>
-            <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color} onChange={(color) => set({ color })} />
-            <ColorRow label={L(ar, "Accent color", "اللون المميز")} value={b.accent} onChange={(accent) => set({ accent })} />
-            <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
-          </SectionLayout>
-        </>
-      );
+      return <DiscountPanel b={b} set={set} ar={ar} openSub={openSub} picking={picking} setPicking={setPicking} />;
     case "imagetext":
       return (
         <>
@@ -1229,4 +995,438 @@ export function EmailColors({ theme, onChange, ar }: { theme: EmailTheme; onChan
       </p>
     </div>
   );
+}
+
+// ---- Phase 2 panels: product, express checkout, collection, gift card, discount ----
+
+type ProductsBlock = Extract<EmailBlock, { type: "products" }>;
+type CollectionBlock = Extract<EmailBlock, { type: "collection" }>;
+type GiftBlock = Extract<EmailBlock, { type: "giftcard" }>;
+type DiscountBlock = Extract<EmailBlock, { type: "discount" }>;
+type PanelProps<B> = { b: B; set: Upd<EmailBlock>; ar: boolean; openSub: (key: string, title: string) => void; picking: boolean; setPicking: (v: boolean) => void };
+
+function ColumnsField<N extends 1 | 2 | 3>({ value, onChange, ar }: { value: N; onChange: (n: N) => void; ar: boolean }) {
+  return (
+    <Field label={L(ar, "Columns", "الأعمدة")}>
+      <Segmented
+        value={value}
+        onChange={onChange}
+        options={([1, 2, 3] as N[]).map((n) => ({
+          v: n,
+          title: String(n),
+          label: (
+            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <rect x="3" y="3" width="14" height="14" rx="3" />
+              {n >= 2 && <path d={n === 2 ? "M10 3v14" : "M7.7 3v14M12.3 3v14"} />}
+            </svg>
+          ),
+        }))}
+      />
+    </Field>
+  );
+}
+
+function PickedList<T>({ items, label, image, onRemove }: { items: T[]; label: (x: T) => string; image: (x: T) => string; onRemove: (i: number) => void }) {
+  if (!items.length) return null;
+  return (
+    <ul className="space-y-1">
+      {items.map((it, i) => (
+        <li key={i} className="flex items-center gap-2 rounded-lg border border-line px-2 py-1.5">
+          <span className="h-8 w-8 shrink-0 overflow-hidden rounded bg-surface-page">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {image(it) ? <img src={image(it)} alt="" className="h-full w-full object-cover" /> : null}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-xs text-ink">{label(it)}</span>
+          <button type="button" onClick={() => onRemove(i)} aria-label="Remove" className="text-ink-soft hover:text-rose-600">
+            <IcX className="h-3.5 w-3.5" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const blackBtn = "h-9 w-full rounded-full bg-black text-sm font-semibold text-white hover:bg-black/85 disabled:opacity-40";
+
+function ProductsPanel({ b, set, ar, openSub, picking, setPicking }: PanelProps<ProductsBlock>) {
+  const dynamic = b.source === "dynamic";
+  const max = PICK_MAX.products;
+  const rule: DynamicRule = b.rule ?? "newest";
+  const [cols, setCols] = useState<PickerCollection[] | null>(null);
+  useEffect(() => {
+    if (dynamic && rule === "collection" && !cols) pickerCollectionsAction().then((r) => r.ok && setCols(r.data));
+  }, [dynamic, rule, cols]);
+  return (
+    <>
+      <Group>
+        <Segmented
+          value={dynamic ? "dynamic" : "static"}
+          onChange={(v) => set({ source: v as "static" | "dynamic" })}
+          options={[
+            { v: "dynamic", label: <>{ico.dynamic} {L(ar, "Dynamic", "تلقائي")}</> },
+            { v: "static", label: <>{ico.static} {L(ar, "Static", "ثابت")}</> },
+          ]}
+        />
+        {dynamic ? (
+          <>
+            <p className="text-xs text-ink-soft">{L(ar, "Filled in with products from your store when the email is sent. Only products that can be bought are shown.", "بيتملا بمنتجات من متجرك وقت إرسال الإيميل. بيظهر بس المنتجات المتاحة للشراء.")}</p>
+            <Field label={L(ar, "Show", "اعرض")}>
+              <select value={rule} onChange={(e) => set({ rule: e.target.value as DynamicRule })} className={inputCls}>
+                <option value="newest">{L(ar, "Newest products", "أحدث المنتجات")}</option>
+                <option value="bestsellers">{L(ar, "Best sellers", "الأكثر مبيعًا")}</option>
+                <option value="collection">{L(ar, "Products from a collection", "منتجات من مجموعة")}</option>
+              </select>
+            </Field>
+            {rule === "collection" && (
+              <Field label={L(ar, "Collection", "المجموعة")}>
+                <select value={b.ruleHandle ?? ""} onChange={(e) => set({ ruleHandle: e.target.value, ruleTitle: cols?.find((c) => c.handle === e.target.value)?.title })} className={inputCls}>
+                  <option value="">{cols ? L(ar, "Select a collection", "اختاري مجموعة") : L(ar, "Loading…", "جاري التحميل…")}</option>
+                  {(cols ?? []).map((c) => (
+                    <option key={c.id} value={c.handle}>{`${c.title} (${c.count})`}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <Field label={L(ar, "Number of products", "عدد المنتجات")}><Num value={b.limit ?? b.columns} min={1} max={max} suffix="" onChange={(limit) => set({ limit })} /></Field>
+          </>
+        ) : (
+          <>
+            <button type="button" onClick={() => setPicking(true)} disabled={b.items.length >= max} className={blackBtn}>
+              {L(ar, "Add products", "إضافة منتجات")}
+            </button>
+            <p className="text-xs text-ink-soft">{L(ar, `${b.items.length}/${max} products`, `${b.items.length}/${max} منتجات`)}</p>
+            <PickedList items={b.items} label={(x) => x.title} image={(x) => x.image} onRemove={(i) => set({ items: b.items.filter((_, j) => j !== i) })} />
+          </>
+        )}
+        {picking && (
+          <ProductPicker
+            ar={ar}
+            max={max}
+            taken={b.items.flatMap((x) => (x.id ? [x.id] : []))}
+            onClose={() => setPicking(false)}
+            onPick={(ps) => {
+              set({ items: [...b.items, ...ps.map(toEmailProduct)].slice(0, max) });
+              setPicking(false);
+            }}
+          />
+        )}
+      </Group>
+      <Group title={L(ar, "Content", "المحتوى")}>
+        <div className="-mx-2">
+          <ContentRow ar={ar} label={L(ar, "Image", "الصورة")} icon={ico.image} shown={b.showImage !== false} onToggle={() => set({ showImage: b.showImage === false })} onOpen={() => openSub("image", L(ar, "Image", "الصورة"))} />
+          <ContentRow ar={ar} label={L(ar, "Title", "الاسم")} icon={ico.title} shown={b.showTitle !== false} onToggle={() => set({ showTitle: b.showTitle === false })} onOpen={() => openSub("title", L(ar, "Title", "الاسم"))} />
+          <ContentRow ar={ar} label={L(ar, "Price", "السعر")} icon={ico.price} shown={b.showPrice !== false} onToggle={() => set({ showPrice: b.showPrice === false })} onOpen={() => openSub("price", L(ar, "Price", "السعر"))} />
+          <ContentRow ar={ar} label={L(ar, "Description", "الوصف")} icon={ico.lines} shown={Boolean(b.showDescription)} onToggle={() => set({ showDescription: !b.showDescription })} onOpen={() => openSub("description", L(ar, "Description", "الوصف"))} />
+          <ContentRow ar={ar} label={L(ar, "Button", "الزرار")} icon={ico.button} shown={Boolean(b.showButton)} onToggle={() => set({ showButton: !b.showButton })} onOpen={() => openSub("button", L(ar, "Button", "الزرار"))} />
+        </div>
+        {b.heading ? <Field label={L(ar, "Heading", "العنوان")}><Text value={b.heading} onChange={(heading) => set({ heading })} /></Field> : null}
+      </Group>
+      <SectionLayout block={b} set={set} ar={ar} after={<Check label={L(ar, "Show column spacing", "إظهار المسافة بين الأعمدة")} checked={b.spacing !== false} onChange={(spacing) => set({ spacing })} />}>
+        <ColumnsField value={b.columns} onChange={(columns) => set({ columns })} ar={ar} />
+        <AlignField value={b.align ?? "center"} onChange={(align) => set({ align })} ar={ar} />
+      </SectionLayout>
+    </>
+  );
+}
+
+function ExpressPanel({ b, set, ar, openSub, picking, setPicking }: PanelProps<ProductsBlock>) {
+  const p = b.items[0];
+  return (
+    <>
+      <Group title={L(ar, "Product", "المنتج")}>
+        {p ? (
+          <div className="flex items-center gap-2 rounded-lg border border-line px-2 py-1.5">
+            <span className="h-9 w-9 shrink-0 overflow-hidden rounded bg-surface-page">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {p.image ? <img src={p.image} alt="" className="h-full w-full object-cover" /> : null}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-sm text-ink">{p.title}</span>
+            <button type="button" onClick={() => setPicking(true)} className="text-xs font-medium text-brand-600 hover:underline">{L(ar, "Change", "تغيير")}</button>
+          </div>
+        ) : (
+          <button type="button" onClick={() => setPicking(true)} className={blackBtn}>{L(ar, "Select product", "اختيار منتج")}</button>
+        )}
+        <p className="text-xs text-ink-soft">{L(ar, "The button puts this product in the shopper's cart and opens checkout.", "الزرار بيحط المنتج ده في السلة ويفتح صفحة الدفع على طول.")}</p>
+        {picking && (
+          <ProductPicker
+            ar={ar}
+            max={PICK_MAX.express}
+            onClose={() => setPicking(false)}
+            onPick={(ps) => {
+              set({ items: ps.slice(0, 1).map(toEmailProduct) });
+              setPicking(false);
+            }}
+          />
+        )}
+      </Group>
+      <Group title={L(ar, "Content", "المحتوى")}>
+        <div className="-mx-2">
+          <ContentRow ar={ar} label={L(ar, "Image", "الصورة")} icon={ico.image} shown={b.showImage !== false} onToggle={() => set({ showImage: b.showImage === false })} onOpen={() => openSub("image", L(ar, "Image", "الصورة"))} />
+          <ContentRow ar={ar} label={L(ar, "Title", "الاسم")} icon={ico.title} shown={b.showTitle !== false} onToggle={() => set({ showTitle: b.showTitle === false })} onOpen={() => openSub("title", L(ar, "Title", "الاسم"))} />
+          <ContentRow ar={ar} label={L(ar, "Price", "السعر")} icon={ico.price} shown={b.showPrice !== false} onToggle={() => set({ showPrice: b.showPrice === false })} onOpen={() => openSub("price", L(ar, "Price", "السعر"))} />
+          <ContentRow ar={ar} label={L(ar, "Checkout button", "زرار الدفع")} icon={ico.button} shown onOpen={() => openSub("checkout", L(ar, "Checkout button", "زرار الدفع"))} />
+          <div className="flex items-center gap-2.5 rounded-lg px-2 py-2 text-ink-soft" title={L(ar, "Coming soon", "قريبًا")}>
+            <span className="shrink-0">{ico.button}</span>
+            <span className="flex-1 text-sm">{L(ar, "Wallet button", "زرار المحفظة")}</span>
+            <span className="rounded-full bg-surface-page px-2 py-0.5 text-[11px]">{L(ar, "Coming soon", "قريبًا")}</span>
+          </div>
+        </div>
+      </Group>
+      <SectionLayout block={b} set={set} ar={ar}>
+        <AlignField value={b.align ?? "center"} onChange={(align) => set({ align })} ar={ar} />
+      </SectionLayout>
+    </>
+  );
+}
+
+function CollectionPanel({ b, set, ar, openSub, picking, setPicking }: PanelProps<CollectionBlock>) {
+  const list = b.collections ?? [];
+  const max = PICK_MAX.collections;
+  return (
+    <>
+      <Group title={L(ar, "Collections", "المجموعات")}>
+        <button type="button" onClick={() => setPicking(true)} disabled={list.length >= max} className={blackBtn}>
+          {list.length ? L(ar, "Add collections", "إضافة مجموعات") : L(ar, "Select collections", "اختيار مجموعات")}
+        </button>
+        <p className="text-xs text-ink-soft">{L(ar, `${list.length}/${max} collections`, `${list.length}/${max} مجموعات`)}</p>
+        <PickedList items={list} label={(x) => (x.count != null ? `${x.title} · ${x.count}` : x.title)} image={(x) => x.image} onRemove={(i) => set({ collections: list.filter((_, j) => j !== i) })} />
+        {!b.collections && b.handle && <p className="text-xs text-ink-soft">{L(ar, `Older section showing “${b.title}”. Selecting collections switches it to the grid.`, `سكشن قديم بيعرض «${b.title}». لو اخترتي مجموعات هيتحول للشكل الجديد.`)}</p>}
+        {picking && (
+          <CollectionsPicker
+            ar={ar}
+            max={max}
+            taken={list.map((x) => x.id)}
+            onClose={() => setPicking(false)}
+            onPick={(cs) => {
+              const added = cs.map((c) => ({ id: c.id, handle: c.handle, title: c.title, image: c.image, href: c.href, count: c.count }));
+              // An older single-collection section becomes a grid: its title stays as the heading.
+              set({ collections: [...list, ...added].slice(0, max), ...(b.collections ? {} : { title: "", columns: b.columns ?? 3, showTitle: true, showButton: Boolean(b.buttonText) }) });
+              setPicking(false);
+            }}
+          />
+        )}
+        <Field label={L(ar, "Heading", "العنوان")}><Text value={b.title} onChange={(title) => set({ title })} placeholder={L(ar, "Optional", "اختياري")} /></Field>
+      </Group>
+      <Group title={L(ar, "Content", "المحتوى")}>
+        <div className="-mx-2">
+          <ContentRow ar={ar} label={L(ar, "Image", "الصورة")} icon={ico.image} shown={b.showImage !== false} onToggle={() => set({ showImage: b.showImage === false })} />
+          <ContentRow ar={ar} label={L(ar, "Title", "الاسم")} icon={ico.title} shown={b.showTitle !== false} onToggle={() => set({ showTitle: b.showTitle === false })} onOpen={() => openSub("c_title", L(ar, "Title", "الاسم"))} />
+          <ContentRow ar={ar} label={L(ar, "Button", "الزرار")} icon={ico.button} shown={b.showButton !== false} onToggle={() => set({ showButton: b.showButton === false })} onOpen={() => openSub("c_button", L(ar, "Button", "الزرار"))} />
+        </div>
+      </Group>
+      <SectionLayout block={b} set={set} ar={ar} after={<Check label={L(ar, "Show column spacing", "إظهار المسافة بين الأعمدة")} checked={b.spacing !== false} onChange={(spacing) => set({ spacing })} />}>
+        <ColumnsField value={b.columns ?? 3} onChange={(columns) => set({ columns })} ar={ar} />
+        <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color} onChange={(color) => set({ color })} />
+        <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
+      </SectionLayout>
+    </>
+  );
+}
+
+function GiftCardBody({ b, set, ar, picking, setPicking }: Omit<PanelProps<GiftBlock>, "openSub">) {
+  if (picking)
+    return (
+      <div className="-mt-[1px]">
+        <GiftCardPanel
+          ar={ar}
+          current={b.productId}
+          onDone={() => setPicking(false)}
+          onPick={(p) => set({ productId: p.id, productTitle: p.title, href: p.href, image: p.image || b.image, amount: p.price != null ? `${p.price} EGP` : b.amount })}
+        />
+      </div>
+    );
+  return (
+    <>
+      <Group title={L(ar, "Gift card", "كارت الهدية")}>
+        {b.productId ? (
+          <div className="flex items-center gap-2 rounded-lg border border-line px-3 py-2">
+            <span className="min-w-0 flex-1 truncate text-sm text-ink">{b.productTitle}</span>
+            <button type="button" onClick={() => setPicking(true)} className="text-xs font-medium text-brand-600 hover:underline">{L(ar, "Change", "تغيير")}</button>
+          </div>
+        ) : (
+          <button type="button" onClick={() => setPicking(true)} className={blackBtn}>{L(ar, "Select gift card", "اختيار كارت هدية")}</button>
+        )}
+        {!b.productId && <LinkInput value={b.href === "https://" ? "" : b.href} onChange={(href) => set({ href })} ar={ar} label={L(ar, "Or link to a page", "أو رابط لصفحة")} />}
+      </Group>
+      <Group title={L(ar, "Content", "المحتوى")}>
+        <Field label={L(ar, "Amount", "القيمة")}><Text value={b.amount} onChange={(amount) => set({ amount })} /></Field>
+        <Field label={L(ar, "Title", "العنوان")}><Text value={b.title} onChange={(title) => set({ title })} /></Field>
+        <Field label={L(ar, "Text", "النص")}><Area value={b.text} onChange={(text) => set({ text })} rows={3} /></Field>
+        <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.buttonText} onChange={(buttonText) => set({ buttonText })} /></Field>
+      </Group>
+      <SectionLayout block={b} set={set} ar={ar}>
+        <ColorRow label={L(ar, "Card color", "لون الكارت")} value={b.cardBg} onChange={(cardBg) => set({ cardBg })} />
+        <ColorRow label={L(ar, "Card text color", "لون نص الكارت")} value={b.cardColor} onChange={(cardColor) => set({ cardColor })} />
+        <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
+      </SectionLayout>
+    </>
+  );
+}
+
+function DiscountPanel({ b, set, ar, openSub, picking, setPicking }: PanelProps<DiscountBlock>) {
+  const [busy, setBusy] = useState(false);
+  const fromDiscount = (d: Discount) =>
+    set({ discountId: d.id, discountStamp: d.updatedAt, code: d.code ?? "", title: discountTitle(d), requirements: discountRequirements(d), href: "" });
+  async function refresh() {
+    setBusy(true);
+    const r = await listDiscounts();
+    setBusy(false);
+    const d = r.ok ? r.data.find((x) => x.id === b.discountId) : null;
+    if (d) fromDiscount(d);
+  }
+  const on = (v: boolean | undefined) => v !== false;
+  return (
+    <>
+      <Group title={L(ar, "Discount", "الخصم")}>
+        {b.discountId ? (
+          <div className="rounded-lg border border-line px-3 py-2">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold text-ink">{b.code}</span>
+              <button type="button" onClick={() => setPicking(true)} className="text-xs font-medium text-brand-600 hover:underline">{L(ar, "Change", "تغيير")}</button>
+            </div>
+            <div className="mt-0.5 flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-xs text-ink-soft">{b.title}</span>
+              <button type="button" onClick={refresh} disabled={busy} className="text-xs text-ink-muted hover:text-ink disabled:opacity-50" title={L(ar, "Read the discount again", "اقري الخصم تاني")}>
+                {busy ? "…" : L(ar, "Refresh", "تحديث")}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <button type="button" onClick={() => setPicking(true)} className={blackBtn}>{L(ar, "Select discount", "اختيار خصم")}</button>
+            {b.code && <Field label={L(ar, "Discount code", "كود الخصم")}><Text value={b.code} onChange={(code) => set({ code })} dir="ltr" /></Field>}
+          </>
+        )}
+        {picking && (
+          <DiscountPicker
+            ar={ar}
+            current={b.discountId}
+            onClose={() => setPicking(false)}
+            onPick={(d) => {
+              fromDiscount(d);
+              setPicking(false);
+            }}
+          />
+        )}
+      </Group>
+      <Group title={L(ar, "Content", "المحتوى")}>
+        <div className="-mx-2">
+          <ContentRow ar={ar} label={L(ar, "Header", "الهيدر")} icon={ico.lines} shown={Boolean(b.showHeader)} onToggle={() => set({ showHeader: !b.showHeader })} onOpen={() => openSub("d_header", L(ar, "Header", "الهيدر"))} />
+          <ContentRow ar={ar} label={L(ar, "Title", "العنوان")} icon={ico.title} shown={on(b.showTitle)} onToggle={() => set({ showTitle: !on(b.showTitle) })} onOpen={() => openSub("d_title", L(ar, "Title", "العنوان"))} />
+          <ContentRow ar={ar} label={L(ar, "Description", "الوصف")} icon={ico.lines} shown={on(b.showDescription)} onToggle={() => set({ showDescription: !on(b.showDescription) })} onOpen={() => openSub("d_description", L(ar, "Description", "الوصف"))} />
+          <ContentRow ar={ar} label={L(ar, "Discount code", "كود الخصم")} icon={ico.price} shown={on(b.showCode)} onToggle={() => set({ showCode: !on(b.showCode) })} />
+          <ContentRow ar={ar} label={L(ar, "Button", "الزرار")} icon={ico.button} shown={on(b.showButton)} onToggle={() => set({ showButton: !on(b.showButton) })} onOpen={() => openSub("d_button", L(ar, "Button", "الزرار"))} />
+          <ContentRow ar={ar} label={L(ar, "Requirements", "الشروط")} icon={ico.lines} shown={Boolean(b.showRequirements)} onToggle={() => set({ showRequirements: !b.showRequirements })} onOpen={() => openSub("d_requirements", L(ar, "Requirements", "الشروط"))} />
+        </div>
+      </Group>
+      <SectionLayout block={b} set={set} ar={ar}>
+        <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color} onChange={(color) => set({ color })} />
+        <ColorRow label={L(ar, "Code border", "إطار الكود")} value={b.accent} onChange={(accent) => set({ accent })} />
+        <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
+      </SectionLayout>
+    </>
+  );
+}
+
+/** The drill-in pages added in Phase 2 (product description and checkout button, collection, discount). */
+function SubBody2({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<EmailBlock>; ar: boolean; which: string }): ReactNode {
+  if (b.type === "products") {
+    if (which === "description")
+      return (
+        <Group title={L(ar, "Style", "الشكل")}>
+          <p className="text-xs text-ink-soft">{L(ar, "The product's own description, shortened to two lines.", "وصف المنتج نفسه، متقصّر لسطرين.")}</p>
+          <ColorRow label={L(ar, "Text color", "لون النص")} value={b.descriptionColor ?? b.textColor ?? "#333333"} onChange={(descriptionColor) => set({ descriptionColor })} />
+        </Group>
+      );
+    if (which === "checkout")
+      return (
+        <>
+          <Group title={L(ar, "Content", "المحتوى")}>
+            <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.buttonText ?? "Checkout"} onChange={(buttonText) => set({ buttonText })} /></Field>
+            <Field label={L(ar, "Note under the button", "ملاحظة تحت الزرار")}><Text value={b.checkoutNote ?? ""} onChange={(checkoutNote) => set({ checkoutNote })} placeholder={L(ar, "Optional", "اختياري")} /></Field>
+          </Group>
+          <Group title={L(ar, "Style", "الشكل")}>
+            <FontSelect value={b.buttonFont} onChange={(buttonFont) => set({ buttonFont: buttonFont || undefined })} ar={ar} />
+            <Field label={L(ar, "Font size", "حجم الخط")}><Num value={b.buttonSize ?? 15} min={10} max={32} onChange={(buttonSize) => set({ buttonSize })} /></Field>
+            <ColorRow label={L(ar, "Button color", "لون الزرار")} value={b.buttonBg ?? "#111111"} onChange={(buttonBg) => set({ buttonBg })} />
+            <ColorRow label={L(ar, "Label color", "لون النص")} value={b.buttonColor ?? "#ffffff"} onChange={(buttonColor) => set({ buttonColor })} />
+            <Field label={L(ar, "Fill", "التعبئة")}>
+              <Segmented value={b.buttonOutline ? "outline" : "fill"} onChange={(v) => set({ buttonOutline: v === "outline" })} options={[{ v: "fill", label: L(ar, "Fill", "مليان") }, { v: "outline", label: L(ar, "Outline", "إطار") }]} />
+            </Field>
+            <ShapePicker value={b.buttonShape ?? "rounded"} onChange={(buttonShape) => set({ buttonShape })} ar={ar} />
+            <Check label={L(ar, "Full width", "بعرض السكشن")} checked={Boolean(b.buttonFull)} onChange={(buttonFull) => set({ buttonFull })} />
+          </Group>
+        </>
+      );
+  }
+  if (b.type === "collection") {
+    if (which === "c_title")
+      return (
+        <Group title={L(ar, "Style", "الشكل")}>
+          <FontSelect value={b.titleFont} onChange={(titleFont) => set({ titleFont: titleFont || undefined })} ar={ar} />
+          <Field label={L(ar, "Font size", "حجم الخط")}><Num value={b.titleSize ?? 18} min={10} max={40} onChange={(titleSize) => set({ titleSize })} /></Field>
+        </Group>
+      );
+    if (which === "c_button")
+      return (
+        <>
+          <Group title={L(ar, "Content", "المحتوى")}>
+            <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.buttonText} onChange={(buttonText) => set({ buttonText })} /></Field>
+            <p className="text-xs text-ink-soft">{L(ar, "Each button opens its own collection.", "كل زرار بيفتح المجموعة بتاعته.")}</p>
+          </Group>
+          <Group title={L(ar, "Style", "الشكل")}>
+            <ColorRow label={L(ar, "Button color", "لون الزرار")} value={b.buttonBg ?? "#111111"} onChange={(buttonBg) => set({ buttonBg })} />
+            <ColorRow label={L(ar, "Label color", "لون النص")} value={b.buttonColor ?? "#ffffff"} onChange={(buttonColor) => set({ buttonColor })} />
+            <ShapePicker value={b.buttonShape ?? "square"} onChange={(buttonShape) => set({ buttonShape })} ar={ar} />
+          </Group>
+        </>
+      );
+  }
+  if (b.type === "discount") {
+    const auto = (text: string) => <p className="text-xs text-ink-soft">{text}</p>;
+    switch (which) {
+      case "d_header":
+        return (
+          <Group title={L(ar, "Content", "المحتوى")}>
+            <Field label={L(ar, "Header", "الهيدر")}><Text value={b.header ?? ""} onChange={(header) => set({ header })} /></Field>
+          </Group>
+        );
+      case "d_title":
+        return (
+          <Group title={L(ar, "Content", "المحتوى")}>
+            <Field label={L(ar, "Title", "العنوان")}><Text value={b.title} onChange={(title) => set({ title })} /></Field>
+            {auto(L(ar, "Filled in from the discount when you pick it; Refresh fills it in again.", "بيتكتب من الخصم لما تختاريه؛ «تحديث» بيكتبه تاني."))}
+          </Group>
+        );
+      case "d_description":
+        return (
+          <Group title={L(ar, "Content", "المحتوى")}>
+            <Field label={L(ar, "Description", "الوصف")}><Area value={b.text} onChange={(text) => set({ text })} rows={3} /></Field>
+          </Group>
+        );
+      case "d_button":
+        return (
+          <>
+            <Group title={L(ar, "Content", "المحتوى")}>
+              <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.buttonText} onChange={(buttonText) => set({ buttonText })} /></Field>
+              <Field label={L(ar, "After applying, open", "بعد التطبيق افتحي")}><Text value={b.redirect ?? "/"} onChange={(redirect) => set({ redirect })} placeholder="/" dir="ltr" /></Field>
+              {auto(L(ar, "The button saves the code for checkout, then opens this page of the store (/ is the home page, e.g. /collections/sale).", "الزرار بيحفظ الكود لصفحة الدفع، وبعدين يفتح الصفحة دي من المتجر (/ هي الرئيسية، مثلاً /collections/sale)."))}
+            </Group>
+            <Group title={L(ar, "Style", "الشكل")}>
+              <ColorRow label={L(ar, "Button color", "لون الزرار")} value={b.buttonBg ?? b.accent ?? "#111111"} onChange={(buttonBg) => set({ buttonBg })} />
+              <ColorRow label={L(ar, "Label color", "لون النص")} value={b.buttonColor ?? "#ffffff"} onChange={(buttonColor) => set({ buttonColor })} />
+              <ShapePicker value={b.buttonShape ?? "rounded"} onChange={(buttonShape) => set({ buttonShape })} ar={ar} />
+            </Group>
+          </>
+        );
+      case "d_requirements":
+        return (
+          <Group title={L(ar, "Content", "المحتوى")}>
+            <Field label={L(ar, "Requirements", "الشروط")}><Area value={b.requirements ?? ""} onChange={(requirements) => set({ requirements })} rows={3} /></Field>
+            {auto(L(ar, "Filled in from the discount (minimum purchase, end date…).", "بتتكتب من الخصم (أقل مبلغ، تاريخ الانتهاء…)."))}
+          </Group>
+        );
+    }
+  }
+  return null;
 }

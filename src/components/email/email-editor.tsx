@@ -4,8 +4,12 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { useRouter } from "next/navigation";
 import { IcChevron, IcCopy, IcDesktop, IcEye, IcEyeOff, IcMobile, IcRedo, IcSearch, IcTrash, IcUndo, IcX } from "@/components/icons";
 import {
-  BLOCK_LABELS,
   SAMPLE_CONTEXT,
+  applyBranding,
+  blockLabel,
+  catalogRefs,
+  dynamicKeys,
+  type CatalogStatus,
   SECTION_GROUPS,
   blockHtml,
   fillDynamicProducts,
@@ -21,7 +25,9 @@ import {
 import { useSegments } from "@/lib/email-store";
 import {
   audienceCountAction,
+  catalogStatusAction,
   dynamicProductsAction,
+  getBrandAction,
   getSenderAction,
   openDraftAction,
   saveCampaignDraftAction,
@@ -77,7 +83,11 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [segmentId, setSegmentId] = useState<string | null>(null);
   const [sender, setSender] = useState<SenderView | null>(null);
-  const [dynamic, setDynamic] = useState<EmailProduct[]>([]);
+  const [dynamic, setDynamic] = useState<Record<string, EmailProduct[]>>({});
+  // What the store says now about the products and discounts this email uses (for its errors and warnings).
+  const [catalog, setCatalog] = useState<CatalogStatus | null>(null);
+  // A section that was just added and opens its picker straight away (collection, express checkout).
+  const [justAdded, setJustAdded] = useState<string | null>(null);
   const [testOpen, setTestOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -203,7 +213,6 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
 
   useEffect(() => {
     getSenderAction().then((r) => r.ok && setSender(r.data));
-    dynamicProductsAction().then((r) => r.ok && setDynamic(r.data));
   }, []);
 
   // ---- section operations ----
@@ -224,6 +233,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
       return [...bs.slice(0, i), blk, ...bs.slice(i)];
     });
     setSelected(blk.id);
+    setJustAdded(kind === "express" || kind === "collection" ? blk.id : null);
     setMenuAt(null);
     setToast(L(ar, "Section added.", "اتضاف السكشن."));
   };
@@ -263,13 +273,37 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
   const changeBlock = (b: EmailBlock) => setBlocks((bs) => bs.map((x) => (x.id === b.id ? b : x)));
 
   const sel = blocks.find((b) => b.id === selected) ?? null;
+
+  // The lists "Dynamic" sections show, fetched again when a section's rule changes.
+  const dynKeys = dynamicKeys(tpl).join("|");
+  useEffect(() => {
+    const keys = dynKeys ? dynKeys.split("|") : [];
+    if (!keys.length) return;
+    dynamicProductsAction(keys).then((r) => r.ok && setDynamic((d) => ({ ...d, ...r.data })));
+  }, [dynKeys]);
+  const refs = catalogRefs(tpl);
+  const refsKey = `${refs.products.join(",")}|${refs.discounts.join(",")}`;
+  useEffect(() => {
+    if (refsKey === "|") return setCatalog({ products: {}, discounts: {} });
+    const t = setTimeout(() => {
+      const [p, d] = refsKey.split("|");
+      catalogStatusAction({ products: p ? p.split(",") : [], discounts: d ? d.split(",") : [] }).then((r) => r.ok && setCatalog(r.data));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [refsKey]);
+  async function applyBrand() {
+    const r = await getBrandAction();
+    if (!r.ok) return setToast(errText(r.error, ar));
+    update((t) => applyBranding(t, r.data));
+    setToast(L(ar, "Branding applied.", "اتطبّق البراند."));
+  }
   const [shop, setShop] = useState<Record<string, string>>({});
   useEffect(() => {
     shopInfoAction().then((r) => r.ok && setShop(r.data));
   }, []);
   const ctx = useMemo(() => ({ ...SAMPLE_CONTEXT, ...shop, shop_name: shop.shop_name || sender?.fromName || SAMPLE_CONTEXT.shop_name, __edit: "1" }), [sender, shop]);
   const shown = useMemo(() => fillDynamicProducts(tpl, dynamic), [tpl, dynamic]);
-  const issues = useMemo(() => validateEmail(shown, { segmentId, subject: tpl.subject }), [shown, segmentId, tpl.subject]);
+  const issues = useMemo(() => validateEmail(shown, { segmentId, subject: tpl.subject, catalog }), [shown, segmentId, tpl.subject, catalog]);
   const issuesOf = (id: string) => [...issues.errors, ...issues.warnings].filter((x) => x.blockId === id);
   const goToIssue = (x: EmailIssue) => {
     if (x.blockId) {
@@ -362,6 +396,8 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                 <MenuItem onClick={() => { setMoreOpen(false); void persist(); }}>{L(ar, "Save now", "احفظ دلوقتي")}</MenuItem>
                 <MenuItem onClick={() => { setMoreOpen(false); nameRef.current?.select(); }}>{L(ar, "Rename", "تغيير الاسم")}</MenuItem>
                 <MenuItem onClick={() => { setMoreOpen(false); setSelected(null); }}>{L(ar, "Email colors", "ألوان الإيميل")}</MenuItem>
+                <MenuItem onClick={() => { setMoreOpen(false); void applyBrand(); }}>{L(ar, "Apply template branding", "تطبيق البراند على الإيميل")}</MenuItem>
+                <MenuItem onClick={() => { setMoreOpen(false); window.open("/email/brand", "_blank"); }}>{L(ar, "Brand settings", "إعدادات البراند")}</MenuItem>
                 <MenuItem onClick={() => { setMoreOpen(false); void back(); }}>{L(ar, "Back to templates", "الرجوع للقوالب")}</MenuItem>
               </Popover>
             )}
@@ -396,7 +432,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
         {/* ---- settings panel ---- */}
         <aside className="shrink-0 overflow-hidden rounded-2xl border border-line bg-surface lg:sticky lg:top-[4.25rem] lg:max-h-[calc(100vh-6rem)] lg:w-[340px] lg:overflow-y-auto">
           {sel ? (
-            <SectionSettings key={sel.id} block={sel} onChange={changeBlock} onClose={() => setSelected(null)} ar={ar} />
+            <SectionSettings key={sel.id} block={sel} onChange={changeBlock} onClose={() => setSelected(null)} ar={ar} autoPick={justAdded === sel.id} onPicked={() => setJustAdded(null)} />
           ) : (
             <EmailColors theme={tpl.theme} onChange={(theme) => update((t) => ({ ...t, theme }))} ar={ar} />
           )}
@@ -475,7 +511,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
               {shown.blocks.map((b, i) => {
                 const isSel = selected === b.id;
                 const isHover = hover === b.id && !dragId;
-                const label = ar ? BLOCK_LABELS[b.type].ar : BLOCK_LABELS[b.type].en;
+                const label = blockLabel(b, ar);
                 // The header is fixed in place like Shopify's: it can only be hidden, not moved, copied or deleted.
                 const isHeader = b.type === "logo";
                 // The footer is fixed too, and can't even be hidden: it carries the unsubscribe link.

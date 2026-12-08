@@ -16,7 +16,7 @@ import {
   type StarterCategory,
 } from "@/lib/email";
 import { useTemplates } from "@/lib/email-store";
-import { listCampaignsAction, saveTemplateAction, type CampaignView } from "./actions";
+import { createTemplateAction, listCampaignsAction, type CampaignView } from "./actions";
 
 /**
  * Email → Templates, laid out like Shopify Messaging's template library:
@@ -63,7 +63,7 @@ export function TemplatesGallery({ ar }: { ar: boolean }) {
     const id = uuid();
     const t: EmailTemplate = { ...structuredClone(from), id, name, updatedAt: Date.now() };
     // Saved before the editor opens it, so the editor finds it.
-    const r = await saveTemplateAction(t);
+    const r = await createTemplateAction(t);
     setBusy(false);
     if (!r.ok) return setError(r.error);
     setTemplates((prev) => [r.data, ...prev]);
