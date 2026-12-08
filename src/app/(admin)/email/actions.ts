@@ -37,6 +37,23 @@ import {
   type CampaignStats,
 } from "@/lib/email-campaigns";
 import { writeAudit } from "@/lib/audit";
+import {
+  checkSesDomain,
+  cleanDomain,
+  isSesAvailable,
+  onDomain,
+  readTransportSettings,
+  saveTransportSettings,
+  senderChecklist,
+  sesAccount,
+  sesAllowance,
+  setupSesDomain,
+  openTransport,
+  type ChecklistItem,
+  type DomainStatus,
+  type SesAccount,
+  type TransportSettings,
+} from "@/lib/email-transport";
 
 /**
  * The Email page's server side: templates, saved audiences and campaigns in
@@ -210,6 +227,8 @@ export type CampaignView = {
   sentAt: string | null;
   createdAt: string;
   lastError: string | null;
+  /** A new domain's daily warm-up limit was reached: sending carries on at this time. */
+  pausedUntil: string | null;
   stats: CampaignStats;
 };
 
@@ -248,6 +267,7 @@ export async function listCampaignsAction(): Promise<R<{ campaigns: CampaignView
           sentAt: (r.sent_at as string) ?? null,
           createdAt: String(r.created_at),
           lastError: (r.last_error as string) ?? null,
+          pausedUntil: (r.paused_until as string) ?? null,
           stats: stats[String(r.id)],
         })),
       },
@@ -492,7 +512,9 @@ export async function sendCampaignAction(input: CampaignInput, at: string | null
   try {
     const blocked = sendBlocker();
     if (blocked) return { ok: false, error: blocked };
-    if (!(await readSmtp("store"))) return { ok: false, error: "smtp_not_configured" };
+    const transport = await openTransport();
+    if (!transport) return { ok: false, error: "smtp_not_configured" };
+    transport.close();
     const tpl = await snapshot(input.templateId);
     const problem = await checkReady(input, tpl);
     if (problem) return { ok: false, error: problem };
@@ -569,9 +591,14 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
   // Only the store's own mailbox (Sender tab), only to the addresses typed.
   const blocked = sendBlocker();
   if (blocked) return { ok: false, error: blocked };
-  if (!(await readSmtp("store"))) return { ok: false, error: "smtp_not_configured" };
+  // The same way out as the campaign itself (SES when the store's domain is set up there).
+  const transport = await openTransport();
+  if (!transport) return { ok: false, error: "smtp_not_configured" };
   const tpl = await snapshot(input.templateId);
-  if (!tpl) return { ok: false, error: "choose_template" };
+  if (!tpl) {
+    transport.close();
+    return { ok: false, error: "choose_template" };
+  }
   const [shop, utmDefaults] = await Promise.all([shopInfo(), readUtmDefaults()]);
   const m = renderForRecipient(
     tpl,
@@ -580,9 +607,13 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
     shop,
     utmDefaults,
   );
-  for (const addr of list) {
-    const r = await sendMail({ to: addr, subject: `[Test] ${m.subject}`, html: m.html, text: m.text, fromName: tpl.theme.fromName, source: "store" });
-    if (!r.ok) return { ok: false, error: r.error ?? "send_failed" };
+  try {
+    for (const addr of list) {
+      const r = await transport.send({ to: addr, subject: `[Test] ${m.subject}`, html: m.html, text: m.text, fromName: tpl.theme.fromName });
+      if (!r.ok) return { ok: false, error: r.error ?? "send_failed" };
+    }
+  } finally {
+    transport.close();
   }
   return { ok: true, data: { sent: list.length } };
 }
@@ -614,6 +645,8 @@ export type SenderView = {
   fromEmail: string;
   fromName: string;
   hasPassword: boolean;
+  /** Campaigns go out through Amazon SES (verified domain), from this address. */
+  sesFrom: string | null;
 };
 
 async function smtpRow(): Promise<{ all: Record<string, unknown>; smtp: Record<string, unknown> }> {
@@ -648,10 +681,13 @@ export async function getSenderAction(): Promise<R<SenderView>> {
   // The store's own mailbox only: what marketing email sends with.
   const { smtp } = await smtpRow();
   const cfg = await readSmtp("store");
+  const t = await readTransportSettings();
+  const ses = isSesAvailable() && t.driver === "ses" && !!t.verifiedAt && onDomain(t.fromEmail, t.domain);
   return {
     ok: true,
     data: {
       configured: Boolean(cfg),
+      sesFrom: ses ? t.fromEmail : null,
       host: String(smtp.host ?? ""),
       port: Number(smtp.port ?? 587) || 587,
       user: String(smtp.user ?? ""),
@@ -702,4 +738,77 @@ export async function testSenderAction(to: string): Promise<R> {
     source: "store",
   });
   return r.ok ? { ok: true, data: undefined } : { ok: false, error: r.error ?? "send_failed" };
+}
+
+// ---- Sending provider (Sender tab) --------------------------------------------------
+
+export type TransportView = {
+  /** The platform's SES keys are set on this server. */
+  sesAvailable: boolean;
+  settings: TransportSettings;
+  account: SesAccount | null;
+  domain: DomainStatus | null;
+  checklist: ChecklistItem[];
+  /** What campaigns go out through right now. */
+  active: "smtp" | "ses";
+  warmup: { day: number; cap: number | null; sentToday: number } | null;
+};
+
+async function transportView(domain: DomainStatus | null): Promise<TransportView> {
+  const settings = await readTransportSettings();
+  const sesAvailable = isSesAvailable();
+  const [account, checklist, shop] = await Promise.all([sesAvailable ? sesAccount() : null, senderChecklist(domain), shopInfo()]);
+  const live = sesAvailable && settings.driver === "ses" && !!settings.verifiedAt && onDomain(settings.fromEmail, settings.domain);
+  const w = live ? await sesAllowance(settings, shop.shop_timezone || "UTC") : null;
+  return { sesAvailable, settings, account, domain, checklist, active: live ? "ses" : "smtp", warmup: w ? { day: w.day, cap: w.cap, sentToday: w.sentToday } : null };
+}
+
+export async function getTransportAction(): Promise<R<TransportView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    const t = await readTransportSettings();
+    const status = t.domain && isSesAvailable() ? await checkSesDomain() : null;
+    return { ok: true, data: await transportView(status?.ok ? status.status : null) };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+/** The store's sending domain: create the identity in SES and return the DNS records. */
+export async function setupDomainAction(domain: string): Promise<R<TransportView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  if (!cleanDomain(domain)) return { ok: false, error: "bad_domain" };
+  const r = await setupSesDomain(domain);
+  if (!r.ok) return r;
+  await writeAudit({ action: "email.domain_setup", subject: r.settings.domain, summary: `Sending domain ${r.settings.domain} added to Amazon SES` }).catch(() => {});
+  return { ok: true, data: await transportView(r.status) };
+}
+
+/** "Check": ask SES again whether the records are in place. */
+export async function checkDomainAction(): Promise<R<TransportView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const r = await checkSesDomain();
+  if (!r.ok) return r;
+  return { ok: true, data: await transportView(r.status) };
+}
+
+/** Which provider campaigns use, and the From address on the domain. */
+export async function saveTransportAction(input: { driver: "smtp" | "ses"; fromEmail: string }): Promise<R<TransportView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const t = await readTransportSettings();
+  const fromEmail = String(input.fromEmail ?? "").trim().toLowerCase();
+  if (input.driver === "ses") {
+    if (!isSesAvailable()) return { ok: false, error: "ses_not_configured" };
+    if (!t.domain) return { ok: false, error: "no_domain" };
+    if (!t.verifiedAt) return { ok: false, error: "domain_not_verified" };
+    if (!isEmail(fromEmail) || !onDomain(fromEmail, t.domain)) return { ok: false, error: "from_not_on_domain" };
+  }
+  await saveTransportSettings({ driver: input.driver === "ses" ? "ses" : "smtp", fromEmail: fromEmail || t.fromEmail });
+  await writeAudit({ action: "email.transport", subject: input.driver, summary: input.driver === "ses" ? `Campaigns send through Amazon SES from ${fromEmail}` : "Campaigns send through the store mailbox" }).catch(() => {});
+  const st = isSesAvailable() && t.domain ? await checkSesDomain() : null;
+  return { ok: true, data: await transportView(st?.ok ? st.status : null) };
 }

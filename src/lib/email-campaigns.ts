@@ -508,6 +508,9 @@ export type CampaignStats = {
   delivered: number;
   failed: number;
   queued: number;
+  /** From SES events (SMTP sends have none). */
+  bounced: number;
+  complained: number;
   opened: number;
   clicked: number;
   unsubscribed: number;
@@ -524,18 +527,20 @@ export async function campaignStats(ids: string[]): Promise<Record<string, Campa
   const sb = getServerSupabase();
   const { data } = await sb
     .from("email_sends")
-    .select("campaign_id,status,phone,opened_at,clicked_at,unsubscribed_at")
+    .select("campaign_id,status,phone,opened_at,clicked_at,unsubscribed_at,bounced_at,complained_at")
     .in("campaign_id", ids)
     .limit(200000);
   const clicks: { campaign: string; phone: string; at: number }[] = [];
-  for (const id of ids) out[id] = { recipients: 0, delivered: 0, failed: 0, queued: 0, opened: 0, clicked: 0, unsubscribed: 0, orders: 0, sales: 0 };
+  for (const id of ids) out[id] = { recipients: 0, delivered: 0, failed: 0, queued: 0, bounced: 0, complained: 0, opened: 0, clicked: 0, unsubscribed: 0, orders: 0, sales: 0 };
   for (const r of (data ?? []) as Row[]) {
     const s = out[String(r.campaign_id)];
     if (!s) continue;
     s.recipients++;
     if (r.status === "sent") s.delivered++;
     else if (r.status === "failed") s.failed++;
-    else if (r.status === "queued") s.queued++;
+    else if (r.status === "queued" || r.status === "sending") s.queued++;
+    if (r.bounced_at) s.bounced++;
+    if (r.complained_at) s.complained++;
     if (r.opened_at || r.clicked_at) s.opened++;
     if (r.clicked_at) {
       s.clicked++;

@@ -2,6 +2,13 @@
 export const ERRORS: Record<string, { ar: string; en: string }> = {
   site_url_missing: { ar: "عنوان المتجر مش متظبط على السيرفر (NEXT_PUBLIC_SITE_URL)، فروابط الإيميل مش هتشتغل.", en: "The store's address isn't set on the server (NEXT_PUBLIC_SITE_URL), so links in the email wouldn't work." },
   link_secret_missing: { ar: "مفتاح توقيع الروابط مش متظبط على السيرفر (EMAIL_LINK_SECRET).", en: "The key that signs email links isn't set on the server (EMAIL_LINK_SECRET)." },
+  ses_not_configured: { ar: "Amazon SES لسه مش متوصّل على السيرفر — الإيميلات بتطلع من بريد المتجر (SMTP).", en: "Amazon SES isn't connected on this server yet — email goes out through the store mailbox (SMTP)." },
+  bad_domain: { ar: "اكتبي دومين صحيح، زي beautybar.com.", en: "Enter a valid domain, like beautybar.com." },
+  no_domain: { ar: "ضيفي دومين الإرسال الأول.", en: "Add your sending domain first." },
+  domain_not_verified: { ar: "الدومين لسه متأكدش — ضيفي سجلات الـ DNS ودوسي «تحقق».", en: "The domain isn't verified yet — add the DNS records and press Check." },
+  from_not_on_domain: { ar: "عنوان المُرسِل لازم يكون على الدومين المتأكد.", en: "The From address must be on the verified domain." },
+  daily_limit_reached: { ar: "وصلنا لحد الإرسال اليومي للدومين الجديد (فترة التسخين) — الحملة هتكمّل لوحدها بكرة.", en: "The new domain's daily warm-up limit was reached — the campaign continues by itself tomorrow." },
+  interrupted: { ar: "الإرسال اتقطع (إعادة تشغيل السيرفر) — مش هيتبعت تاني علشان ميوصلش مرتين.", en: "Sending was cut off (server restart) — not resent, so nobody gets it twice." },
   smtp_not_configured: { ar: "أضيفي بريد الإرسال أولاً من تبويب «المُرسِل».", en: "Set up the sending mailbox first, in the Sender tab." },
   choose_template: { ar: "اختاري قالباً.", en: "Choose a template." },
   subject_required: { ar: "اكتبي موضوع الإيميل.", en: "Add a subject." },

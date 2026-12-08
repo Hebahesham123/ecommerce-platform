@@ -14,6 +14,7 @@ import {
   SendEmailCommand,
 } from "@aws-sdk/client-sesv2";
 import { readSmtp } from "@/lib/mailer";
+import { sesMock } from "@/lib/email-ses-mock";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { DEFAULT_TIMEZONE, epochToWall, wallTimeToEpoch } from "@/lib/email";
 
@@ -128,7 +129,7 @@ export function sesEnv(): SesEnv | null {
   const region = str(process.env.SES_REGION);
   const accessKeyId = str(process.env.SES_ACCESS_KEY_ID);
   const secretAccessKey = str(process.env.SES_SECRET_ACCESS_KEY);
-  if (!region || !accessKeyId || !secretAccessKey) return testClient ? { region: region || "eu-central-1", accessKeyId: "test", secretAccessKey: "test", configurationSet: str(process.env.SES_CONFIGURATION_SET) } : null;
+  if (!region || !accessKeyId || !secretAccessKey) return testClient || mockWanted() ? { region: region || "eu-central-1", accessKeyId: "test", secretAccessKey: "test", configurationSet: str(process.env.SES_CONFIGURATION_SET) } : null;
   return { region, accessKeyId, secretAccessKey, configurationSet: str(process.env.SES_CONFIGURATION_SET) };
 }
 
@@ -145,8 +146,17 @@ export function setSesClientForTesting(fake: SesLike | null): void {
   accountCache = null;
 }
 
+/** SES_MOCK=1 outside production: the simulator stand-in (lib/email-ses-mock). */
+function mockWanted(): boolean {
+  return process.env.SES_MOCK === "1" && process.env.NODE_ENV !== "production";
+}
+
 function ses(): SesLike | null {
   if (testClient) return testClient;
+  if (mockWanted()) {
+    testClient = sesMock();
+    return testClient;
+  }
   const env = sesEnv();
   if (!env) return null;
   const key = `${env.region}|${env.accessKeyId}`;
@@ -280,7 +290,6 @@ function fromHeader(name: string, address: string): string | { name: string; add
 function formatFrom(name: string, address: string): string {
   const n = String(name ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 80);
   if (!n) return address;
-  // eslint-disable-next-line no-control-regex
   if (/[^\x00-\x7f]/.test(n)) return `=?UTF-8?B?${Buffer.from(n, "utf8").toString("base64")}?= <${address}>`;
   return `"${n.replace(/(["\\])/g, "\\$1")}" <${address}>`;
 }

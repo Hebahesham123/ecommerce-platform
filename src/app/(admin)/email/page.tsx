@@ -27,6 +27,7 @@ import {
 } from "@/lib/segments";
 import { useTemplates, useSegments } from "@/lib/email-store";
 import { TemplatesGallery } from "./templates-gallery";
+import { SendingDomainCard } from "./sending-domain";
 import { errText } from "./email-errors";
 import { listEmailAudience } from "./audience-actions";
 import {
@@ -116,8 +117,8 @@ function EmailInner() {
           <StatTile
             icon={IcSend}
             label={ar ? "بريد الإرسال" : "Sending from"}
-            value={sender?.configured ? sender.fromEmail || sender.user : ar ? "غير متصل" : "Not connected"}
-            accent={sender?.configured ? "emerald" : "amber"}
+            value={sender?.sesFrom ? sender.sesFrom : sender?.configured ? sender.fromEmail || sender.user : ar ? "غير متصل" : "Not connected"}
+            accent={sender?.sesFrom || sender?.configured ? "emerald" : "amber"}
           />
         </KpiRow>
       </div>
@@ -143,10 +144,11 @@ function EmailInner() {
           <UnsubscribedCard ar={ar} />
         </>
       )}
-      {tab === "campaigns" && <CampaignsTab ar={ar} senderReady={Boolean(sender?.configured)} />}
+      {tab === "campaigns" && <CampaignsTab ar={ar} senderReady={Boolean(sender?.configured || sender?.sesFrom)} />}
       {tab === "sender" && (
         <>
           <SenderTab ar={ar} sender={sender} onSaved={loadSender} />
+          <SendingDomainCard ar={ar} onChanged={loadSender} />
           <UtmDefaultsCard ar={ar} />
         </>
       )}
@@ -629,7 +631,13 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
                                 ? new Date(c.sentAt).toLocaleDateString(ar ? "ar-EG" : "en-GB", { dateStyle: "medium" })
                                 : ""}
                         </div>
-                        {c.lastError && (c.status === "failed" || c.status === "sending") && (
+                        {c.status === "sending" && c.pausedUntil && Date.parse(c.pausedUntil) > Date.now() ? (
+                          <div className="max-w-[14rem] text-[11px] text-amber-700" title={errText("daily_limit_reached", ar)}>
+                            {ar ? "بيكمّل " : "Continues "}
+                            {new Date(c.pausedUntil).toLocaleString(ar ? "ar-EG" : "en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}
+                            {ar ? " (التسخين)" : " (warm-up)"}
+                          </div>
+                        ) : c.lastError && (c.status === "failed" || c.status === "sending") && (
                           <div className="max-w-[14rem] truncate text-[11px] text-rose-600" title={c.lastError}>{errText(c.lastError, ar)}</div>
                         )}
                       </td>
@@ -637,6 +645,11 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
                       <td className="td text-end text-ink">
                         {num(s.delivered, lang)}
                         {s.failed > 0 && <span className="ms-1 text-[11px] text-rose-600">({num(s.failed, lang)} {ar ? "فشل" : "failed"})</span>}
+                        {(s.bounced > 0 || s.complained > 0) && (
+                          <div className="text-[11px] text-ink-soft">
+                            {num(s.bounced, lang)} {ar ? "ارتد" : "bounced"} · {num(s.complained, lang)} {ar ? "شكوى" : s.complained === 1 ? "complaint" : "complaints"}
+                          </div>
+                        )}
                       </td>
                       <td className="td text-end">{pct(s.opened, s.delivered)}</td>
                       <td className="td text-end">{pct(s.clicked, s.delivered)}</td>
