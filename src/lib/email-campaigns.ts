@@ -64,6 +64,9 @@ export async function shopInfo(): Promise<Record<string, string>> {
 
 const money = (n: number) => `${Math.round(n).toLocaleString("en-US")} EGP`;
 
+/** The "To" choice that means every subscriber. */
+export const ALL_SUBSCRIBERS = "all";
+
 /** Who a campaign would reach right now — the same rule the send uses. */
 export async function recipientsFor(segmentId: string | null): Promise<
   { ok: true; data: { email: string; phone: string; name: string; orders: number; spent: number }[]; audience: number; suppressed: number }
@@ -72,7 +75,8 @@ export async function recipientsFor(segmentId: string | null): Promise<
   const aud = await loadEmailAudience();
   if (!aud.ok) return aud;
   let people = aud.data;
-  if (segmentId) {
+  // "all" = every subscriber, chosen on purpose (no segment chosen yet is null).
+  if (segmentId && segmentId !== ALL_SUBSCRIBERS) {
     const { data } = await getServerSupabase().from("email_segments").select("match,rules").eq("id", segmentId).maybeSingle();
     if (!data) return { ok: false, error: "segment_not_found" };
     people = filterAudience(people, { match: (data.match as Segment["match"]) ?? "all", rules: (data.rules as Segment["rules"]) ?? [] });
@@ -246,6 +250,7 @@ async function runOnce(): Promise<void> {
           );
           const unsub = unsubscribeUrl(String(s.token));
           const res = await mailer.send({
+            fromName: template.theme?.fromName,
             to: String(s.email),
             subject: msg.subject,
             html: msg.html,

@@ -60,6 +60,12 @@ export async function isMailerReady(): Promise<boolean> {
   return (await readSmtp()) != null;
 }
 
+/** "Name <address>" as an address object, so a name with quotes or commas can't break the header. */
+function fromHeader(name: string, address: string): string | { name: string; address: string } {
+  const n = String(name ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 80);
+  return n ? { name: n, address } : address;
+}
+
 export async function sendMail(opts: {
   to: string;
   subject: string;
@@ -67,6 +73,8 @@ export async function sendMail(opts: {
   text?: string;
   replyTo?: string;
   headers?: Record<string, string>;
+  /** Overrides the mailbox's sender name for this email (the editor's "From" name). */
+  fromName?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   const cfg = await readSmtp();
   if (!cfg) return { ok: false, error: "smtp_not_configured" };
@@ -77,9 +85,8 @@ export async function sendMail(opts: {
       secure: cfg.secure, // 465 = implicit TLS; 587 = STARTTLS (upgraded automatically)
       auth: { user: cfg.user, pass: cfg.pass },
     });
-    const from = cfg.fromName ? `${cfg.fromName} <${cfg.fromEmail}>` : cfg.fromEmail;
     await transport.sendMail({
-      from,
+      from: fromHeader(opts.fromName || cfg.fromName, cfg.fromEmail),
       to: opts.to,
       subject: opts.subject,
       html: opts.html,
@@ -98,7 +105,7 @@ export async function sendMail(opts: {
  * recipient is slow and is what providers flag. Null when no mailbox is set.
  */
 export async function bulkSender(): Promise<{
-  send: (m: { to: string; subject: string; html: string; text?: string; headers?: Record<string, string> }) => Promise<{ ok: boolean; error?: string }>;
+  send: (m: { to: string; subject: string; html: string; text?: string; headers?: Record<string, string>; fromName?: string }) => Promise<{ ok: boolean; error?: string }>;
   close: () => void;
   from: string;
   replyTo: string | null;
@@ -120,7 +127,7 @@ export async function bulkSender(): Promise<{
     close: () => transport.close(),
     send: async (m) => {
       try {
-        await transport.sendMail({ from, to: m.to, subject: m.subject, html: m.html, text: m.text, headers: m.headers });
+        await transport.sendMail({ from: m.fromName ? fromHeader(m.fromName, cfg.fromEmail) : from, to: m.to, subject: m.subject, html: m.html, text: m.text, headers: m.headers });
         return { ok: true };
       } catch (e) {
         return { ok: false, error: (e as Error).message };

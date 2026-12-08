@@ -5,6 +5,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import {
   starterTemplates,
   fillDynamicProducts,
+  validateEmail,
   DEFAULT_THEME,
   SAMPLE_CONTEXT,
   SEEDED_STARTERS,
@@ -301,15 +302,13 @@ async function snapshot(templateId: string | null): Promise<EmailTemplate | null
   return fillDynamicProducts(t, await newestEmailProducts());
 }
 
+/** The same rules the editor shows (validateEmail), plus the discount code typed at review. */
 function checkReady(input: CampaignInput, tpl: EmailTemplate | null): string | null {
   if (!tpl) return "choose_template";
-  if (!(input.subject || tpl.subject).trim()) return "subject_required";
+  const { errors } = validateEmail(tpl, { segmentId: input.segmentId, subject: input.subject || tpl.subject });
+  if (errors.length) return errors[0].code;
   const usesCode = JSON.stringify(tpl.blocks).includes("{{discount_code}}") || (input.subject || tpl.subject).includes("{{discount_code}}");
   if (usesCode && !input.discountCode.trim()) return "discount_code_required";
-  const hasUnsub = tpl.blocks.some((b) => b.type === "footer") || JSON.stringify(tpl.blocks).includes("{{unsubscribe_url}}");
-  if (!hasUnsub) return "unsubscribe_link_required";
-  if (tpl.blocks.some((b) => b.type === "products" && !b.hidden && b.items.length === 0)) return "add_products";
-  if (tpl.blocks.some((b) => b.type === "collection" && !b.hidden && !b.handle && !/^https?:\/\/[^/]+\/./.test(b.href))) return "choose_collection";
   return null;
 }
 
@@ -445,10 +444,13 @@ export async function audienceCountAction(segmentId: string | null): Promise<R<{
 }
 
 /** A real email of the campaign (or a template) to one address, with sample customer values. */
-export async function sendTestAction(input: CampaignInput, to: string): Promise<R> {
+/** `to` may hold up to 5 addresses, separated by commas, spaces or new lines. */
+export async function sendTestAction(input: CampaignInput, to: string): Promise<R<{ sent: number }>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
-  if (!isEmail(to)) return { ok: false, error: "bad_email" };
+  const list = [...new Set(String(to ?? "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+  if (!list.length || list.some((x) => !isEmail(x))) return { ok: false, error: "bad_email" };
+  if (list.length > 5) return { ok: false, error: "test_too_many" };
   const tpl = await snapshot(input.templateId);
   if (!tpl) return { ok: false, error: "choose_template" };
   const shop = await shopInfo();
@@ -458,8 +460,11 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
     { token: "test", merge: { first_name: SAMPLE_CONTEXT.first_name, name: SAMPLE_CONTEXT.name, order_count: SAMPLE_CONTEXT.order_count, total_spent: SAMPLE_CONTEXT.total_spent } },
     shop,
   );
-  const r = await sendMail({ to: to.trim(), subject: `[Test] ${m.subject}`, html: m.html, text: m.text });
-  return r.ok ? { ok: true, data: undefined } : { ok: false, error: r.error ?? "send_failed" };
+  for (const addr of list) {
+    const r = await sendMail({ to: addr, subject: `[Test] ${m.subject}`, html: m.html, text: m.text, fromName: tpl.theme.fromName });
+    if (!r.ok) return { ok: false, error: r.error ?? "send_failed" };
+  }
+  return { ok: true, data: { sent: list.length } };
 }
 
 export async function suppressionsAction(): Promise<R<{ email: string; reason: string; at: string }[]>> {
