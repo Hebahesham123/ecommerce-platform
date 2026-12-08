@@ -402,7 +402,7 @@ async function checkReady(input: CampaignInput, tpl: EmailTemplate | null): Prom
   if (!tpl) return "choose_template";
   const refs = catalogRefs(tpl);
   const catalog = await catalogStatus(refs.products, refs.discounts);
-  const { errors } = validateEmail(tpl, { segmentId: input.segmentId, subject: input.subject || tpl.subject, catalog });
+  const { errors } = validateEmail(tpl, { segmentId: input.segmentId, subject: input.subject || tpl.subject, catalog, strict: true });
   if (errors.length) return errors[0].code;
   const usesCode = JSON.stringify(tpl.blocks).includes("{{discount_code}}") || (input.subject || tpl.subject).includes("{{discount_code}}");
   if (usesCode && !input.discountCode.trim()) return "discount_code_required";

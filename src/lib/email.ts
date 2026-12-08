@@ -943,7 +943,7 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
       // Express checkout: the button puts the product in the cart and opens checkout.
       const buttonHref = (p: EmailProduct | null) => (b.express && p?.variantId ? checkoutHref(base, p.variantId) : p?.href || "#");
       const btnOpts = { radius: b.buttonRadius, shape: b.buttonShape, outline: b.buttonOutline, width: buttonWidthOf(b.buttonWidth, b.buttonFull ?? (b.express ? true : undefined)), size: b.buttonSize };
-      const cell = (p: EmailProduct | null) => {
+      const cell = (p: EmailProduct | null, cw = w) => {
         const title = p ? p.title : "Product title";
         const price = p ? p.price : "0.00 EGP";
         const was = b.showCompare !== false && p?.compareAt ? p.compareAt : "";
@@ -951,7 +951,7 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
         const fit = b.imageSquare ? "aspect-ratio:1/1;object-fit:cover;" : "height:auto;";
         const out = shaper(p?.image ?? "", b.imageSquare ? "square" : undefined, theme.width / cols);
         const img = !show.image ? "" : p?.image ? `<img src="${esc(out.src)}"${out.attr} alt="" style="display:block;width:100%;max-width:100%;${fit}border:0;${r}">` : PLACEHOLDER("&nbsp;", 70);
-        return `<td valign="top" width="${w}%" style="padding:${gap}px">
+        return `<td valign="top" width="${cw}%" style="padding:${gap}px">
 <a href="${esc(p?.href || "#")}" style="text-decoration:none;color:${color};display:block;text-align:${align}">${img}
 ${show.title ? `<div style="font-family:${fontCss(b.titleFont, f)};font-size:${b.titleSize ?? 18}px;${b.titleBold ? "font-weight:700;" : ""}margin-top:12px;color:${col(b.titleColor, color)}">${esc(title)}</div>` : ""}
 ${show.price ? `<div style="font-family:${fontCss(b.priceFont, f)};font-size:${b.priceSize ?? 16}px;margin-top:4px;color:${col(b.priceColor, color)}">${was ? `<span style="text-decoration:line-through;color:${col(b.compareColor, color)};margin-inline-end:6px">${esc(was)}</span>` : ""}${esc(price)}</div>` : ""}
@@ -961,8 +961,7 @@ ${b.showDescription && p?.description ? `<div style="font-family:${f};font-size:
       const rows: string[] = [];
       for (let i = 0; i < list.length; i += cols) {
         const slice = list.slice(i, i + cols);
-        while (slice.length < cols) slice.push(undefined as unknown as null);
-        rows.push(`<tr>${slice.map((p) => (p === undefined ? `<td width="${w}%"></td>` : cell(p))).join("")}</tr>`);
+        rows.push(slice.length < cols ? centredRow(cols, slice.map((p) => cell(p, Math.floor(100 / slice.length)))) : `<tr>${slice.map((p) => cell(p)).join("")}</tr>`);
       }
       const head = b.heading ? `<div style="font-family:${f};font-size:20px;font-weight:700;color:${color};padding:0 ${gap}px 6px;text-align:${align}">${esc(m(b.heading))}</div>` : "";
       return `${head}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed">${rows.join("")}</table>`;
@@ -1029,18 +1028,18 @@ ${icons ? `<td valign="top" width="45%" style="text-align:right">${icons}</td>` 
         const w = Math.floor(100 / cols);
         const gap = b.spacing === false ? 0 : 8;
         const list: (EmailCollection | null)[] = b.collections.length ? b.collections : Array.from({ length: cols }, () => null);
-        const card = (x: EmailCollection | null) => {
+        const card = (x: EmailCollection | null, cw = w) => {
           const out = shaper(x?.image ?? "", "square", theme.width / cols);
           const img = b.showImage === false ? "" : x?.image ? `<img src="${esc(out.src)}"${out.attr} alt="" style="display:block;width:100%;max-width:100%;aspect-ratio:1/1;object-fit:cover;border:0">` : PLACEHOLDER("&nbsp;", 60);
           const href = x?.href || "#";
-          return `<td valign="top" width="${w}%" style="padding:${gap}px;text-align:${b.align}"><a href="${esc(href)}" style="display:block;text-decoration:none;color:${c}">${img}
+          return `<td valign="top" width="${cw}%" style="padding:${gap}px;text-align:${b.align}"><a href="${esc(href)}" style="display:block;text-decoration:none;color:${c}">${img}
 ${b.showTitle !== false ? `<div style="font-family:${fontCss(b.titleFont, f)};font-size:${b.titleSize ?? 18}px;font-weight:700;margin-top:10px;color:${c}">${esc(x ? x.title : "Collection title")}</div>` : ""}</a>
 ${b.showButton !== false && b.buttonText ? `<div style="margin-top:10px">${btnHtml(m(b.buttonText), href, col(b.buttonBg, "#111111"), col(b.buttonColor, "#ffffff"), f, { shape: b.buttonShape ?? "square", size: 14 })}</div>` : ""}</td>`;
         };
         const rows: string[] = [];
         for (let i = 0; i < list.length; i += cols) {
           const slice = list.slice(i, i + cols);
-          rows.push(`<tr>${slice.map(card).join("")}${`<td width="${w}%"></td>`.repeat(cols - slice.length)}</tr>`);
+          rows.push(slice.length < cols ? centredRow(cols, slice.map((x) => card(x, Math.floor(100 / slice.length)))) : `<tr>${slice.map((x) => card(x)).join("")}</tr>`);
         }
         const head = b.title ? `<div style="font-family:${fontCss(b.titleFont, f)};font-size:24px;font-weight:700;color:${c};text-align:${b.align};padding:0 ${gap}px 8px">${esc(m(b.title))}</div>` : "";
         return `${head}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed">${rows.join("")}</table>`;
@@ -1129,7 +1128,15 @@ ${it.showButton !== false && label ? `<div style="margin-top:12px">${btnHtml(edi
   }
 }
 
-/** One section as the <tr> of the email's content table. */
+/**
+ * A grid's last row when it has fewer cards than columns: the cards keep their
+ * column width and sit in the middle, the way storefront grids do.
+ */
+function centredRow(cols: number, cells: string[]): string {
+  const width = Math.round((cells.length * 100) / cols);
+  return `<tr><td colspan="${cols}" align="center" style="padding:0"><table role="presentation" width="${width}%" align="center" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed;margin:0 auto"><tr>${cells.join("")}</tr></table></td></tr>`;
+}
+
 // ---- Validation --------------------------------------------------------------
 /**
  * What stops an email from being sent (errors) or should be looked at first
@@ -1161,7 +1168,11 @@ export function catalogRefs(t: EmailTemplate): { products: string[]; discounts: 
   return { products: [...products], discounts: [...discounts] };
 }
 
-export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; subject?: string; catalog?: CatalogStatus | null }): { errors: EmailIssue[]; warnings: EmailIssue[] } {
+/**
+ * `strict` is the check Review and the send actions run: a button with no link
+ * is then an error, not a warning.
+ */
+export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; subject?: string; catalog?: CatalogStatus | null; strict?: boolean }): { errors: EmailIssue[]; warnings: EmailIssue[] } {
   const errors: EmailIssue[] = [];
   const warnings: EmailIssue[] = [];
   if (!o.segmentId) errors.push({ code: "choose_segment", level: "error" });
@@ -1192,7 +1203,7 @@ export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; s
       }
     }
     if (b.type === "giftcard" && !b.productId && noLink(b.href)) errors.push({ code: "choose_gift_card", level: "error", blockId: b.id });
-    if (b.type === "button" && noLink(b.href)) warnings.push({ code: "link_empty", level: "warning", blockId: b.id });
+    if (b.type === "button" && noLink(b.href)) (o.strict ? errors : warnings).push({ code: o.strict ? "button_link_required" : "link_empty", level: o.strict ? "error" : "warning", blockId: b.id });
   }
   return { errors, warnings };
 }

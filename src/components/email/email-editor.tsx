@@ -317,7 +317,35 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
     () => ({ ...SAMPLE_CONTEXT, ...shop, shop_name: shop.shop_name || sender?.fromName || SAMPLE_CONTEXT.shop_name, __edit: "1", __mobile: device === "mobile" ? "1" : "", __dir: dir }),
     [sender, shop, device, dir],
   );
-  const issues = useMemo(() => validateEmail(shown, { segmentId, subject: tpl.subject, catalog }), [shown, segmentId, tpl.subject, catalog]);
+  // Strict from the first Review click on: the banner then shows what Review needs.
+  // Recomputed from the shown template, so Undo and Redo re-validate too.
+  const [strict, setStrict] = useState(false);
+  const issues = useMemo(() => validateEmail(shown, { segmentId, subject: tpl.subject, catalog, strict }), [shown, segmentId, tpl.subject, catalog, strict]);
+  /** The banner's lines: identical errors once, with a count. */
+  const issueGroups = useMemo(() => {
+    const m = new Map<string, EmailIssue[]>();
+    for (const x of issues.errors) m.set(x.code, [...(m.get(x.code) ?? []), x]);
+    return [...m.entries()].map(([code, list]) => ({ code, list }));
+  }, [issues.errors]);
+  const cycle = useRef<Record<string, number>>({});
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const [bannerFlash, setBannerFlash] = useState(0);
+  function review() {
+    const strictErrors = validateEmail(shown, { segmentId, subject: tpl.subject, catalog, strict: true }).errors;
+    setStrict(true);
+    if (strictErrors.length === 0) {
+      setReviewOpen(true);
+      return;
+    }
+    setBannerFlash((n) => n + 1);
+    requestAnimationFrame(() => bannerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+  /** First click goes to the first section with this error, the next click to the next one. */
+  function goToGroup(code: string, list: EmailIssue[]) {
+    const k = cycle.current[code] ?? 0;
+    cycle.current[code] = (k + 1) % list.length;
+    goToIssue(list[k % list.length]);
+  }
   const issuesOf = (id: string) => [...issues.errors, ...issues.warnings].filter((x) => x.blockId === id);
   const goToIssue = (x: EmailIssue) => {
     if (x.blockId) {
@@ -418,7 +446,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
           <button onClick={() => setTestOpen(true)} className="h-9 rounded-full bg-surface-page px-4 text-sm font-semibold text-ink hover:bg-surface-hover">
             {L(ar, "Send test", "إرسال تجربة")}
           </button>
-          <button onClick={() => setReviewOpen(true)} className="h-9 rounded-full bg-black px-4 text-sm font-semibold text-white hover:bg-black/85">
+          <button onClick={review} className="h-9 rounded-full bg-black px-4 text-sm font-semibold text-white hover:bg-black/85">
             {L(ar, "Review", "مراجعة")}
           </button>
         </div>
@@ -500,7 +528,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
         {/* ---- details + canvas ---- */}
         <main className="relative min-w-0 flex-1 overflow-hidden rounded-2xl border border-line bg-surface" onClick={() => { setSelected(null); setMenuAt(null); }}>
           {issues.errors.length > 0 && (
-            <div className="border-b border-rose-200 bg-rose-50 px-6 py-3" onClick={(e) => e.stopPropagation()} role="alert">
+            <div key={bannerFlash} ref={bannerRef} className={`scroll-mt-4 border-b border-rose-200 bg-rose-50 px-6 py-3 ${bannerFlash ? "animate-[pulse_0.6s_ease-in-out_2]" : ""}`} onClick={(e) => e.stopPropagation()} role="alert">
               <div className="flex items-center gap-2 text-sm font-semibold text-rose-800">
                 <span className="flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-[10px] font-bold text-white">!</span>
                 {L(
@@ -510,9 +538,12 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                 )}
               </div>
               <ul className="mt-1.5 list-disc space-y-0.5 ps-9 text-sm text-rose-800">
-                {issues.errors.map((x, k) => (
-                  <li key={k}>
-                    <button onClick={() => goToIssue(x)} className="text-start underline-offset-2 hover:underline">{errText(x.code, ar)}</button>
+                {issueGroups.map((g) => (
+                  <li key={g.code}>
+                    <button onClick={() => goToGroup(g.code, g.list)} className="text-start underline-offset-2 hover:underline">
+                      {errText(g.code, ar)}
+                      {g.list.length > 1 ? ` (${g.list.length})` : ""}
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -527,6 +558,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
               <div className="px-6 pb-2">
                 <DetailRow label={L(ar, "To", "إلى")}>
                   <SegmentSelect ar={ar} value={segmentId} onChange={(v) => { setSegmentId(v); setStatus("dirty"); }} segments={segments} />
+                  {strict && !segmentId && <p className="pb-1 text-xs font-medium text-rose-600">{errText("choose_segment", ar)}</p>}
                 </DetailRow>
                 <DetailRow label={L(ar, "Subject", "الموضوع")}>
                   <input dir="auto" value={tpl.subject} onChange={(e) => update((t) => ({ ...t, subject: e.target.value }))} className="w-full bg-transparent py-1 text-sm text-ink outline-none" />
