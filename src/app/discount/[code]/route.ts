@@ -20,8 +20,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     code = "";
   }
   const url = new URL(req.url);
-  const dest = storePath(url.searchParams.get("redirect") ?? "/");
-  const res = NextResponse.redirect(new URL(dest, url.origin), 302);
+  const to = new URL(storePath(url.searchParams.get("redirect") ?? "/"), url.origin);
+  // An email's UTM tags ride on this link: hand them on to the store page so the visit is credited.
+  for (const [k, v] of url.searchParams) if (/^utm_[a-z]+$/.test(k) && !to.searchParams.has(k)) to.searchParams.set(k, v);
+  const res = NextResponse.redirect(to, 302);
   if (code && /^[\p{L}\p{N}_\-]+$/u.test(code)) {
     res.cookies.set(DISCOUNT_COOKIE, code, { path: "/", maxAge: 7 * 24 * 3600, sameSite: "lax", httpOnly: false });
   }

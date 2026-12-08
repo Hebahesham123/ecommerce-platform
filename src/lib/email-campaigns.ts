@@ -1,6 +1,6 @@
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { DEFAULT_BRAND, renderEmailHtml, type EmailBrand, type EmailTemplate, type MergeContext } from "@/lib/email";
+import { DEFAULT_BRAND, applyMergeTags, renderEmailHtml, type EmailBrand, type EmailTemplate, type MergeContext } from "@/lib/email";
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";
 import { bulkSender } from "@/lib/mailer";
@@ -195,8 +195,8 @@ export function renderForRecipient(
     preheader: campaign.preheader || template.preheader,
   };
   const raw = renderEmailHtml(t, ctx);
-  const html = trackEmailHtml(raw, send.token, campaign.name || campaign.subject);
-  const subject = t.subject.replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (m, k) => ctx[String(k).toLowerCase()] ?? m).replace(/\s+,/g, ",").trim();
+  const html = trackEmailHtml(raw, send.token, campaign.name || campaign.subject, template.theme?.utm);
+  const subject = applyMergeTags(t.subject, ctx).replace(/\s+,/g, ",").trim();
   return { subject, html, text: htmlToText(html) };
 }
 
