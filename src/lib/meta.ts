@@ -264,12 +264,12 @@ export function pixelBaseCode(pixelId: string, opts: { capi?: boolean } = {}): s
   function id(){return (Date.now().toString(36)+Math.random().toString(36).slice(2,10));}
   var seen={};
   window.bbMeta={
-    track:function(ev,data,eventId){
+    track:function(ev,data,eventId,serverSent){
       try{
         data=data||{};var eid=eventId||id();
         var key=ev+'|'+eid;if(seen[key])return eid;seen[key]=1;
         fbq('track',ev,data,{eventID:eid});
-        if(CAPI&&ev!=='Purchase'){
+        if(CAPI&&ev!=='Purchase'&&!serverSent){
           var body=JSON.stringify({e:ev,id:eid,d:data,u:location.href});
           if(navigator.sendBeacon){navigator.sendBeacon('/api/meta/event',new Blob([body],{type:'application/json'}));}
           else{fetch('/api/meta/event',{method:'POST',headers:{'content-type':'application/json'},body:body,keepalive:true});}
@@ -285,6 +285,21 @@ export function pixelBaseCode(pixelId: string, opts: { capi?: boolean } = {}): s
   }catch(e){}
   (window.__bbMetaQueue||[]).forEach(function(a){window.bbMeta.track(a[0],a[1],a[2]);});
   window.__bbMetaQueue={push:function(a){window.bbMeta.track(a[0],a[1],a[2]);}};
+  // Add-to-bag on the theme shop is recorded by the server, which already sent
+  // it to the Conversions API and leaves the same event (same id) in the
+  // short-lived bb_meta_atc cookie: fire it from the browser too, once.
+  function flushAdds(){
+    try{
+      var m=document.cookie.match(/(?:^|; )bb_meta_atc=([^;]+)/);if(!m)return;
+      document.cookie='bb_meta_atc=; Max-Age=0; Path=/; SameSite=Lax';
+      var list=JSON.parse(decodeURIComponent(m[1]))||[];
+      for(var i=0;i<list.length;i++)window.bbMeta.track('AddToCart',list[i].d,list[i].id,true);
+    }catch(e){}
+  }
+  flushAdds();
+  var isAdd=function(u){return /\\/cart\\/add/.test(String(u||''));};
+  if(window.fetch){var of=window.fetch;window.fetch=function(u){var r=of.apply(this,arguments);try{if(isAdd(u&&u.url?u.url:u))r.then(function(){setTimeout(flushAdds,0);},function(){});}catch(e){}return r;};}
+  var oo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){try{if(isAdd(u))this.addEventListener('loadend',function(){setTimeout(flushAdds,0);});}catch(e){}return oo.apply(this,arguments);};
 })();
 </script>
 <noscript><img height="1" width="1" style="display:none"
