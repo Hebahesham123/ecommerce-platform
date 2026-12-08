@@ -1457,7 +1457,7 @@ export async function getOrderConversion(orderNumber: string): Promise<ActionRes
 export async function getMailerStatus(): Promise<ActionResult<{ ready: boolean }>> {
   await requireAdmin();
   try {
-    return { ok: true, data: { ready: await isMailerReady() } };
+    return { ok: true, data: { ready: await isMailerReady("store_or_env") } };
   } catch {
     return { ok: true, data: { ready: false } };
   }

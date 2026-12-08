@@ -125,6 +125,7 @@ export async function sendOrderInvoiceEmail(
       to,
       subject: `Invoice for order #${orderNumber} · Beauty Bar`,
       html,
+      source: "store_or_env",
     });
     if (!res.ok) return { ok: false, error: res.error || "send_failed" };
     return { ok: true, to };

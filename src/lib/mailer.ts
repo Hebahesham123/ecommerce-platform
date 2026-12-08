@@ -7,10 +7,12 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
  * Transactional email over SMTP — used to send an order's invoice from the
  * shop's own mailbox (an Outlook / Microsoft 365 account, per the merchant).
  *
- * Config comes from the Settings row (store_settings.data.smtp) first, so the
- * merchant sets it from the admin without a redeploy, and falls back to env
- * vars (SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM / SMTP_FROM_NAME).
- * Outlook defaults are baked in: smtp.office365.com:587 with STARTTLS.
+ * The mailbox is the store's own: Marketing → Email → Sender
+ * (store_settings.data.smtp), set by the merchant without a redeploy, used as
+ * a whole. Marketing email (campaigns and Send test) uses only that one. The
+ * order invoice may also use a deployment's env mailbox (SMTP_HOST /
+ * SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM / SMTP_FROM_NAME), again as a
+ * whole, when the store has none: the two are never mixed field by field.
  *
  * Nothing here throws to the caller: a mailbox that isn't set up yet returns
  * `smtp_not_configured`, and the order action turns that into a plain message.
@@ -26,10 +28,18 @@ export type SmtpConfig = {
   fromName: string;
 };
 
-const s = (v: unknown): string => (v == null ? "" : String(v));
+/** "store": the Sender tab's mailbox only. "store_or_env": that, else the deployment's env mailbox. */
+export type MailboxSource = "store" | "store_or_env";
 
-export async function readSmtp(): Promise<SmtpConfig | null> {
-  const env = process.env;
+const s = (v: unknown): string => (v == null ? "" : String(v).trim());
+
+function complete(host: string, port: unknown, user: string, pass: string, fromEmail: string, fromName: string): SmtpConfig | null {
+  if (!host || !user || !pass) return null; // not set up yet
+  const p = Number(port) || 587;
+  return { host, port: p, secure: p === 465, user, pass, fromEmail: fromEmail || user, fromName };
+}
+
+export async function readSmtp(source: MailboxSource = "store"): Promise<SmtpConfig | null> {
   let cfg: Record<string, unknown> = {};
   if (isSupabaseConfigured()) {
     try {
@@ -40,24 +50,19 @@ export async function readSmtp(): Promise<SmtpConfig | null> {
         .maybeSingle();
       cfg = ((data?.data as Record<string, unknown>)?.smtp as Record<string, unknown>) ?? {};
     } catch {
-      /* fall through to env */
+      /* no store mailbox */
     }
   }
-
-  const host = s(cfg.host) || env.SMTP_HOST || "smtp.office365.com";
-  const port = Number(s(cfg.port) || env.SMTP_PORT || 587);
-  const user = s(cfg.user) || env.SMTP_USER || "";
-  const pass = s(cfg.pass) || env.SMTP_PASS || "";
-  const fromEmail = s(cfg.fromEmail) || env.SMTP_FROM || user;
-  const fromName = s(cfg.fromName) || env.SMTP_FROM_NAME || "";
-  if (!user || !pass) return null; // not set up yet
-
-  return { host, port, secure: port === 465, user, pass, fromEmail, fromName };
+  // The pass is kept as typed (spaces can be part of it).
+  const own = complete(s(cfg.host), cfg.port, s(cfg.user), cfg.pass == null ? "" : String(cfg.pass), s(cfg.fromEmail), s(cfg.fromName));
+  if (own || source === "store") return own;
+  const env = process.env;
+  return complete(s(env.SMTP_HOST) || "smtp.office365.com", env.SMTP_PORT, s(env.SMTP_USER), env.SMTP_PASS ?? "", s(env.SMTP_FROM), s(env.SMTP_FROM_NAME));
 }
 
 /** Is a mailbox configured? Lets the UI disable "Send invoice" with a reason. */
-export async function isMailerReady(): Promise<boolean> {
-  return (await readSmtp()) != null;
+export async function isMailerReady(source: MailboxSource = "store"): Promise<boolean> {
+  return (await readSmtp(source)) != null;
 }
 
 /** "Name <address>" as an address object, so a name with quotes or commas can't break the header. */
@@ -75,8 +80,10 @@ export async function sendMail(opts: {
   headers?: Record<string, string>;
   /** Overrides the mailbox's sender name for this email (the editor's "From" name). */
   fromName?: string;
+  /** Which mailbox may send it (default: the store's own only). */
+  source?: MailboxSource;
 }): Promise<{ ok: boolean; error?: string }> {
-  const cfg = await readSmtp();
+  const cfg = await readSmtp(opts.source ?? "store");
   if (!cfg) return { ok: false, error: "smtp_not_configured" };
   try {
     const transport = nodemailer.createTransport({
@@ -110,7 +117,7 @@ export async function bulkSender(): Promise<{
   from: string;
   replyTo: string | null;
 } | null> {
-  const cfg = await readSmtp();
+  const cfg = await readSmtp("store");
   if (!cfg) return null;
   const transport = nodemailer.createTransport({
     pool: true,

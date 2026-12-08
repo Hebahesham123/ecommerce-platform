@@ -22,6 +22,7 @@ import { readEmailBrand } from "@/lib/email-campaigns";
 import { safeEmailHtml } from "@/lib/safe-html";
 import { presetSegments, type Segment } from "@/lib/segments";
 import { readSmtp, sendMail } from "@/lib/mailer";
+import { sendBlocker } from "@/lib/email-links";
 import {
   ATTRIBUTION_DAYS,
   campaignStats,
@@ -477,7 +478,9 @@ export async function sendCampaignAction(input: CampaignInput, at: string | null
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
   try {
-    if (!(await readSmtp())) return { ok: false, error: "smtp_not_configured" };
+    const blocked = sendBlocker();
+    if (blocked) return { ok: false, error: blocked };
+    if (!(await readSmtp("store"))) return { ok: false, error: "smtp_not_configured" };
     const tpl = await snapshot(input.templateId);
     const problem = await checkReady(input, tpl);
     if (problem) return { ok: false, error: problem };
@@ -545,6 +548,10 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
   const list = [...new Set(String(to ?? "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
   if (!list.length || list.some((x) => !isEmail(x))) return { ok: false, error: "bad_email" };
   if (list.length > 5) return { ok: false, error: "test_too_many" };
+  // Only the store's own mailbox (Sender tab), only to the addresses typed.
+  const blocked = sendBlocker();
+  if (blocked) return { ok: false, error: blocked };
+  if (!(await readSmtp("store"))) return { ok: false, error: "smtp_not_configured" };
   const tpl = await snapshot(input.templateId);
   if (!tpl) return { ok: false, error: "choose_template" };
   const shop = await shopInfo();
@@ -555,7 +562,7 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
     shop,
   );
   for (const addr of list) {
-    const r = await sendMail({ to: addr, subject: `[Test] ${m.subject}`, html: m.html, text: m.text, fromName: tpl.theme.fromName });
+    const r = await sendMail({ to: addr, subject: `[Test] ${m.subject}`, html: m.html, text: m.text, fromName: tpl.theme.fromName, source: "store" });
     if (!r.ok) return { ok: false, error: r.error ?? "send_failed" };
   }
   return { ok: true, data: { sent: list.length } };
@@ -600,19 +607,19 @@ async function smtpRow(): Promise<{ all: Record<string, unknown>; smtp: Record<s
 export async function getSenderAction(): Promise<R<SenderView>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
+  // The store's own mailbox only: what marketing email sends with.
   const { smtp } = await smtpRow();
-  const env = process.env;
-  const cfg = await readSmtp();
+  const cfg = await readSmtp("store");
   return {
     ok: true,
     data: {
       configured: Boolean(cfg),
-      host: String(smtp.host ?? env.SMTP_HOST ?? "smtp.office365.com"),
-      port: Number(smtp.port ?? env.SMTP_PORT ?? 587) || 587,
-      user: String(smtp.user ?? env.SMTP_USER ?? ""),
-      fromEmail: String(smtp.fromEmail ?? env.SMTP_FROM ?? ""),
-      fromName: String(smtp.fromName ?? env.SMTP_FROM_NAME ?? ""),
-      hasPassword: Boolean(smtp.pass || env.SMTP_PASS),
+      host: String(smtp.host ?? ""),
+      port: Number(smtp.port ?? 587) || 587,
+      user: String(smtp.user ?? ""),
+      fromEmail: String(smtp.fromEmail ?? ""),
+      fromName: String(smtp.fromName ?? ""),
+      hasPassword: Boolean(smtp.pass),
     },
   };
 }
@@ -647,12 +654,14 @@ export async function saveSenderAction(input: { host: string; port: number; user
 export async function testSenderAction(to: string): Promise<R> {
   await requireAdmin();
   if (!isEmail(to)) return { ok: false, error: "bad_email" };
-  const shop = await shopName();
+  const name = await shopName();
+  const shop = name.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const r = await sendMail({
     to: to.trim(),
-    subject: `${shop}: test email`,
-    html: `<p style="font-family:sans-serif">This is a test from ${shop}. Your sending mailbox works.</p><p dir="rtl" style="font-family:sans-serif">هذه رسالة تجريبية من ${shop}. بريد الإرسال يعمل.</p>`,
-    text: `This is a test from ${shop}. Your sending mailbox works.`,
+    subject: name ? `${name}: test email` : "Test email",
+    html: `<p style="font-family:sans-serif">This is a test${shop ? ` from ${shop}` : ""}. Your sending mailbox works.</p><p dir="rtl" style="font-family:sans-serif">هذه رسالة تجريبية${shop ? ` من ${shop}` : ""}. بريد الإرسال يعمل.</p>`,
+    text: `This is a test${name ? ` from ${name}` : ""}. Your sending mailbox works.`,
+    source: "store",
   });
   return r.ok ? { ok: true, data: undefined } : { ok: false, error: r.error ?? "send_failed" };
 }
