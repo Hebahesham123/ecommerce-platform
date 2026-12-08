@@ -12,7 +12,10 @@ import {
   type CatalogStatus,
   SECTION_GROUPS,
   blockHtml,
+  DEFAULT_TIMEZONE,
   emailDir,
+  tzLabel,
+  wallTimeToEpoch,
   fillDynamicProducts,
   newBlock,
   uid,
@@ -46,6 +49,7 @@ import { errText } from "@/app/(admin)/email/email-errors";
 import { EmailColors, SectionSettings } from "./section-settings";
 import { htmlToMarkup } from "./inline-edit";
 import { ChangeTemplateDialog, SaveTemplateDialog, UtmDialog, withTemplate } from "./template-dialogs";
+import { EmailThumb } from "@/app/(admin)/email/templates-gallery";
 
 /**
  * The email editor, laid out like a messaging app's: a top bar (device, undo,
@@ -731,7 +735,12 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
         <ReviewDialog
           ar={ar}
           tpl={tpl}
-          errors={issues.errors.map((x) => errText(x.code, ar))}
+          errors={issues.errors}
+          warnings={issues.warnings}
+          onJump={goToIssue}
+          tz={shop.shop_timezone || DEFAULT_TIMEZONE}
+          status={campaign?.status ?? null}
+          scheduledAt={campaign?.scheduledAt ?? null}
           segmentName={segmentName(segmentId, segments, ar)}
           segmentId={segmentId}
           sender={sender}
@@ -739,7 +748,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
           onClose={() => setReviewOpen(false)}
           prepare={async () => (status === "saved" ? true : persist())}
           campaignInput={campaignInput}
-          onStatus={(st, code) => setCampaign((c) => (c ? { ...c, status: st, discountCode: code } : c))}
+          onStatus={(st, code, at) => setCampaign((c) => (c ? { ...c, status: st, discountCode: code, scheduledAt: at } : c))}
         />
       )}
     </div>
@@ -1045,11 +1054,36 @@ function SendTest({ ar, onClose, onSend }: { ar: boolean; onClose: () => void; o
   );
 }
 
-function toLocalInput(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+/** Today's date and a time on the store's clocks (`plusMin` from now, rounded up to 15 minutes). */
+function wallClock(tz: string, plusMin = 0): { date: string; time: string } {
+  const at = Math.ceil((Date.now() + plusMin * 60_000) / 900_000) * 900_000;
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(at));
+    const v = (t: string) => parts.find((x) => x.type === t)?.value ?? "00";
+    return { date: `${v("year")}-${v("month")}-${v("day")}`, time: `${v("hour")}:${v("minute")}` };
+  } catch {
+    const d = new Date(at);
+    return { date: d.toISOString().slice(0, 10), time: d.toISOString().slice(11, 16) };
+  }
 }
 
+/** A moment as the store's clocks show it: "Tue 9 Dec 2026, 18:30 EET". */
+function storeTime(iso: string, tz: string, ar: boolean): string {
+  try {
+    const s = new Date(iso).toLocaleString(ar ? "ar-EG" : "en-GB", { timeZone: tz, weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return `${s} ${tzLabel(tz, new Date(iso).getTime())}`;
+  } catch {
+    return new Date(iso).toLocaleString();
+  }
+}
+
+/**
+ * Review: what goes out, to whom and from whom (with a small preview), what
+ * has to be fixed first and what to look at, then Send now or Schedule (a date
+ * and a time on the store's clocks). An email that is already scheduled shows
+ * when, and can be moved or unscheduled; the send uses the email as it was
+ * when it was scheduled, so later changes need "Update schedule".
+ */
 function ReviewDialog({
   ar,
   tpl,
@@ -1062,10 +1096,17 @@ function ReviewDialog({
   campaignInput,
   onStatus,
   errors,
+  warnings,
+  onJump,
+  tz,
+  status,
+  scheduledAt,
 }: {
   ar: boolean;
   tpl: EmailTemplate;
-  errors: string[];
+  errors: EmailIssue[];
+  warnings: EmailIssue[];
+  onJump: (x: EmailIssue) => void;
   segmentName: string;
   segmentId: string | null;
   sender: SenderView | null;
@@ -1073,11 +1114,23 @@ function ReviewDialog({
   onClose: () => void;
   prepare: () => Promise<boolean>;
   campaignInput: (code?: string) => CampaignInput;
-  onStatus: (status: CampaignStatus, discountCode: string) => void;
+  onStatus: (status: CampaignStatus, discountCode: string, scheduledAt: string | null) => void;
+  tz: string;
+  status: CampaignStatus | null;
+  scheduledAt: string | null;
 }) {
   const router = useRouter();
-  const [when, setWhen] = useState<"now" | "later">("now");
-  const [at, setAt] = useState(() => toLocalInput(new Date(Date.now() + 60 * 60 * 1000)));
+  const isScheduled = status === "scheduled" && Boolean(scheduledAt);
+  const [when, setWhen] = useState<"now" | "later">(isScheduled ? "later" : "now");
+  const [day, setDay] = useState(() => {
+    if (isScheduled && scheduledAt) {
+      const d = new Date(scheduledAt);
+      const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(d);
+      const v = (t: string) => parts.find((x) => x.type === t)?.value ?? "00";
+      return { date: `${v("year")}-${v("month")}-${v("day")}`, time: `${v("hour")}:${v("minute")}` };
+    }
+    return wallClock(tz, 60);
+  });
   const [code, setCode] = useState(() => campaignInput().discountCode);
   const [count, setCount] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1092,6 +1145,10 @@ function ReviewDialog({
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
 
+  const atMs = wallTimeToEpoch(`${day.date}T${day.time}`, tz);
+  const past = when === "later" && (!Number.isFinite(atMs) || atMs < Date.now() + 60_000);
+  const today = wallClock(tz).date;
+
   async function run(kind: "send" | "draft") {
     setBusy(true);
     setErr(null);
@@ -1102,31 +1159,53 @@ function ReviewDialog({
     if (kind === "draft") {
       const r = await saveCampaignDraftAction(campaignInput(code));
       setBusy(false);
-      if (r.ok) onStatus("draft", code);
-      return r.ok ? setDone(L(ar, "Saved as a draft. You'll find it under Drafts.", "اتحفظ كمسودة. هتلاقيه في المسودات.")) : setErr(errText(r.error, ar));
+      if (r.ok) onStatus("draft", code, null);
+      return r.ok
+        ? setDone(isScheduled ? L(ar, "Unscheduled. It's a draft again.", "اتلغت الجدولة، ورجع مسودة.") : L(ar, "Saved as a draft. You'll find it under Drafts.", "اتحفظ كمسودة. هتلاقيه في المسودات."))
+        : setErr(errText(r.error, ar));
     }
-    const iso = when === "later" ? new Date(at).toISOString() : null;
+    const iso = when === "later" ? new Date(atMs).toISOString() : null;
     const r = await sendCampaignAction(campaignInput(code), iso);
     setBusy(false);
     if (!r.ok) return setErr(errText(r.error, ar));
-    onStatus(r.data.scheduled ? "scheduled" : "sending", code);
+    onStatus(r.data.scheduled ? "scheduled" : "sending", code, iso);
     setDone(
-      r.data.scheduled
-        ? L(ar, `Scheduled for ${new Date(at).toLocaleString()} to ${r.data.recipients} recipients.`, `اتجدول ${new Date(at).toLocaleString("ar-EG")} لـ ${r.data.recipients} مستلم.`)
+      r.data.scheduled && iso
+        ? L(ar, `Scheduled for ${storeTime(iso, tz, false)} to ${r.data.recipients} recipients.`, `اتجدول ${storeTime(iso, tz, true)} لـ ${r.data.recipients} مستلم.`)
         : L(ar, `Sending to ${r.data.recipients} recipients.`, `جاري الإرسال لـ ${r.data.recipients} مستلم.`),
     );
   }
 
   const row = (label: string, value: ReactNode) => (
-    <div className="flex gap-4 border-b border-line py-3 last:border-b-0">
+    <div className="flex gap-4 border-b border-line py-2.5 last:border-b-0">
       <span className="w-28 shrink-0 text-sm text-ink-muted">{label}</span>
-      <span className="min-w-0 flex-1 text-sm text-ink">{value}</span>
+      <span className="min-w-0 flex-1 break-words text-sm text-ink">{value}</span>
     </div>
   );
+  const issueList = (list: EmailIssue[], tone: "error" | "warning") => (
+    <ul className="mt-1 space-y-1">
+      {list.map((x, k) => (
+        <li key={k}>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onJump(x);
+            }}
+            className={`text-start underline-offset-2 hover:underline ${tone === "error" ? "text-rose-800" : "text-amber-800"}`}
+          >
+            • {errText(x.code, ar)}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+  const sections = tpl.blocks.filter((b) => !b.hidden).length;
+  const inputCls = "h-9 rounded-lg border border-line bg-surface px-3 text-sm outline-none focus:border-ink";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-[22px] bg-surface shadow-2xl" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label={L(ar, "Review", "مراجعة")}>
+      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-[22px] bg-surface shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center border-b border-line bg-surface-page px-5 py-3.5">
           <h2 className="flex-1 text-[15px] font-semibold text-ink">{L(ar, "Review and send", "مراجعة وإرسال")}</h2>
           <button onClick={onClose} aria-label={L(ar, "Close", "إغلاق")} className="btn-ghost h-8 w-8 p-0"><IcX className="h-4 w-4" /></button>
@@ -1142,45 +1221,77 @@ function ReviewDialog({
           </div>
         ) : (
           <>
-            <div className="overflow-y-auto px-5 py-2">
-              {row(L(ar, "To", "إلى"), <>{segmentName}{count != null && <span className="ms-2 text-ink-soft">({L(ar, `${count} recipients`, `${count} مستلم`)})</span>}</>)}
-              {row(L(ar, "Subject", "الموضوع"), tpl.subject || <span className="text-rose-600">{L(ar, "Missing", "ناقص")}</span>)}
-              {row(L(ar, "Preview text", "نص المعاينة"), tpl.preheader || <span className="text-ink-soft">—</span>)}
-              {row(L(ar, "From", "من"), sender?.configured ? `${tpl.theme.fromName || sender.fromName ? (tpl.theme.fromName || sender.fromName) + " - " : ""}${sender.fromEmail}` : <span className="text-rose-600">{L(ar, "No sending address yet", "مفيش إيميل إرسال لسه")}</span>)}
-              {usesCode && (
-                <div className="border-b border-line py-3">
-                  <label className="mb-1 block text-sm text-ink-muted">{L(ar, "Discount code for {{discount_code}}", "كود الخصم بدل {{discount_code}}")}</label>
-                  <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} dir="ltr" placeholder="SAVE10" className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm uppercase outline-none focus:border-ink" />
+            <div className="flex min-h-0 flex-1 gap-5 overflow-y-auto px-5 py-3">
+              <div className="hidden w-44 shrink-0 sm:block">
+                <div className="overflow-hidden rounded-xl border border-line">
+                  <EmailThumb template={tpl} />
                 </div>
-              )}
-              <div className="space-y-2 py-3">
-                <div className="text-sm font-semibold text-ink">{L(ar, "When", "إمتى")}</div>
-                <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
-                  <input type="radio" checked={when === "now"} onChange={() => setWhen("now")} className="accent-black" />
-                  {L(ar, "Send now", "ابعت دلوقتي")}
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
-                  <input type="radio" checked={when === "later"} onChange={() => setWhen("later")} className="accent-black" />
-                  {L(ar, "Schedule for later", "جدولة لوقت معين")}
-                </label>
-                {when === "later" && (
-                  <input type="datetime-local" value={at} min={toLocalInput(new Date())} onChange={(e) => setAt(e.target.value)} className="ms-6 h-9 rounded-lg border border-line bg-surface px-3 text-sm outline-none focus:border-ink" />
-                )}
+                <p className="mt-1.5 text-center text-xs text-ink-soft">{L(ar, `${sections} sections`, `${sections} سكشن`)}</p>
               </div>
-              {errors.length > 0 && (
-                <div className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
-                  <div className="font-semibold">{L(ar, "Fix these before sending:", "صلّحي دول قبل الإرسال:")}</div>
-                  <ul className="list-disc ps-5">{errors.map((e, k) => <li key={k}>{e}</li>)}</ul>
+              <div className="min-w-0 flex-1">
+                {isScheduled && scheduledAt && (
+                  <div className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    {L(ar, `Scheduled for ${storeTime(scheduledAt, tz, false)}. It goes out as it was when you scheduled it: to include later changes, update the schedule.`, `متجدول ${storeTime(scheduledAt, tz, true)}. هيتبعت زي ما كان وقت الجدولة: علشان التعديلات اللي بعدها تتبعت، حدّثي الجدولة.`)}
+                  </div>
+                )}
+                {row(L(ar, "Email", "الإيميل"), tpl.name || "—")}
+                {row(L(ar, "To", "إلى"), <>{segmentName}{count != null && <span className="ms-2 text-ink-soft">({L(ar, `${count} recipients`, `${count} مستلم`)})</span>}</>)}
+                {row(L(ar, "Subject", "الموضوع"), tpl.subject || <span className="text-rose-600">{L(ar, "Missing", "ناقص")}</span>)}
+                {row(L(ar, "Preview text", "نص المعاينة"), tpl.preheader || <span className="text-ink-soft">—</span>)}
+                {row(L(ar, "From", "من"), sender?.configured ? `${tpl.theme.fromName || sender.fromName ? (tpl.theme.fromName || sender.fromName) + " - " : ""}${sender.fromEmail}` : <span className="text-rose-600">{L(ar, "No sending address yet", "مفيش إيميل إرسال لسه")}</span>)}
+                {usesCode && (
+                  <div className="border-b border-line py-2.5">
+                    <label className="mb-1 block text-sm text-ink-muted">{L(ar, "Discount code for {{discount_code}}", "كود الخصم بدل {{discount_code}}")}</label>
+                    <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} dir="ltr" placeholder="SAVE10" className={`${inputCls} w-full uppercase`} />
+                  </div>
+                )}
+                {errors.length > 0 && (
+                  <div className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm">
+                    <div className="font-semibold text-rose-800">{L(ar, `To send this email, ${errors.length} changes need to be made:`, `علشان تبعتي الإيميل ده، محتاجة ${errors.length} تعديلات:`)}</div>
+                    {issueList(errors, "error")}
+                  </div>
+                )}
+                {warnings.length > 0 && (
+                  <div className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm">
+                    <div className="font-semibold text-amber-900">{L(ar, "Worth a look before sending:", "حاجات تستاهل تبصّي عليها قبل الإرسال:")}</div>
+                    {issueList(warnings, "warning")}
+                  </div>
+                )}
+                <div className="space-y-2 py-3">
+                  <div className="text-sm font-semibold text-ink">{L(ar, "When", "إمتى")}</div>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+                    <input type="radio" checked={when === "now"} onChange={() => setWhen("now")} className="accent-black" />
+                    {L(ar, "Send now", "ابعتي دلوقتي")}
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+                    <input type="radio" checked={when === "later"} onChange={() => setWhen("later")} className="accent-black" />
+                    {L(ar, "Schedule", "جدولة")}
+                  </label>
+                  {when === "later" && (
+                    <div className="ms-6 flex flex-wrap items-end gap-3">
+                      <label className="block">
+                        <span className="mb-1 block text-xs text-ink-muted">{L(ar, "Date", "التاريخ")}</span>
+                        <input type="date" value={day.date} min={today} onChange={(e) => e.target.value && setDay((d) => ({ ...d, date: e.target.value }))} className={inputCls} />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs text-ink-muted">{L(ar, `Time (${tzLabel(tz)})`, `الوقت (${tzLabel(tz)})`)}</span>
+                        <input type="time" value={day.time} step={300} onChange={(e) => e.target.value && setDay((d) => ({ ...d, time: e.target.value }))} className={inputCls} />
+                      </label>
+                      {past && <p className="w-full text-xs text-rose-600">{L(ar, "Pick a time from a minute from now.", "اختاري وقت بعد دقيقة من دلوقتي على الأقل.")}</p>}
+                    </div>
+                  )}
                 </div>
-              )}
-              {err && <p className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
+                {err && <p className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
+              </div>
             </div>
             <div className="flex items-center gap-2 border-t border-line px-5 py-3">
-              <button onClick={() => run("draft")} disabled={busy} className="text-sm font-medium text-ink hover:underline disabled:opacity-40">{L(ar, "Save as draft", "حفظ كمسودة")}</button>
+              <button onClick={() => run("draft")} disabled={busy} className="text-sm font-medium text-ink hover:underline disabled:opacity-40">
+                {isScheduled ? L(ar, "Unschedule", "إلغاء الجدولة") : L(ar, "Save as draft", "حفظ كمسودة")}
+              </button>
               <div className="ms-auto flex gap-2">
                 <button onClick={onClose} className="h-9 rounded-full bg-surface-page px-4 text-sm font-medium text-ink hover:bg-surface-hover">{L(ar, "Cancel", "إلغاء")}</button>
-                <button onClick={() => run("send")} disabled={busy || errors.length > 0} className="h-9 rounded-full bg-black px-4 text-sm font-semibold text-white disabled:opacity-40">
-                  {busy ? "…" : when === "later" ? L(ar, "Schedule", "جدولة") : L(ar, "Send", "إرسال")}
+                <button onClick={() => run("send")} disabled={busy || errors.length > 0 || past} className="h-9 rounded-full bg-black px-4 text-sm font-semibold text-white disabled:opacity-40">
+                  {busy ? "…" : when === "later" ? (isScheduled ? L(ar, "Update schedule", "تحديث الجدولة") : L(ar, "Schedule", "جدولة")) : L(ar, "Send now", "ابعتي دلوقتي")}
                 </button>
               </div>
             </div>
