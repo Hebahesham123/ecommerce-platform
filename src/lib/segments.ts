@@ -7,8 +7,6 @@ export type AudienceCustomer = {
   name: string;
   email: string | null;
   governorate: string | null;
-  /** The customer's city (for the {{city}} merge tag). */
-  city?: string | null;
   birthday: string | null;
   ordersCount: number;
   totalSpent: number;

@@ -2,6 +2,9 @@ import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { AudienceCustomer } from "@/lib/segments";
 
+/** A customer for email: the segments' AudienceCustomer plus the city (for {{city}}). */
+export type EmailAudienceCustomer = AudienceCustomer & { city?: string | null };
+
 export type ActionResult<T = void> = { ok: true; data: T } | { ok: false; error: string };
 type Row = Record<string, unknown>;
 
@@ -14,7 +17,7 @@ type Row = Record<string, unknown>;
  * Shared by the dashboard (audience-actions) and the campaign sender, which
  * runs outside any request and so cannot go through requireAdmin.
  */
-export async function loadEmailAudience(): Promise<ActionResult<AudienceCustomer[]>> {
+export async function loadEmailAudience(): Promise<ActionResult<EmailAudienceCustomer[]>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -45,7 +48,7 @@ export async function loadEmailAudience(): Promise<ActionResult<AudienceCustomer
       }
     }
 
-    const out: AudienceCustomer[] = ((custRows ?? []) as Row[]).map((c) => {
+    const out: EmailAudienceCustomer[] = ((custRows ?? []) as Row[]).map((c) => {
       const phone = String(c.phone ?? "");
       const r = roll.get(phone);
       return {
