@@ -11,6 +11,8 @@ import {
   fillDynamicProducts,
   newBlock,
   uid,
+  validateEmail,
+  type EmailIssue,
   type EmailBlock,
   type EmailProduct,
   type EmailTemplate,
@@ -35,6 +37,7 @@ import {
 } from "@/app/(admin)/email/actions";
 import { errText } from "@/app/(admin)/email/email-errors";
 import { EmailColors, SectionSettings } from "./section-settings";
+import { htmlToMarkup } from "./inline-edit";
 
 /**
  * The email editor, laid out like a messaging app's: a top bar (device, undo,
@@ -206,11 +209,30 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
   // ---- section operations ----
   const blocks = tpl.blocks;
   const setBlocks = (fn: (bs: EmailBlock[]) => EmailBlock[]) => update((t) => ({ ...t, blocks: fn(t.blocks) }));
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2500);
+    return () => clearTimeout(t);
+  }, [toast]);
   const insert = (kind: SectionKind, at: number) => {
     const blk = newBlock(kind);
-    setBlocks((bs) => [...bs.slice(0, at), blk, ...bs.slice(at)]);
+    setBlocks((bs) => {
+      // Never below the footer.
+      const fi = bs.findIndex((b) => b.type === "footer");
+      const i = fi >= 0 ? Math.min(at, fi) : at;
+      return [...bs.slice(0, i), blk, ...bs.slice(i)];
+    });
     setSelected(blk.id);
     setMenuAt(null);
+    setToast(L(ar, "Section added.", "اتضاف السكشن."));
+  };
+  /** Where the "Add section" button puts a new section: after the selected one, else just above the footer. */
+  const insertAt = () => {
+    const si = blocks.findIndex((b) => b.id === selected);
+    if (si >= 0 && blocks[si].type !== "footer") return si + 1;
+    const f = blocks.findIndex((b) => b.type === "footer");
+    return f >= 0 ? f : blocks.length;
   };
   const duplicate = (id: string) => {
     const i = blocks.findIndex((b) => b.id === id);
@@ -245,8 +267,28 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
   useEffect(() => {
     shopInfoAction().then((r) => r.ok && setShop(r.data));
   }, []);
-  const ctx = useMemo(() => ({ ...SAMPLE_CONTEXT, ...shop, shop_name: shop.shop_name || sender?.fromName || SAMPLE_CONTEXT.shop_name }), [sender, shop]);
+  const ctx = useMemo(() => ({ ...SAMPLE_CONTEXT, ...shop, shop_name: shop.shop_name || sender?.fromName || SAMPLE_CONTEXT.shop_name, __edit: "1" }), [sender, shop]);
   const shown = useMemo(() => fillDynamicProducts(tpl, dynamic), [tpl, dynamic]);
+  const issues = useMemo(() => validateEmail(shown, { segmentId, subject: tpl.subject }), [shown, segmentId, tpl.subject]);
+  const issuesOf = (id: string) => [...issues.errors, ...issues.warnings].filter((x) => x.blockId === id);
+  const goToIssue = (x: EmailIssue) => {
+    if (x.blockId) {
+      setSelected(x.blockId);
+      document.getElementById(`blk-${x.blockId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else {
+      setDetailsOpen(true);
+      setSelected(null);
+    }
+  };
+  const fromName = tpl.theme.fromName ?? "";
+
+  async function duplicateEmail() {
+    if (status !== "saved" && !(await persist())) return;
+    const id = crypto.randomUUID();
+    const r = await saveTemplateAction({ ...structuredClone(tpl), id, name: `${tpl.name || "Email"} ${L(ar, "copy", "(نسخة)")}`, updatedAt: Date.now() });
+    if (!r.ok) return setToast(errText(r.error, ar));
+    router.push(`/email/editor/${id}`);
+  }
   const width = device === "mobile" ? 375 : tpl.theme.width;
   const usesCode = JSON.stringify(tpl.blocks).includes("{{discount_code}}") || tpl.subject.includes("{{discount_code}}");
   const canUndo = past.current.length > 0;
@@ -288,6 +330,9 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
         </span>
 
         <div className="ms-auto flex items-center gap-2">
+          <button disabled title={L(ar, "AI helper (coming soon)", "مساعد الذكاء الاصطناعي (قريبًا)")} className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-soft opacity-60">
+            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor"><path d="M10 2l1.6 4.4L16 8l-4.4 1.6L10 14l-1.6-4.4L4 8l4.4-1.6zM15.5 12.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" /></svg>
+          </button>
           <div className="flex rounded-lg bg-surface-page p-0.5">
             {(["desktop", "mobile"] as Device[]).map((d) => (
               <button
@@ -313,6 +358,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
             <button onClick={() => setMoreOpen((o) => !o)} aria-label={L(ar, "More actions", "إجراءات أخرى")} className="flex h-9 w-9 items-center justify-center rounded-lg text-lg leading-none text-ink hover:bg-surface-hover">⋯</button>
             {moreOpen && (
               <Popover onClose={() => setMoreOpen(false)} className="end-0 top-11 w-52">
+                <MenuItem onClick={() => { setMoreOpen(false); void duplicateEmail(); }}>{L(ar, "Duplicate email", "نسخ الإيميل")}</MenuItem>
                 <MenuItem onClick={() => { setMoreOpen(false); void persist(); }}>{L(ar, "Save now", "احفظ دلوقتي")}</MenuItem>
                 <MenuItem onClick={() => { setMoreOpen(false); nameRef.current?.select(); }}>{L(ar, "Rename", "تغيير الاسم")}</MenuItem>
                 <MenuItem onClick={() => { setMoreOpen(false); setSelected(null); }}>{L(ar, "Email colors", "ألوان الإيميل")}</MenuItem>
@@ -331,7 +377,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                 onSend={async (to) => {
                   if (!(await persist())) return { ok: false, text: errText(saveError ?? "save_failed", ar) };
                   const r = await sendTestAction(campaignInput(SAMPLE_CONTEXT.discount_code), to);
-                  return r.ok ? { ok: true, text: L(ar, `Test sent to ${to}`, `اتبعتت تجربة لـ ${to}`) } : { ok: false, text: errText(r.error, ar) };
+                  return r.ok ? { ok: true, text: L(ar, `Test sent to ${r.data.sent} address(es).`, `اتبعتت التجربة لـ ${r.data.sent} إيميل.`) } : { ok: false, text: errText(r.error, ar) };
                 }}
               />
             )}
@@ -358,6 +404,25 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
 
         {/* ---- details + canvas ---- */}
         <main className="relative min-w-0 flex-1 overflow-hidden rounded-2xl border border-line bg-surface" onClick={() => { setSelected(null); setMenuAt(null); }}>
+          {issues.errors.length > 0 && (
+            <div className="border-b border-rose-200 bg-rose-50 px-6 py-3" onClick={(e) => e.stopPropagation()} role="alert">
+              <div className="flex items-center gap-2 text-sm font-semibold text-rose-800">
+                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-[10px] font-bold text-white">!</span>
+                {L(
+                  ar,
+                  `To send this email, ${issues.errors.length} change${issues.errors.length === 1 ? "" : "s"} need${issues.errors.length === 1 ? "s" : ""} to be made.`,
+                  `علشان تبعتي الإيميل ده، محتاجة ${issues.errors.length} ${issues.errors.length === 1 ? "تعديل" : "تعديلات"}.`,
+                )}
+              </div>
+              <ul className="mt-1.5 list-disc space-y-0.5 ps-9 text-sm text-rose-800">
+                {issues.errors.map((x, k) => (
+                  <li key={k}>
+                    <button onClick={() => goToIssue(x)} className="text-start underline-offset-2 hover:underline">{errText(x.code, ar)}</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="border-b border-line" onClick={(e) => e.stopPropagation()}>
             <button onClick={() => setDetailsOpen((o) => !o)} className="flex w-full items-center px-6 py-4 text-start">
               <span className="flex-1 text-[15px] font-semibold text-ink">{L(ar, "Email details", "تفاصيل الإيميل")}</span>
@@ -376,7 +441,17 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                 </DetailRow>
                 <DetailRow label={L(ar, "From", "من")} last>
                   {sender?.configured ? (
-                    <span className="text-sm text-ink">{sender.fromName ? `${sender.fromName} - ` : ""}{sender.fromEmail}</span>
+                    <div className="flex items-center gap-1 text-sm text-ink">
+                      <input
+                        dir="auto"
+                        value={fromName}
+                        placeholder={sender.fromName || L(ar, "Store name", "اسم المتجر")}
+                        onChange={(e) => update((t) => ({ ...t, theme: { ...t.theme, fromName: e.target.value.slice(0, 80) } }))}
+                        aria-label={L(ar, "From name", "اسم المُرسِل")}
+                        className="w-40 min-w-0 rounded bg-transparent py-1 outline-none placeholder:text-ink hover:bg-surface-hover focus:bg-surface-hover"
+                      />
+                      <span className="text-ink-muted">– {sender.fromEmail}</span>
+                    </div>
                   ) : (
                     <a href="/email?tab=sender" className="text-sm text-brand-600 hover:underline">{L(ar, "Set up a sending address", "اضبطي إيميل الإرسال")}</a>
                   )}
@@ -412,6 +487,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                       <Inserter ar={ar} open={menuAt === i} onOpen={() => setMenuAt(menuAt === i ? null : i)} onPick={(k) => insert(k, i)} onClose={() => setMenuAt(null)} dropHere={dropAt === i && dragId !== null} />
                     )}
                     <div
+                      id={`blk-${b.id}`}
                       className="relative"
                       draggable={dragId === b.id}
                       onDragStart={(e) => {
@@ -443,10 +519,39 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                       }}
                       style={{ opacity: dragId === b.id ? 0.4 : 1, cursor: "pointer" }}
                     >
-                      {/* no-grid: keep the dashboard's table striping and cell borders out of the email. */}
-                      <table className="no-grid" width="100%" cellPadding={0} cellSpacing={0} style={{ borderCollapse: "collapse", opacity: b.hidden ? 0.35 : 1 }}>
-                        <tbody dangerouslySetInnerHTML={{ __html: blockHtml({ ...b, hidden: false }, shown.theme, ctx).replace(/<table /g, '<table class="no-grid" ') }} />
-                      </table>
+                      {b.hidden ? (
+                        <div className="flex items-center justify-center gap-2 bg-zinc-100 py-3 text-sm text-ink-soft" dir={ar ? "rtl" : "ltr"}>
+                          <IcEyeOff className="h-4 w-4" />
+                          {L(ar, `${label} hidden`, `${label} مخفي`)}
+                        </div>
+                      ) : (
+                        <CanvasBlock
+                          html={blockHtml({ ...b, hidden: false }, shown.theme, ctx).replace(/<table /g, '<table class="no-grid" ')}
+                          editable={isSel && (b.type === "text" || b.type === "heading" || b.type === "button")}
+                          rich={b.type !== "button"}
+                          ar={ar}
+                          onCommit={(text) => {
+                            const cur = blocks.find((x) => x.id === b.id);
+                            if (cur && "text" in cur && cur.text !== text) changeBlock({ ...cur, text } as EmailBlock);
+                          }}
+                        />
+                      )}
+                      {(() => {
+                        const own = issuesOf(b.id);
+                        const err = own.find((x) => x.level === "error");
+                        if (!own.length) return null;
+                        return (
+                          <>
+                            {err && <div className="pointer-events-none absolute inset-0 z-10" style={{ boxShadow: "inset 0 0 0 2px #e11d48" }} />}
+                            {own.map((x, k) => (
+                              <div key={k} dir={ar ? "rtl" : "ltr"} className={`flex items-center gap-2 px-4 py-2 text-xs ${x.level === "error" ? "bg-rose-50 text-rose-800" : "bg-amber-50 text-amber-800"}`}>
+                                <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white ${x.level === "error" ? "bg-rose-600" : "bg-amber-500"}`}>!</span>
+                                {errText(x.code, ar)}
+                              </div>
+                            ))}
+                          </>
+                        );
+                      })()}
                       {(isSel || isHover) && (
                         <>
                           <div className="pointer-events-none absolute inset-0 z-10" style={{ boxShadow: `inset 0 0 0 2px ${BLUE}` }} />
@@ -479,7 +584,10 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                           >
                             <svg viewBox="0 0 16 16" className="h-4 w-4" fill="currentColor"><circle cx="6" cy="4" r="1.2" /><circle cx="10" cy="4" r="1.2" /><circle cx="6" cy="8" r="1.2" /><circle cx="10" cy="8" r="1.2" /><circle cx="6" cy="12" r="1.2" /><circle cx="10" cy="12" r="1.2" /></svg>
                           </button>
-                          <div className="absolute -right-[5.5rem] top-2 z-20 flex gap-2">
+                          <div className="absolute -right-[8.5rem] top-2 z-20 flex gap-2">
+                            <button onClick={(e) => { e.stopPropagation(); changeBlock({ ...b, hidden: !b.hidden } as EmailBlock); }} title={b.hidden ? L(ar, "Show", "إظهار") : L(ar, "Hide", "إخفاء")} className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-ink shadow-sm hover:bg-surface-hover">
+                              {b.hidden ? <IcEye className="h-4 w-4" /> : <IcEyeOff className="h-4 w-4" />}
+                            </button>
                             <button onClick={(e) => { e.stopPropagation(); duplicate(b.id); }} title={L(ar, "Duplicate", "نسخ")} className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-ink shadow-sm hover:bg-surface-hover">
                               <IcCopy className="h-4 w-4" />
                             </button>
@@ -514,22 +622,23 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                 ar={ar}
                 className="bottom-12 start-0"
                 onClose={() => setMenuAt(null)}
-                onPick={(k) => {
-                  // Before the footer when there is one, the way a new section is usually meant.
-                  const f = blocks.findIndex((b) => b.type === "footer");
-                  insert(k, f >= 0 ? f : blocks.length);
-                }}
+                onPick={(k) => insert(k, insertAt())}
               />
             )}
           </div>
         </main>
       </div>
 
+      {toast && (
+        <div role="status" className="fixed bottom-6 left-1/2 z-[80] -translate-x-1/2 rounded-lg bg-zinc-900 px-4 py-2.5 text-sm text-white shadow-lg">{toast}</div>
+      )}
+
       {reviewOpen && (
         <ReviewDialog
           ar={ar}
           tpl={tpl}
-          segmentName={segmentId ? segments.find((s) => s.id === segmentId)?.name ?? "" : L(ar, "All subscribers", "كل المشتركين")}
+          errors={issues.errors.map((x) => errText(x.code, ar))}
+          segmentName={segmentName(segmentId, segments, ar)}
           segmentId={segmentId}
           sender={sender}
           usesCode={usesCode}
@@ -544,6 +653,77 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
 }
 
 // ---- pieces ----------------------------------------------------------------------
+
+/**
+ * One section on the canvas. When `editable`, its [data-edit] text can be typed
+ * into directly (bold / italic / link from the little toolbar for rich text);
+ * the change is saved when the text loses focus.
+ */
+function CanvasBlock({ html, editable, rich, onCommit, ar }: { html: string; editable: boolean; rich: boolean; onCommit: (text: string) => void; ar: boolean }) {
+  const ref = useRef<HTMLTableSectionElement>(null);
+  const commit = useRef(onCommit);
+  commit.current = onCommit;
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    const root = ref.current;
+    if (!root || !editable) return;
+    const els = Array.from(root.querySelectorAll<HTMLElement>("[data-edit]"));
+    const off: (() => void)[] = [];
+    for (const el of els) {
+      el.contentEditable = "true";
+      el.style.outline = "none";
+      el.style.cursor = "text";
+      const onFocus = () => setFocused(true);
+      const onBlur = () => {
+        setFocused(false);
+        commit.current(rich ? htmlToMarkup(el) : (el.textContent ?? "").replace(/\s+/g, " ").trim());
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (!rich && e.key === "Enter") {
+          e.preventDefault();
+          el.blur();
+        }
+        e.stopPropagation(); // keep the editor's undo shortcuts out of typing
+      };
+      el.addEventListener("focus", onFocus);
+      el.addEventListener("blur", onBlur);
+      el.addEventListener("keydown", onKey);
+      off.push(() => {
+        el.removeEventListener("focus", onFocus);
+        el.removeEventListener("blur", onBlur);
+        el.removeEventListener("keydown", onKey);
+        el.contentEditable = "false";
+        el.style.cursor = "";
+      });
+    }
+    return () => off.forEach((f) => f());
+  }, [editable, rich, html]);
+  const cmd = (name: string) => (e: React.MouseEvent) => {
+    e.preventDefault(); // keep the text focused
+    if (name === "createLink") {
+      const url = window.prompt(L(ar, "Link (https://…)", "الرابط (https://…)"), "https://");
+      if (url && /^(https?:\/\/|mailto:|tel:)/i.test(url.trim())) document.execCommand("createLink", false, url.trim());
+      return;
+    }
+    document.execCommand(name);
+  };
+  return (
+    <>
+      {editable && rich && focused && (
+        <div className="absolute -top-10 right-0 z-30 flex gap-1 rounded-lg border border-line bg-surface p-1 shadow-md" dir="ltr">
+          <button onMouseDown={cmd("bold")} title={L(ar, "Bold", "عريض")} className="h-7 w-7 rounded font-bold text-ink hover:bg-surface-hover">B</button>
+          <button onMouseDown={cmd("italic")} title={L(ar, "Italic", "مائل")} className="h-7 w-7 rounded italic text-ink hover:bg-surface-hover">I</button>
+          <button onMouseDown={cmd("createLink")} title={L(ar, "Link", "رابط")} className="h-7 w-7 rounded text-ink hover:bg-surface-hover">🔗</button>
+          <button onMouseDown={cmd("unlink")} title={L(ar, "Remove link", "شيل الرابط")} className="h-7 rounded px-1.5 text-xs text-ink hover:bg-surface-hover">⨯🔗</button>
+        </div>
+      )}
+      {/* no-grid: keep the dashboard's table striping and cell borders out of the email. */}
+      <table className="no-grid" width="100%" cellPadding={0} cellSpacing={0} style={{ borderCollapse: "collapse" }}>
+        <tbody ref={ref} dangerouslySetInnerHTML={{ __html: html }} />
+      </table>
+    </>
+  );
+}
 
 /** Shopify's pill next to the email's name: Draft, Scheduled, Sending, Sent… */
 function StatusBadge({ status, ar }: { status: CampaignStatus; ar: boolean }) {
@@ -568,18 +748,26 @@ function DetailRow({ label, children, last }: { label: string; children: ReactNo
   );
 }
 
+/** "To": nothing chosen yet (null), every subscriber ("all"), or a saved segment. */
+const ALL = "all";
+function segmentName(id: string | null, segments: { id: string; name: string }[], ar: boolean): string {
+  if (!id) return L(ar, "Select segment", "اختاري الشريحة");
+  if (id === ALL) return L(ar, "All subscribers", "كل المشتركين");
+  return segments.find((s) => s.id === id)?.name ?? L(ar, "Select segment", "اختاري الشريحة");
+}
+
 function SegmentSelect({ ar, value, onChange, segments }: { ar: boolean; value: string | null; onChange: (v: string | null) => void; segments: { id: string; name: string }[] }) {
   const [open, setOpen] = useState(false);
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
     let live = true;
     setCount(null);
-    audienceCountAction(value).then((r) => live && r.ok && setCount(r.data.recipients));
+    if (value) audienceCountAction(value).then((r) => live && r.ok && setCount(r.data.recipients));
     return () => {
       live = false;
     };
   }, [value]);
-  const name = value ? segments.find((s) => s.id === value)?.name ?? "" : L(ar, "All subscribers", "كل المشتركين");
+  const name = segmentName(value, segments, ar);
   return (
     <div className="relative inline-block">
       <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 py-1 text-sm text-ink">
@@ -589,7 +777,7 @@ function SegmentSelect({ ar, value, onChange, segments }: { ar: boolean; value: 
       </button>
       {open && (
         <Popover onClose={() => setOpen(false)} className="start-0 top-9 max-h-72 w-64 overflow-y-auto">
-          <MenuItem active={value === null} onClick={() => { onChange(null); setOpen(false); }}>{L(ar, "All subscribers", "كل المشتركين")}</MenuItem>
+          <MenuItem active={value === ALL} onClick={() => { onChange(ALL); setOpen(false); }}>{L(ar, "All subscribers", "كل المشتركين")}</MenuItem>
           {segments.map((s) => (
             <MenuItem key={s.id} active={value === s.id} onClick={() => { onChange(s.id); setOpen(false); }}>{s.name}</MenuItem>
           ))}
@@ -726,9 +914,9 @@ function SendTest({ ar, onClose, onSend }: { ar: boolean; onClose: () => void; o
   return (
     <Popover onClose={onClose} className="end-0 top-11 w-80 p-4">
       <div className="mb-1 text-sm font-semibold text-ink">{L(ar, "Send test email", "إرسال إيميل تجربة")}</div>
-      <p className="mb-3 text-xs text-ink-soft">{L(ar, "Sample customer details are used.", "بيتبعت ببيانات عميل تجريبية.")}</p>
+      <p className="mb-3 text-xs text-ink-soft">{L(ar, "Up to 5 addresses, separated by commas. Sample customer details are used.", "لحد 5 إيميلات، افصلي بينهم بفاصلة. بيتبعت ببيانات عميل تجريبية.")}</p>
       <form onSubmit={(e) => { e.preventDefault(); void go(); }} className="flex gap-2">
-        <input type="email" required autoFocus value={to} onChange={(e) => setTo(e.target.value)} placeholder="name@example.com" dir="ltr" className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm outline-none focus:border-ink" />
+        <input required autoFocus value={to} onChange={(e) => setTo(e.target.value)} placeholder="name@example.com, other@example.com" dir="ltr" className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm outline-none focus:border-ink" />
         <button disabled={busy || !to.trim()} className="h-9 shrink-0 rounded-full bg-black px-4 text-sm font-semibold text-white disabled:opacity-40">{busy ? "…" : L(ar, "Send", "إرسال")}</button>
       </form>
       {note && <p className={`mt-2 text-xs ${note.ok ? "text-emerald-700" : "text-rose-600"}`}>{note.text}</p>}
@@ -752,9 +940,11 @@ function ReviewDialog({
   prepare,
   campaignInput,
   onStatus,
+  errors,
 }: {
   ar: boolean;
   tpl: EmailTemplate;
+  errors: string[];
   segmentName: string;
   segmentId: string | null;
   sender: SenderView | null;
@@ -835,7 +1025,7 @@ function ReviewDialog({
               {row(L(ar, "To", "إلى"), <>{segmentName}{count != null && <span className="ms-2 text-ink-soft">({L(ar, `${count} recipients`, `${count} مستلم`)})</span>}</>)}
               {row(L(ar, "Subject", "الموضوع"), tpl.subject || <span className="text-rose-600">{L(ar, "Missing", "ناقص")}</span>)}
               {row(L(ar, "Preview text", "نص المعاينة"), tpl.preheader || <span className="text-ink-soft">—</span>)}
-              {row(L(ar, "From", "من"), sender?.configured ? `${sender.fromName ? sender.fromName + " - " : ""}${sender.fromEmail}` : <span className="text-rose-600">{L(ar, "No sending address yet", "مفيش إيميل إرسال لسه")}</span>)}
+              {row(L(ar, "From", "من"), sender?.configured ? `${tpl.theme.fromName || sender.fromName ? (tpl.theme.fromName || sender.fromName) + " - " : ""}${sender.fromEmail}` : <span className="text-rose-600">{L(ar, "No sending address yet", "مفيش إيميل إرسال لسه")}</span>)}
               {usesCode && (
                 <div className="border-b border-line py-3">
                   <label className="mb-1 block text-sm text-ink-muted">{L(ar, "Discount code for {{discount_code}}", "كود الخصم بدل {{discount_code}}")}</label>
@@ -856,13 +1046,19 @@ function ReviewDialog({
                   <input type="datetime-local" value={at} min={toLocalInput(new Date())} onChange={(e) => setAt(e.target.value)} className="ms-6 h-9 rounded-lg border border-line bg-surface px-3 text-sm outline-none focus:border-ink" />
                 )}
               </div>
+              {errors.length > 0 && (
+                <div className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+                  <div className="font-semibold">{L(ar, "Fix these before sending:", "صلّحي دول قبل الإرسال:")}</div>
+                  <ul className="list-disc ps-5">{errors.map((e, k) => <li key={k}>{e}</li>)}</ul>
+                </div>
+              )}
               {err && <p className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
             </div>
             <div className="flex items-center gap-2 border-t border-line px-5 py-3">
               <button onClick={() => run("draft")} disabled={busy} className="text-sm font-medium text-ink hover:underline disabled:opacity-40">{L(ar, "Save as draft", "حفظ كمسودة")}</button>
               <div className="ms-auto flex gap-2">
                 <button onClick={onClose} className="h-9 rounded-full bg-surface-page px-4 text-sm font-medium text-ink hover:bg-surface-hover">{L(ar, "Cancel", "إلغاء")}</button>
-                <button onClick={() => run("send")} disabled={busy} className="h-9 rounded-full bg-black px-4 text-sm font-semibold text-white disabled:opacity-40">
+                <button onClick={() => run("send")} disabled={busy || errors.length > 0} className="h-9 rounded-full bg-black px-4 text-sm font-semibold text-white disabled:opacity-40">
                   {busy ? "…" : when === "later" ? L(ar, "Schedule", "جدولة") : L(ar, "Send", "إرسال")}
                 </button>
               </div>
