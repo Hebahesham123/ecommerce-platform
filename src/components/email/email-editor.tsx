@@ -406,16 +406,12 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
             <button onClick={() => setMoreOpen((o) => !o)} aria-label={L(ar, "More actions", "إجراءات أخرى")} className="flex h-9 w-9 items-center justify-center rounded-lg text-lg leading-none text-ink hover:bg-surface-hover">⋯</button>
             {moreOpen && (
               <Popover onClose={() => setMoreOpen(false)} className="end-0 top-11 w-52">
-                <MenuItem onClick={() => { setMoreOpen(false); void duplicateEmail(); }}>{L(ar, "Duplicate email", "نسخ الإيميل")}</MenuItem>
-                <MenuItem onClick={() => { setMoreOpen(false); setDialog("save"); }}>{L(ar, "Save as template", "حفظ كقالب")}</MenuItem>
-                <MenuItem onClick={() => { setMoreOpen(false); setDialog("change"); }}>{L(ar, "Change template", "تغيير القالب")}</MenuItem>
-                <MenuItem onClick={() => { setMoreOpen(false); setDialog("utm"); }}>{L(ar, "Edit UTM parameters", "تعديل UTM")}</MenuItem>
-                <MenuItem onClick={() => { setMoreOpen(false); void persist(); }}>{L(ar, "Save now", "احفظ دلوقتي")}</MenuItem>
-                <MenuItem onClick={() => { setMoreOpen(false); nameRef.current?.select(); }}>{L(ar, "Rename", "تغيير الاسم")}</MenuItem>
-                <MenuItem onClick={() => { setMoreOpen(false); setSelected(null); }}>{L(ar, "Email colors", "ألوان الإيميل")}</MenuItem>
-                <MenuItem onClick={() => { setMoreOpen(false); void applyBrand(); }}>{L(ar, "Apply template branding", "تطبيق البراند على الإيميل")}</MenuItem>
-                <MenuItem onClick={() => { setMoreOpen(false); window.open("/email/brand", "_blank"); }}>{L(ar, "Brand settings", "إعدادات البراند")}</MenuItem>
-                <MenuItem onClick={() => { setMoreOpen(false); void back(); }}>{L(ar, "Back to templates", "الرجوع للقوالب")}</MenuItem>
+                {/* Shopify's five, in its order. Save, rename and colors are on the page; Brand settings is on the Email page. */}
+                <MenuItem icon={MENU_ICONS.duplicate} onClick={() => { setMoreOpen(false); void duplicateEmail(); }}>{L(ar, "Duplicate email", "نسخ الإيميل")}</MenuItem>
+                <MenuItem icon={MENU_ICONS.save} onClick={() => { setMoreOpen(false); setDialog("save"); }}>{L(ar, "Save as template", "حفظ كقالب")}</MenuItem>
+                <MenuItem icon={MENU_ICONS.change} onClick={() => { setMoreOpen(false); setDialog("change"); }}>{L(ar, "Change template", "تغيير القالب")}</MenuItem>
+                <MenuItem icon={MENU_ICONS.utm} onClick={() => { setMoreOpen(false); setDialog("utm"); }}>{L(ar, "Edit UTM parameters", "تعديل UTM")}</MenuItem>
+                <MenuItem icon={MENU_ICONS.brand} onClick={() => { setMoreOpen(false); void applyBrand(); }}>{L(ar, "Apply template branding", "تطبيق البراند على الإيميل")}</MenuItem>
               </Popover>
             )}
           </div>
@@ -992,9 +988,24 @@ function Popover({ children, onClose, className = "" }: { children: ReactNode; o
   );
 }
 
-function MenuItem({ children, onClick, active }: { children: ReactNode; onClick: () => void; active?: boolean }) {
+const svg = (d: ReactNode) => (
+  <svg viewBox="0 0 20 20" className="h-4 w-4 shrink-0 text-ink-muted" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {d}
+  </svg>
+);
+/** The ⋯ menu's icons. */
+const MENU_ICONS = {
+  duplicate: svg(<><rect x="6.5" y="6.5" width="10" height="10" rx="1.5" /><path d="M13.5 6.5V4.5a1.5 1.5 0 0 0-1.5-1.5H4.5A1.5 1.5 0 0 0 3 4.5V12a1.5 1.5 0 0 0 1.5 1.5h2" /></>),
+  save: svg(<path d="M5.5 3h9a1 1 0 0 1 1 1v13l-5.5-3.5L4.5 17V4a1 1 0 0 1 1-1Z" />),
+  change: svg(<><rect x="3" y="3" width="14" height="14" rx="1.5" /><path d="M3 8h14M8 8v9" /></>),
+  utm: svg(<><path d="M8.5 11.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-.8.8" /><path d="M11.5 8.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l.8-.8" /></>),
+  brand: svg(<><path d="M10 17a7 7 0 1 1 7-7c0 1.7-1.3 2.5-2.5 2.5H12a1.5 1.5 0 0 0-1 2.6c.6.6.2 1.9-1 1.9Z" /><circle cx="6.5" cy="9" r=".8" /><circle cx="9" cy="6" r=".8" /><circle cx="12.5" cy="6.5" r=".8" /></>),
+};
+
+function MenuItem({ children, onClick, active, icon }: { children: ReactNode; onClick: () => void; active?: boolean; icon?: ReactNode }) {
   return (
-    <button onClick={onClick} className={`block w-full px-3 py-2 text-start text-sm hover:bg-surface-hover ${active ? "font-semibold text-ink" : "text-ink"}`}>
+    <button onClick={onClick} className={`flex w-full items-center gap-2.5 px-3 py-2 text-start text-sm hover:bg-surface-hover ${active ? "font-semibold text-ink" : "text-ink"}`}>
+      {icon}
       {children}
     </button>
   );
