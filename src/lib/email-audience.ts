@@ -20,7 +20,7 @@ export async function loadEmailAudience(): Promise<ActionResult<AudienceCustomer
     const supabase = getServerSupabase();
 
     const [{ data: custRows, error: cErr }, { data: orderRows, error: oErr }] = await Promise.all([
-      supabase.from("store_customers").select("phone,name,email,governorate,birthday"),
+      supabase.from("store_customers").select("phone,name,email,governorate,city,birthday"),
       supabase.from("store_orders").select("phone,total,created_at"),
     ]);
     if (cErr) return { ok: false, error: cErr.message };
@@ -53,6 +53,7 @@ export async function loadEmailAudience(): Promise<ActionResult<AudienceCustomer
         name: String(c.name ?? "").trim() || "—",
         email: (c.email as string) ? String(c.email).trim() : null,
         governorate: (c.governorate as string) ?? null,
+        city: (c.city as string) ?? null,
         birthday: c.birthday ? String(c.birthday) : null,
         ordersCount: r?.count ?? 0,
         totalSpent: r?.spent ?? 0,

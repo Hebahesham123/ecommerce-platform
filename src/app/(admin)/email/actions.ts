@@ -568,7 +568,7 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
   const m = renderForRecipient(
     tpl,
     { name: input.name, subject: input.subject, preheader: input.preheader, discount_code: input.discountCode || SAMPLE_CONTEXT.discount_code },
-    { token: "test", merge: { first_name: SAMPLE_CONTEXT.first_name, name: SAMPLE_CONTEXT.name, order_count: SAMPLE_CONTEXT.order_count, total_spent: SAMPLE_CONTEXT.total_spent } },
+    { token: "test", merge: { first_name: SAMPLE_CONTEXT.first_name, last_name: SAMPLE_CONTEXT.last_name, name: SAMPLE_CONTEXT.name, email: SAMPLE_CONTEXT.email, city: SAMPLE_CONTEXT.city, governorate: SAMPLE_CONTEXT.governorate, order_count: SAMPLE_CONTEXT.order_count, total_spent: SAMPLE_CONTEXT.total_spent } },
     shop,
   );
   for (const addr of list) {

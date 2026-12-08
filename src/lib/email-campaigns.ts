@@ -76,9 +76,11 @@ export async function shopInfo(): Promise<Record<string, string>> {
       shop_email: own(brand.email) || v("store_email"),
       // Settings → General → Timezone; countdown end times are in it.
       shop_timezone: v("timezone"),
+      // Customers have no country of their own: the store's (General → Country).
+      country: v("country"),
     };
   } catch {
-    return { shop_name: "", shop_address: "", shop_phone: "", shop_email: "", shop_timezone: "" };
+    return { shop_name: "", shop_address: "", shop_phone: "", shop_email: "", shop_timezone: "", country: "" };
   }
 }
 
@@ -87,9 +89,11 @@ const money = (n: number) => `${Math.round(n).toLocaleString("en-US")} EGP`;
 /** The "To" choice that means every subscriber. */
 export const ALL_SUBSCRIBERS = "all";
 
+export type Recipient = { email: string; phone: string; name: string; orders: number; spent: number; city: string; governorate: string };
+
 /** Who a campaign would reach right now — the same rule the send uses. */
 export async function recipientsFor(segmentId: string | null): Promise<
-  { ok: true; data: { email: string; phone: string; name: string; orders: number; spent: number }[]; audience: number; suppressed: number }
+  { ok: true; data: Recipient[]; audience: number; suppressed: number }
   | { ok: false; error: string }
 > {
   const aud = await loadEmailAudience();
@@ -105,7 +109,7 @@ export async function recipientsFor(segmentId: string | null): Promise<
   const blocked = new Set(((sup ?? []) as Row[]).map((r) => String(r.email).toLowerCase()));
   const seen = new Set<string>();
   let suppressed = 0;
-  const out: { email: string; phone: string; name: string; orders: number; spent: number }[] = [];
+  const out: Recipient[] = [];
   for (const p of people) {
     if (!isEmail(p.email)) continue;
     const email = p.email.trim().toLowerCase();
@@ -115,7 +119,7 @@ export async function recipientsFor(segmentId: string | null): Promise<
       suppressed++;
       continue;
     }
-    out.push({ email, phone: p.phone, name: p.name === "—" ? "" : p.name, orders: p.ordersCount, spent: p.totalSpent });
+    out.push({ email, phone: p.phone, name: p.name === "—" ? "" : p.name, orders: p.ordersCount, spent: p.totalSpent, city: p.city ?? "", governorate: p.governorate ?? "" });
   }
   return { ok: true, data: out, audience: people.length, suppressed };
 }
@@ -151,7 +155,11 @@ export async function startCampaign(id: string): Promise<{ ok: true; recipients:
     token: newToken(),
     merge: {
       first_name: p.name.split(/\s+/)[0] || "",
+      last_name: p.name.split(/\s+/).slice(1).join(" "),
       name: p.name,
+      email: p.email,
+      city: p.city,
+      governorate: p.governorate,
       order_count: String(p.orders),
       total_spent: money(p.spent),
     },
@@ -178,7 +186,11 @@ export function renderForRecipient(
   const info = typeof shop === "string" ? { shop_name: shop } : shop;
   const ctx: MergeContext = {
     first_name: "",
+    last_name: "",
     name: "",
+    email: "",
+    city: "",
+    governorate: "",
     order_count: "0",
     total_spent: money(0),
     ...send.merge,

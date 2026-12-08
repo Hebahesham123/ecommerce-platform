@@ -780,6 +780,16 @@ function setPath(b: EmailBlock, path: string, value: string): EmailBlock | null 
   return { ...b, [key]: list.map((x, j) => (j === i ? { ...x, [sub]: value } : x)) } as EmailBlock;
 }
 
+/** The toolbar's {x} Personalization menu: [merge tag, English, Arabic]. */
+const PERSONALIZATION: [string, string, string][] = [
+  ["{{first_name}}", "First name", "الاسم الأول"],
+  ["{{last_name}}", "Last name", "اسم العيلة"],
+  ["{{email}}", "Email", "الإيميل"],
+  ["{{city}}", "City", "المدينة"],
+  ["{{governorate}}", "State/Province", "المحافظة"],
+  ["{{country}}", "Country", "الدولة"],
+];
+
 /**
  * One section on the canvas. When `editable`, its [data-edit] text can be typed
  * into directly (bold / italic / link from the little toolbar for rich text);
@@ -831,23 +841,65 @@ function CanvasBlock({ html, editable, onCommit, ar, dir }: { html: string; edit
     }
     return () => off.forEach((f) => f());
   }, [editable, html]);
-  const cmd = (name: string) => (e: React.MouseEvent) => {
+  const cmd = (name: string, arg?: string) => (e: React.MouseEvent) => {
     e.preventDefault(); // keep the text focused
+    setMenu("");
     if (name === "createLink") {
+      // Inside a link already: the button removes it.
+      const at = window.getSelection()?.anchorNode;
+      if ((at instanceof Element ? at : at?.parentElement)?.closest("a")) {
+        document.execCommand("unlink");
+        return;
+      }
       const url = window.prompt(L(ar, "Link (https://…)", "الرابط (https://…)"), "https://");
       if (url && /^(https?:\/\/|mailto:|tel:)/i.test(url.trim())) document.execCommand("createLink", false, url.trim());
       return;
     }
-    document.execCommand(name);
+    document.execCommand(name, false, arg);
   };
+  const [menu, setMenu] = useState<"" | "vars" | "ai">("");
+  useEffect(() => {
+    if (focused !== "rich") setMenu("");
+  }, [focused]);
+  const tb = "flex h-7 min-w-7 items-center justify-center rounded px-1 text-ink hover:bg-surface-hover";
   return (
     <>
       {editable && focused === "rich" && (
-        <div className="absolute -top-10 right-0 z-30 flex gap-1 rounded-lg border border-line bg-surface p-1 shadow-md" dir="ltr">
-          <button onMouseDown={cmd("bold")} title={L(ar, "Bold", "عريض")} className="h-7 w-7 rounded font-bold text-ink hover:bg-surface-hover">B</button>
-          <button onMouseDown={cmd("italic")} title={L(ar, "Italic", "مائل")} className="h-7 w-7 rounded italic text-ink hover:bg-surface-hover">I</button>
-          <button onMouseDown={cmd("createLink")} title={L(ar, "Link", "رابط")} className="h-7 w-7 rounded text-ink hover:bg-surface-hover">🔗</button>
-          <button onMouseDown={cmd("unlink")} title={L(ar, "Remove link", "شيل الرابط")} className="h-7 rounded px-1.5 text-xs text-ink hover:bg-surface-hover">⨯🔗</button>
+        <div className="absolute -top-10 right-0 z-30 flex items-center gap-0.5 rounded-lg border border-line bg-surface p-1 shadow-md" dir="ltr" onMouseDown={(e) => e.preventDefault()}>
+          <button onMouseDown={cmd("bold")} title={L(ar, "Bold", "عريض")} aria-label={L(ar, "Bold", "عريض")} className={`${tb} font-bold`}>B</button>
+          <button onMouseDown={cmd("italic")} title={L(ar, "Italic", "مائل")} aria-label={L(ar, "Italic", "مائل")} className={`${tb} italic`}>I</button>
+          <button onMouseDown={cmd("createLink")} title={L(ar, "Link", "رابط")} aria-label={L(ar, "Link", "رابط")} className={tb}>🔗</button>
+          <button onMouseDown={cmd("insertUnorderedList")} title={L(ar, "Bulleted list", "قائمة نقط")} aria-label={L(ar, "Bulleted list", "قائمة نقط")} className={tb}>
+            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor"><circle cx="4" cy="5" r="1.5" /><circle cx="4" cy="10" r="1.5" /><circle cx="4" cy="15" r="1.5" /><rect x="8" y="4" width="10" height="2" rx="1" /><rect x="8" y="9" width="10" height="2" rx="1" /><rect x="8" y="14" width="10" height="2" rx="1" /></svg>
+          </button>
+          <button onMouseDown={cmd("insertOrderedList")} title={L(ar, "Numbered list", "قائمة مرقمة")} aria-label={L(ar, "Numbered list", "قائمة مرقمة")} className={tb}>
+            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor"><text x="1" y="7" fontSize="6" fontWeight="700">1</text><text x="1" y="12.5" fontSize="6" fontWeight="700">2</text><text x="1" y="18" fontSize="6" fontWeight="700">3</text><rect x="8" y="4" width="10" height="2" rx="1" /><rect x="8" y="9" width="10" height="2" rx="1" /><rect x="8" y="14" width="10" height="2" rx="1" /></svg>
+          </button>
+          <span className="mx-0.5 h-5 w-px bg-line" />
+          <div className="relative">
+            <button onMouseDown={(e) => { e.preventDefault(); setMenu((m) => (m === "vars" ? "" : "vars")); }} aria-expanded={menu === "vars"} className={`${tb} gap-1 text-xs font-medium`}>
+              <span className="font-mono">{"{x}"}</span>
+              {L(ar, "Personalization", "تخصيص")}
+            </button>
+            {menu === "vars" && (
+              <div role="menu" className="absolute end-0 top-8 z-40 w-44 rounded-lg border border-line bg-surface p-1 shadow-lg" dir={ar ? "rtl" : "ltr"}>
+                {PERSONALIZATION.map(([tag, en, a]) => (
+                  <button key={tag} role="menuitem" onMouseDown={cmd("insertText", tag)} className="block w-full rounded-md px-2.5 py-1.5 text-start text-sm text-ink hover:bg-surface-hover">{L(ar, en, a)}</button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="relative">
+            <button onMouseDown={(e) => { e.preventDefault(); setMenu((m) => (m === "ai" ? "" : "ai")); }} aria-expanded={menu === "ai"} className={`${tb} gap-1 text-xs font-medium`}>
+              ✦ {L(ar, "Ask for changes", "اطلبي تعديل")}
+            </button>
+            {menu === "ai" && (
+              <div className="absolute end-0 top-8 z-40 w-52 rounded-lg border border-line bg-surface p-3 text-xs text-ink-muted shadow-lg" dir={ar ? "rtl" : "ltr"}>
+                <div className="mb-1 font-semibold text-ink">{L(ar, "Coming soon", "قريبًا")}</div>
+                {L(ar, "Ask for content changes to this text.", "هتقدري تطلبي تعديلات على النص ده.")}
+              </div>
+            )}
+          </div>
         </div>
       )}
       {/* no-grid: keep the dashboard's table striping and cell borders out of the email. */}

@@ -469,7 +469,12 @@ export function applyBranding(t: EmailTemplate, brand: EmailBrand): EmailTemplat
 // ---- Merge tags -------------------------------------------------------------
 export const MERGE_TAGS: { tag: string; label: string }[] = [
   { tag: "{{first_name}}", label: "First name" },
+  { tag: "{{last_name}}", label: "Last name" },
   { tag: "{{name}}", label: "Full name" },
+  { tag: "{{email}}", label: "Email" },
+  { tag: "{{city}}", label: "City" },
+  { tag: "{{governorate}}", label: "State/Province" },
+  { tag: "{{country}}", label: "Country" },
   { tag: "{{shop_name}}", label: "Shop name" },
   { tag: "{{discount_code}}", label: "Discount code" },
   { tag: "{{order_count}}", label: "Order count" },
@@ -486,6 +491,12 @@ export type MergeContext = Record<string, string>;
 export const MERGE_ALIASES: Record<string, string> = {
   "customer.first_name": "first_name",
   "customer.name": "name",
+  "customer.last_name": "last_name",
+  "customer.email": "email",
+  "customer.city": "city",
+  "customer.province": "governorate",
+  "customer.governorate": "governorate",
+  "customer.country": "country",
   "customer.orders_count": "order_count",
   "customer.total_spent": "total_spent",
   "shop.name": "shop_name",
@@ -509,7 +520,12 @@ export function applyMergeTags(text: string, ctx: MergeContext, encode: (v: stri
 /** Sample values so the editor preview reads like a real send. */
 export const SAMPLE_CONTEXT: MergeContext = {
   first_name: "Mariam",
+  last_name: "Hassan",
   name: "Mariam Hassan",
+  email: "mariam@example.com",
+  city: "Nasr City",
+  governorate: "Cairo",
+  country: "Egypt",
   shop_name: "Your store",
   shop_address: "",
   shop_phone: "",
@@ -529,17 +545,42 @@ const esc = (s: string) =>
 /** A colour from a template, kept to something CSS-safe. */
 const col = (c: string | undefined, fallback: string) => (c && /^#[0-9a-f]{3,8}$|^[a-z]+$|^rgba?\([\d\s.,%]+\)$/i.test(c.trim()) ? c.trim() : fallback);
 
-// Text allows a couple of simple, safe formatting marks the editor emits.
 /**
- * The small markup text sections use: **bold**, *italic*, [label](https://link)
- * and new lines. The editor's inline editing writes the same (see htmlToMarkup).
+ * The small markup text sections use: **bold**, *italic*, [label](https://link),
+ * new lines, and lists: lines starting "- " (bulleted) or "1. " (numbered).
+ * The editor's inline editing writes the same (see htmlToMarkup).
  */
-export function richText(s: string, linkColor = ""): string {
-  return esc(s)
-    .replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+|\{\{\s*[a-z_.]+\s*\}\})\)/gi, (_m, label: string, href: string) => `<a href="${href}" style="${linkColor ? `color:${linkColor};` : ""}text-decoration:underline">${label}</a>`)
-    .replace(/\n/g, "<br>")
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+export function richText(s: string, linkColor = "", dir: "ltr" | "rtl" = "ltr"): string {
+  const inline = (t: string) =>
+    esc(t)
+      .replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+|\{\{\s*[a-z_.]+\s*\}\})\)/gi, (_m, label: string, href: string) => `<a href="${href}" style="${linkColor ? `color:${linkColor};` : ""}text-decoration:underline">${label}</a>`)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+  const BULLET = /^\s*[-•]\s+(.*)$/;
+  const NUMBER = /^\s*\d+[.)]\s+(.*)$/;
+  // Lists: inline styles only (email apps drop <style>); the indent is on the email's start side.
+  const pad = dir === "rtl" ? "padding:0 1.4em 0 0" : "padding:0 0 0 1.4em";
+  const out: string[] = [];
+  let text: string[] = [];
+  const flush = () => {
+    if (text.length) out.push(text.map(inline).join("<br>"));
+    text = [];
+  };
+  const lines = String(s ?? "").split("\n");
+  for (let i = 0; i < lines.length; ) {
+    const kind = BULLET.test(lines[i]) ? "ul" : NUMBER.test(lines[i]) ? "ol" : "";
+    if (!kind) {
+      text.push(lines[i++]);
+      continue;
+    }
+    flush();
+    const re = kind === "ul" ? BULLET : NUMBER;
+    const items: string[] = [];
+    while (i < lines.length && re.test(lines[i])) items.push(`<li style="margin:0 0 4px">${inline(lines[i++].replace(re, "$1"))}</li>`);
+    out.push(`<${kind} style="margin:4px 0;${pad}">${items.join("")}</${kind}>`);
+  }
+  flush();
+  return out.join("");
 }
 
 const PLACEHOLDER = (label: string, h = 64) =>
@@ -766,7 +807,8 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
   // In the editor (ctx.__edit = "1") text is shown as typed, merge tags included, and marked for inline editing.
   const editing = ctx.__edit === "1";
   // `path` is the field the canvas writes an inline edit back to (see the editor's CanvasBlock).
-  const rich = (text: string, link: string, path = "text") => (editing ? `<div data-edit="${path}" data-rich="1">${richText(text, link)}</div>` : richText(m(text), link));
+  const textDir = ctx.__dir === "rtl" ? "rtl" : "ltr";
+  const rich = (text: string, link: string, path = "text") => (editing ? `<div data-edit="${path}" data-rich="1">${richText(text, link, textDir)}</div>` : richText(m(text), link, textDir));
   const mobile = ctx.__mobile === "1";
   const root = (ctx.site_url || "").replace(/\/+$/, "");
   const behind = col(b.background ?? "", col(theme.cardBg, "#ffffff"));
