@@ -13,6 +13,7 @@ import { aiRankSearch } from "@/lib/ai-search";
 import { buildPricedCart, type CartLine } from "@/lib/storefront-cart";
 import { getDomainVerificationCode, getPixelSnippet, invalidatePixelSnippet } from "@/lib/meta-pixel";
 import { pixelEventScript } from "@/lib/meta";
+import { metaContentId } from "@/lib/meta-ids";
 import { getGa4Snippet, getGscMeta } from "@/lib/ga4";
 
 // Re-exported so the admin actions keep one obvious place to call.
@@ -672,7 +673,7 @@ function productViewEvent(route: RenderRoute): string {
     const p = r.product;
     if (!p) return "";
     const v = (r.variant ?? (p.selected_or_first_available_variant as Record<string, unknown> | null) ?? null) as Record<string, unknown> | null;
-    const sku = String(v?.sku ?? "").trim();
+    const sku = v ? metaContentId(v.sku as string | null, String(v.id ?? "")) : "";
     const price = Number(v?.price ?? p.price ?? 0) / 100;
     return pixelEventScript("ViewContent", {
       content_type: "product",

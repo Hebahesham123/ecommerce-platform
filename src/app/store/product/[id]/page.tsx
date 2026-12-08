@@ -9,6 +9,7 @@ import { useCart } from "../../cart";
 import { IcChevron } from "@/components/icons";
 import { track } from "@/lib/shopper-client";
 import { metaTrack } from "@/lib/meta-client";
+import { metaContentId } from "@/lib/meta-ids";
 
 /**
  * A path inside this shop, and nothing else.
@@ -111,7 +112,7 @@ export default function ProductPage({ params }: { params: Promise<{ id: string }
         // Meta: the product on screen, by SKU (the catalog's id).
         metaTrack("ViewContent", {
           content_type: "product",
-          content_ids: [String(first?.sku || first?.id || id)],
+          content_ids: [first ? metaContentId(first.sku, first.id) : String(id)],
           content_name: res.data.name,
           value: Number(first?.price ?? res.data.priceMin ?? 0),
           currency: "EGP",

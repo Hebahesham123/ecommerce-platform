@@ -1,3 +1,4 @@
+import { metaContentId } from "@/lib/meta-ids";
 import "server-only";
 import { cookies } from "next/headers";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
@@ -573,7 +574,7 @@ export async function placeOrderCore(
       customerName: payload.customerName,
       city: payload.city,
       channel: opts.channel,
-      contentIds: [...new Set(payload.items.map((i) => i.sku || i.itemId))],
+      contentIds: [...new Set(payload.items.map((i) => metaContentId(i.sku, i.itemId)))],
       numItems: payload.items.reduce((n, i) => n + i.quantity, 0),
     });
 

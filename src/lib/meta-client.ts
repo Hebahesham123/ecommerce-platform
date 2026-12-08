@@ -1,5 +1,7 @@
 "use client";
 
+import { metaContentId } from "@/lib/meta-ids";
+
 /**
  * Fire a Meta event from a storefront page.
  *
@@ -36,7 +38,7 @@ export function metaTrack(event: string, data: Data = {}, eventId?: string): voi
 export type MetaLine = { sku: string | null; itemId: string; price: number; quantity: number };
 
 export function metaContents(lines: MetaLine[]) {
-  const ids = lines.map((l) => (l.sku || l.itemId).trim());
+  const ids = lines.map((l) => metaContentId(l.sku, l.itemId));
   return {
     content_type: "product",
     content_ids: [...new Set(ids)],

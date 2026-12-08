@@ -3,6 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
 import { sendServerEvent } from "@/lib/meta-events";
+import { metaContentId } from "@/lib/meta-ids";
 import { publicSiteUrl } from "@/lib/meta-config";
 import {
   renderStorefront,
@@ -1145,7 +1146,7 @@ function recordAdds(req: Request, catalog: Catalog, adds: { id: string; quantity
   for (const a of adds) {
     const hit = catalog.variantById.get(a.id);
     if (!hit) continue;
-    const sku = String(hit.variant.sku ?? "").trim() || String(hit.variant.id ?? a.id);
+    const sku = metaContentId(hit.variant.sku, String(hit.variant.id ?? a.id));
     const price = Number(hit.variant.price) / 100;
     void sendServerEvent({
       name: "AddToCart",

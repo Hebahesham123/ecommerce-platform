@@ -1,6 +1,7 @@
 import "server-only";
 import { getServerSupabase } from "@/lib/supabase/server";
 import { handleize } from "@/lib/storefront-data";
+import { metaContentId } from "@/lib/meta-ids";
 
 /**
  * The store's products as Meta's catalog rows, one row per variant.
@@ -88,7 +89,7 @@ export async function catalogRows(site: string): Promise<CatalogRow[]> {
       .trim()
       .slice(0, 5000);
     rows.push({
-      id: (it.sku ?? "").trim() || it.id,
+      id: metaContentId(it.sku, it.id),
       item_group_id: handle,
       title: title.slice(0, 200),
       description: desc || title,
