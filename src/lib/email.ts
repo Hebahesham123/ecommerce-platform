@@ -8,6 +8,7 @@
 // server (email_templates); see src/lib/email-store.ts.
 
 import { SOCIAL_NETWORKS, type SocialNetwork } from "./social-icons";
+import { liquidError, renderLiquid } from "./email-liquid";
 
 export type Align = "left" | "center" | "right";
 export type ButtonShape = "square" | "rounded" | "pill";
@@ -1146,11 +1147,17 @@ ${it.showButton !== false && label ? `<div style="margin-top:12px">${btnHtml(edi
       const html = (b.html || "").trim();
       if (!html)
         return editing
-          ? `<div style="background:#f3f4f6;padding:46px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif"><div style="font:700 30px monospace;line-height:1">{/}</div><div style="margin-top:8px">Custom HTML</div></div>`
+          ? `<div style="background:#f3f4f6;padding:46px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif"><div style="font:700 30px monospace;line-height:1">{/}</div><div style="margin-top:8px">Custom Liquid</div></div>`
           : "";
-      // Cleaned on the server when the template is saved (sanitizeTemplateHtml in actions); the canvas also drops scripts and handlers.
-      // Values (a customer's name…) are text, never markup: escaped as they go in.
-      return applyMergeTags(editing ? previewSafe(html) : html, ctx, (v) => esc(v).replace(/'/g, "&#39;"));
+      // Liquid (lib/email-liquid): output escaped unless | raw, no includes, time/size limits.
+      // The source is cleaned when the template is saved; what it renders to loses scripts,
+      // frames, handlers and javascript: links too — on the canvas and in the email.
+      const out = renderLiquid(html, ctx);
+      if (out.error)
+        return editing
+          ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 14px;color:#b91c1c;font:13px/1.5 sans-serif"><b>Liquid error:</b> ${esc(out.error)}</div>`
+          : "";
+      return previewSafe(out.html);
     }
     default:
       return "";
@@ -1234,6 +1241,7 @@ export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; s
       }
     }
     if (b.type === "giftcard" && !b.productId && noLink(b.href)) errors.push({ code: "choose_gift_card", level: "error", blockId: b.id });
+    if (b.type === "html" && b.html.trim() && liquidError(b.html)) errors.push({ code: "liquid_error", level: "error", blockId: b.id });
     if (b.type === "button" && noLink(b.href)) (o.strict ? errors : warnings).push({ code: o.strict ? "button_link_required" : "link_empty", level: o.strict ? "error" : "warning", blockId: b.id });
   }
   return { errors, warnings };
@@ -1518,7 +1526,7 @@ export const BLOCK_LABELS: Record<EmailBlockType, { en: string; ar: string }> = 
   discount: { en: "Discount", ar: "خصم" },
   imagetext: { en: "Image with text", ar: "صورة مع نص" },
   columns: { en: "Multicolumn", ar: "أعمدة" },
-  html: { en: "Custom HTML", ar: "HTML مخصص" },
+  html: { en: "Custom Liquid", ar: "Liquid مخصص" },
 };
 
 /** A section's name on the canvas and in its panel (an express checkout is a product section underneath). */
@@ -1570,7 +1578,7 @@ export const SECTION_GROUPS: { id: string; en: string; ar: string; items: { kind
     en: "Custom",
     ar: "مخصص",
     items: [
-      { kind: "html", en: "Custom HTML", ar: "HTML مخصص" },
+      { kind: "html", en: "Custom Liquid", ar: "Liquid مخصص" },
       { kind: "logo", en: "Header", ar: "الهيدر" },
     ],
   },

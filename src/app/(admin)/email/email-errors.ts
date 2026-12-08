@@ -20,6 +20,7 @@ export const ERRORS: Record<string, { ar: string; en: string }> = {
   campaign_already_sent: { ar: "هذه الحملة أُرسلت بالفعل.", en: "This campaign has already been sent." },
   only_drafts_can_be_deleted: { ar: "يمكن حذف المسودات فقط.", en: "Only drafts can be deleted." },
   add_products: { ar: "اختاري منتج", en: "Select a product" },
+  liquid_error: { ar: "فيه غلط في كود Liquid — صلّحيه من السكشن.", en: "There's an error in the Liquid code — fix it in the section." },
   choose_collection: { ar: "اختاري مجموعة", en: "Select a collection" },
   choose_segment: { ar: "اختاري الشريحة", en: "Select a segment" },
   button_link_required: { ar: "ضيفي رابط للزرار", en: "Add a button link" },

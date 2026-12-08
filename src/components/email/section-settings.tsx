@@ -7,7 +7,7 @@ import { IcEye, IcEyeOff, IcChevron, IcX, IcSearch } from "@/components/icons";
 import { listStoreProducts } from "@/app/store/actions";
 import { listCollections } from "@/app/(admin)/collections/actions";
 import { SOCIAL_NETWORKS } from "@/lib/social-icons";
-import { EMAIL_FONTS, PICK_MAX, buttonWidthOf, type ButtonWidth, DEFAULT_TIMEZONE, MERGE_TAGS, blockLabel, countdownEnd, tzLabel, upgradeCountdown, videoInfo, wallTimeToEpoch, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, DYNAMIC_DEFAULT, DYNAMIC_MAX, dynamicCount, dynamicSpec, isPersonal, type DynamicDisplay } from "@/lib/email";
+import { EMAIL_FONTS, PICK_MAX, buttonWidthOf, type ButtonWidth, DEFAULT_TIMEZONE, blockLabel, countdownEnd, tzLabel, upgradeCountdown, videoInfo, wallTimeToEpoch, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, DYNAMIC_DEFAULT, DYNAMIC_MAX, dynamicCount, dynamicSpec, isPersonal, type DynamicDisplay } from "@/lib/email";
 import { toEmailProduct } from "@/lib/email-picker";
 import { discountRequirements, discountTitle } from "@/lib/email-discount";
 import { CollectionsPicker, DiscountPicker, GiftCardPanel, ProductPicker, type PickerCollection } from "./pickers";
@@ -1809,46 +1809,17 @@ function CodeEditor({ value, onChange, label }: { value: string; onChange: (v: s
   );
 }
 
-const HTML_VARS = [
-  ...MERGE_TAGS.map((t) => t.tag),
-  "{{customer.first_name}}",
-  "{{shop.name}}",
-  "{{discount.code}}",
-  "{{unsubscribe.url}}",
-];
-
+/** Custom Liquid: only the code (Shopify's panel has no Layout group here). */
 function HtmlPanel({ b, set, ar }: P3<HtmlBlock>) {
-  const [copied, setCopied] = useState("");
   return (
-    <>
-      <Group title={L(ar, "Code", "الكود")}>
-        <p className="text-xs text-ink-soft">
-          {L(ar, "Add a custom section with HTML and template variables.", "ضيفي سكشن مخصص بـ HTML ومتغيرات القالب.")}{" "}
-          <a href="https://www.caniemail.com/" target="_blank" rel="noreferrer" className="text-ink underline">{L(ar, "What works in email", "إيه اللي بيشتغل في الإيميل")}</a>
-        </p>
-        <CodeEditor value={b.html} onChange={(html) => set({ html })} label={L(ar, "HTML", "HTML")} />
-        <p className="text-xs text-ink-soft">{L(ar, "Tables and inline styles work best in email. Scripts, forms and event handlers are removed when you save.", "الجداول والـ inline styles هي الأنسب للإيميل. الـ scripts والفورمز والـ event handlers بتتشال وقت الحفظ.")}</p>
-      </Group>
-      <Group title={L(ar, "Variables", "المتغيرات")}>
-        <p className="text-xs text-ink-soft">{L(ar, "Click one to copy it.", "دوسي على أي واحد علشان تنسخيه.")}</p>
-        <div className="flex flex-wrap gap-1.5" dir="ltr">
-          {HTML_VARS.map((v) => (
-            <button
-              key={v}
-              type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(v);
-                setCopied(v);
-                setTimeout(() => setCopied((c) => (c === v ? "" : c)), 1200);
-              }}
-              className="rounded-md border border-line bg-surface-page px-2 py-1 font-mono text-[11px] text-ink hover:border-ink-soft"
-            >
-              {copied === v ? L(ar, "Copied", "اتنسخ") : v}
-            </button>
-          ))}
-        </div>
-      </Group>
-      <SectionLayout block={b} set={set} ar={ar} />
-    </>
+    <Group title={L(ar, "Code", "الكود")}>
+      <CodeEditor value={b.html} onChange={(html) => set({ html })} label="Liquid" />
+      <p className="text-xs text-ink-soft">
+        {L(ar, "Add a custom section with HTML and Liquid.", "ضيفي سكشن مخصص بـ HTML وLiquid.")}{" "}
+        <a href="https://liquidjs.com/tutorials/intro-to-liquid.html" target="_blank" rel="noreferrer" className="text-ink underline">
+          {L(ar, "Learn more about Liquid", "اعرفي أكتر عن Liquid")}
+        </a>
+      </p>
+    </Group>
   );
 }

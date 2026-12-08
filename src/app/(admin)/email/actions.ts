@@ -22,6 +22,7 @@ import {
 import { catalogStatus, dynamicLists, giftCardProducts, pickerCollections, pickerProducts, type PickerProduct } from "@/lib/email-catalog";
 import { readEmailBrand, readUtmDefaults } from "@/lib/email-campaigns";
 import { safeEmailHtml } from "@/lib/safe-html";
+import { shieldLiquid } from "@/lib/email-liquid";
 import { presetSegments, type Segment } from "@/lib/segments";
 import { readSmtp, sendMail } from "@/lib/mailer";
 import { sendBlocker } from "@/lib/email-links";
@@ -136,7 +137,7 @@ export async function saveTemplateAction(t: EmailTemplate): Promise<R<EmailTempl
     subject: String(t.subject ?? "").slice(0, 300),
     preheader: String(t.preheader ?? "").slice(0, 300),
     theme: t.theme ?? DEFAULT_THEME,
-    blocks: Array.isArray(t.blocks) ? t.blocks.map((b) => (b?.type === "html" ? { ...b, html: safeEmailHtml(b.html) } : b)) : [],
+    blocks: Array.isArray(t.blocks) ? t.blocks.map((b) => (b?.type === "html" ? { ...b, html: shieldLiquid(b.html, safeEmailHtml) } : b)) : [],
     updated_at: new Date().toISOString(),
   };
   const { data, error } = await getServerSupabase().from("email_templates").upsert(row, { onConflict: "id" }).select("*").single();
