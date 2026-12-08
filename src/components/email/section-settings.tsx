@@ -8,7 +8,7 @@ import { listStoreProducts, type StoreProduct } from "@/app/store/actions";
 import { listCollections } from "@/app/(admin)/collections/actions";
 import type { Collection } from "@/lib/collections";
 import { SOCIAL_NETWORKS } from "@/lib/social-icons";
-import { BLOCK_LABELS, EMAIL_FONTS, type Align, type EmailBlock, type EmailProduct, type EmailTheme, type ColumnItem } from "@/lib/email";
+import { BLOCK_LABELS, EMAIL_FONTS, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailProduct, type EmailTheme, type ColumnItem } from "@/lib/email";
 
 /**
  * The left-hand panel of the email editor: the settings of the selected section
@@ -99,6 +99,7 @@ function Num({ value, onChange, min = 0, max = 200, suffix }: { value: number; o
 function FontSelect({ value, onChange, ar }: { value: string | undefined; onChange: (v: string) => void; ar: boolean }) {
   return (
     <Field label={L(ar, "Font", "الخط")}>
+
       <div className="relative">
         <span className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 font-serif text-[15px] text-ink-muted">A</span>
         <select value={value ?? ""} onChange={(e) => onChange(e.target.value)} className={`${inputCls} appearance-none ps-8 pe-8`}>
@@ -110,6 +111,10 @@ function FontSelect({ value, onChange, ar }: { value: string | undefined; onChan
         </select>
         <span className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-[10px] leading-[0.6] text-ink-muted">▲<br />▼</span>
       </div>
+      <span className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
+        <Info text={L(ar, "Some email apps don't have every font and show a similar one instead.", "بعض برامج الإيميل مش عندها كل الخطوط، فبتعرض خط شبهه.")} />
+        {L(ar, "Some inboxes use a fallback font.", "بعض البرامج بتستخدم خط بديل.")}
+      </span>
     </Field>
   );
 }
@@ -156,6 +161,101 @@ function AlignField({ value, onChange, ar }: { value: Align; onChange: (a: Align
   );
 }
 
+function Info({ text }: { text: string }) {
+  return (
+    <span title={text} aria-label={text} className="inline-flex h-4 w-4 shrink-0 cursor-help items-center justify-center rounded-full border border-ink-soft text-[10px] font-semibold text-ink-soft">
+      i
+    </span>
+  );
+}
+
+/** Square / rounded / pill. */
+function ShapePicker({ value, onChange, ar }: { value: ButtonShape; onChange: (v: ButtonShape) => void; ar: boolean }) {
+  const r: Record<ButtonShape, number> = { square: 0, rounded: 5, pill: 9 };
+  return (
+    <Field label={L(ar, "Shape", "الشكل")}>
+      <Segmented
+        value={value}
+        onChange={onChange}
+        options={(["square", "rounded", "pill"] as ButtonShape[]).map((v) => ({
+          v,
+          title: v === "square" ? L(ar, "Square", "مربع") : v === "rounded" ? L(ar, "Rounded", "مدوّر") : L(ar, "Pill", "كبسولة"),
+          label: <svg viewBox="0 0 28 18" className="h-4 w-7" fill="none" stroke="currentColor" strokeWidth="1.6"><rect x="2" y="3" width="24" height="12" rx={r[v]} /></svg>,
+        }))}
+      />
+    </Field>
+  );
+}
+
+// Products and collections for LinkInput, loaded once per page.
+let linkTargets: Promise<{ label: string; kind: string; href: string }[]> | null = null;
+function loadLinkTargets() {
+  if (!linkTargets) {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    linkTargets = Promise.all([listStoreProducts(), listCollections()]).then(([p, c]) => [
+      ...(p.ok ? p.data.map((x) => ({ label: x.name, kind: "product", href: `${origin}/store/product/${x.id}` })) : []),
+      ...(c.ok ? c.data.map((x) => ({ label: x.title, kind: "collection", href: `${origin}/shop/collections/${x.handle}` })) : []),
+    ]);
+  }
+  return linkTargets;
+}
+
+/** "Paste a link or search": a URL as typed, or pick one of the store's products or collections. */
+function LinkInput({ value, onChange, ar, label }: { value: string; onChange: (v: string) => void; ar: boolean; label?: string }) {
+  const [q, setQ] = useState(value);
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState<{ label: string; kind: string; href: string }[]>([]);
+  useEffect(() => setQ(value), [value]);
+  const isUrl = /^(https?:\/\/|mailto:|tel:|\{\{)/i.test(q.trim());
+  useEffect(() => {
+    if (open && !isUrl && q.trim().length >= 1) void loadLinkTargets().then(setAll);
+  }, [open, isUrl, q]);
+  const hits = isUrl ? [] : all.filter((t) => t.label.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8);
+  return (
+    <Field label={label ?? L(ar, "Link", "الرابط")}>
+      <div className="relative">
+        <IcSearch className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
+        <input
+          value={q}
+          dir="ltr"
+          placeholder={L(ar, "Paste a link or search", "الصقي رابط أو دوّري")}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setOpen(true);
+            if (/^(https?:\/\/|mailto:|tel:|\{\{)/i.test(e.target.value.trim()) || e.target.value === "") onChange(e.target.value.trim());
+          }}
+          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          className={`${inputCls} ps-8`}
+        />
+        {open && hits.length > 0 && (
+          <div className="absolute inset-x-0 top-10 z-30 max-h-60 overflow-y-auto rounded-lg border border-line bg-surface shadow-lg">
+            {hits.map((t) => (
+              <button
+                key={t.href}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onChange(t.href);
+                  setQ(t.href);
+                  setOpen(false);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-start text-sm hover:bg-surface-hover"
+              >
+                <span className="min-w-0 flex-1 truncate text-ink">{t.label}</span>
+                <span className="text-xs text-ink-soft">{t.kind === "product" ? L(ar, "Product", "منتج") : L(ar, "Collection", "مجموعة")}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {!isUrl && q.trim() && hits.length === 0 && open && (
+        <span className="mt-1 block text-xs text-ink-soft">{L(ar, "Type a full link (https://…) or a product or collection name.", "اكتبي رابط كامل (https://…) أو اسم منتج أو مجموعة.")}</span>
+      )}
+    </Field>
+  );
+}
+
 /** Shopify's colour row: a round swatch, the name, the hex under it. */
 export function ColorRow({ label, value, onChange, allowEmpty }: { label: string; value: string; onChange: (v: string) => void; allowEmpty?: boolean }) {
   const [hex, setHex] = useState(value);
@@ -191,7 +291,16 @@ export function ColorRow({ label, value, onChange, allowEmpty }: { label: string
   );
 }
 
-function ImageField({ label, value, onChange, ar }: { label: string; value: string; onChange: (v: string) => void; ar: boolean }) {
+/** The file name at the end of a picture's address, for showing under its thumbnail. */
+export function fileNameOf(url: string): string {
+  try {
+    return decodeURIComponent(url.split("?")[0].split("#")[0].split("/").pop() ?? "").slice(0, 80);
+  } catch {
+    return "";
+  }
+}
+
+function ImageField({ label, value, onChange, ar, name, freeImages }: { label: string; value: string; onChange: (v: string) => void; ar: boolean; name?: string; freeImages?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <Field label={label}>
@@ -205,12 +314,21 @@ function ImageField({ label, value, onChange, ar }: { label: string; value: stri
             {value ? L(ar, "Change", "تغيير") : L(ar, "Select image", "اختيار صورة")}
           </button>
           {value && (
+            <span className="truncate text-xs text-ink-muted" dir="ltr" title={name || fileNameOf(value)}>{name || fileNameOf(value)}</span>
+          )}
+          {value && (
             <button type="button" onClick={() => onChange("")} className="text-start text-xs text-rose-600 hover:underline">
               {L(ar, "Remove", "إزالة")}
             </button>
           )}
         </div>
       </div>
+      {freeImages && (
+        // Stub: no free stock-image library is connected yet.
+        <button type="button" disabled title={L(ar, "Coming soon", "قريبًا")} className="mt-2 h-8 w-full rounded-lg border border-dashed border-line text-xs text-ink-soft">
+          {L(ar, "Explore free images (coming soon)", "صور مجانية (قريبًا)")}
+        </button>
+      )}
       {open && createPortal(<ImagePicker value={value} onChange={(v) => { onChange(v); setOpen(false); }} onClose={() => setOpen(false)} ar={ar} />, document.body)}
     </Field>
   );
@@ -447,7 +565,8 @@ function ContentRow({ label, icon, shown, onToggle, onOpen, ar }: { label: strin
   return (
     <div className={`group flex items-center gap-2.5 rounded-lg px-2 py-2 ${shown ? "text-ink" : "bg-surface-page text-ink-soft"} hover:bg-surface-hover`}>
       <span className="shrink-0">{icon}</span>
-      <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-start text-sm">{label}</button>
+      {/* A hidden element can't be opened until it is shown again. */}
+      <button type="button" onClick={shown ? onOpen : undefined} disabled={!shown} className="min-w-0 flex-1 text-start text-sm disabled:cursor-default">{label}</button>
       {onToggle && (
         <button
           type="button"
@@ -460,7 +579,7 @@ function ContentRow({ label, icon, shown, onToggle, onOpen, ar }: { label: strin
         </button>
       )}
       {onOpen && (
-        <button type="button" onClick={onOpen} aria-label={label} className="text-ink-soft">
+        <button type="button" onClick={shown ? onOpen : undefined} disabled={!shown} aria-label={label} className="text-ink-soft disabled:opacity-40">
           <IcChevron className="h-4 w-4 rtl:rotate-180" />
         </button>
       )}
@@ -593,13 +712,38 @@ function FooterSub({ block: b, set, ar, which }: { block: FooterBlock; set: Upd<
     );
   }
   if (which === "extra") {
+    const toggle = (label: string, shown: boolean, onToggle?: () => void, hint?: string) => (
+      <div className="flex items-center py-1.5">
+        <span className={`flex-1 text-sm ${shown ? "text-ink" : "text-ink-soft"}`}>{label}</span>
+        {hint && <span className="me-2 text-xs text-ink-soft">{hint}</span>}
+        <button type="button" onClick={onToggle} disabled={!onToggle} aria-label={label} aria-pressed={shown} className="text-ink hover:text-ink-muted disabled:cursor-not-allowed disabled:opacity-50">
+          {shown ? <IcEye className="h-4 w-4" /> : <IcEyeOff className="h-4 w-4 text-ink-soft" />}
+        </button>
+      </div>
+    );
     return (
-      <Group>
-        <Field label={L(ar, "Text", "النص")}><Area value={b.text} onChange={(text) => set({ text })} rows={5} /></Field>
-        <p className="text-xs text-ink-soft">
-          {L(ar, "Shows under the shop information. **bold** and {{shop_name}} work here. The unsubscribe link is always added at the bottom.", "بيظهر تحت بيانات المتجر. **عريض** و {{shop_name}} بيشتغلوا هنا. رابط إلغاء الاشتراك بيتضاف تحت دايمًا.")}
-        </p>
-      </Group>
+      <>
+        <div className="border-b border-line px-5 py-3">
+          {toggle(L(ar, "Unsubscribe details", "تفاصيل إلغاء الاشتراك"), true, undefined, L(ar, "Required", "إجباري"))}
+          {toggle(L(ar, "Copyright", "حقوق النشر"), Boolean(b.showCopyright), () => set({ showCopyright: !b.showCopyright }))}
+          {toggle(L(ar, "Legal details", "بيانات قانونية"), Boolean(b.showLegal), () => set({ showLegal: !b.showLegal }))}
+          {b.showLegal && (
+            <div className="pt-2">
+              <Area value={b.legal ?? ""} onChange={(legal) => set({ legal })} rows={3} />
+            </div>
+          )}
+        </div>
+        <Group title={L(ar, "Text", "النص")}>
+          <Area value={b.text} onChange={(text) => set({ text })} rows={4} />
+          <p className="text-xs text-ink-soft">{L(ar, "Shows under the shop information. **bold**, [link](https://…) and {{shop_name}} work here.", "بيظهر تحت بيانات المتجر. **عريض** و [رابط](https://…) و {{shop_name}} بيشتغلوا هنا.")}</p>
+        </Group>
+        <Group title={L(ar, "Style", "الشكل")}>
+          <FontSelect value={b.font} onChange={(font) => set({ font: font || undefined })} ar={ar} />
+          <Field label={L(ar, "Font size", "حجم الخط")}><Num value={b.size ?? 12} min={9} max={24} onChange={(size) => set({ size })} /></Field>
+          <ColorRow label={L(ar, "Links", "الروابط")} value={b.linkColor ?? b.color ?? "#FFFFFF"} onChange={(linkColor) => set({ linkColor })} />
+          <ColorRow label={L(ar, "Text", "النص")} value={b.color ?? (b.background ? "#FFFFFF" : "#6B7280")} onChange={(color) => set({ color })} />
+        </Group>
+      </>
     );
   }
   return null;
@@ -662,31 +806,54 @@ function SubBody({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<Ema
 function Body({ block: b, set, ar, openSub }: { block: EmailBlock; set: Upd<EmailBlock>; ar: boolean; openSub: (key: string, title: string) => void }) {
   const [picking, setPicking] = useState(false);
   switch (b.type) {
-    case "logo":
+    case "logo": {
+      const mode = b.mode ?? (b.src ? "logo" : "name");
       return (
         <>
-          <Group title={L(ar, "Content", "المحتوى")}>
-            <ImageField label={L(ar, "Logo image", "صورة اللوجو")} value={b.src} onChange={(src) => set({ src })} ar={ar} />
-            {b.src ? (
-              <Field label={L(ar, "Logo width", "عرض اللوجو")}><Num value={b.width} min={40} max={400} onChange={(width) => set({ width })} /></Field>
-            ) : (
+          <Group title={L(ar, "Store branding", "هوية المتجر")}>
+            <Segmented value={mode} onChange={(m) => set({ mode: m })} options={[{ v: "logo", label: L(ar, "Logo", "لوجو") }, { v: "name", label: L(ar, "Store name", "اسم المتجر") }]} />
+            {mode === "logo" ? (
               <>
-                <Field label={L(ar, "Store name text", "نص اسم المتجر")}><Text value={b.text ?? "{{shop_name}}"} onChange={(text) => set({ text })} /></Field>
-                <Field label={L(ar, "Text size", "حجم النص")}><Num value={b.size ?? 30} min={14} max={60} onChange={(size) => set({ size })} /></Field>
-                <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color ?? "#333333"} onChange={(color) => set({ color })} />
+                <ImageField label={L(ar, "Logo", "اللوجو")} value={b.src} onChange={(src) => set({ src })} ar={ar} />
+                <Field label={L(ar, "Logo width", "عرض اللوجو")}><Num value={b.width} min={40} max={400} onChange={(width) => set({ width })} /></Field>
               </>
+            ) : (
+              <Field label={L(ar, "Store name", "اسم المتجر")}><Text value={b.text ?? "{{shop_name}}"} onChange={(text) => set({ text })} /></Field>
             )}
-            <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
           </Group>
-          <SectionLayout block={b} set={set} ar={ar} />
+          {mode === "name" && (
+            <Group title={L(ar, "Typography", "الكتابة")}>
+              <FontSelect value={b.font} onChange={(font) => set({ font: font || undefined })} ar={ar} />
+              <Field label={L(ar, "Font size", "حجم الخط")}><Num value={b.size ?? 25} min={12} max={60} onChange={(size) => set({ size })} /></Field>
+              <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color ?? "#333333"} onChange={(color) => set({ color })} />
+            </Group>
+          )}
+          <SectionLayout block={b} set={set} ar={ar}>
+            <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
+          </SectionLayout>
         </>
       );
+    }
     case "image":
       return (
         <>
-          <Group title={L(ar, "Content", "المحتوى")}>
-            <ImageField label={L(ar, "Image", "الصورة")} value={b.src} onChange={(src) => set({ src })} ar={ar} />
-            <Field label={L(ar, "Link", "الرابط")}><Text value={b.href} onChange={(href) => set({ href })} placeholder="https://" dir="ltr" /></Field>
+          <Group title={L(ar, "Image", "الصورة")}>
+            <ImageField label={L(ar, "File", "الملف")} value={b.src} name={b.name} onChange={(src) => set({ src, name: src ? fileNameOf(src) : "" })} ar={ar} freeImages />
+            <Field label={L(ar, "Alt text (optional)", "وصف الصورة (اختياري)")}><Text value={b.alt ?? ""} onChange={(alt) => set({ alt })} placeholder={L(ar, "What the image shows", "الصورة فيها إيه")} /></Field>
+            <LinkInput value={b.href} onChange={(href) => set({ href })} ar={ar} label={L(ar, "URL", "الرابط")} />
+          </Group>
+          <Group title={L(ar, "Style", "الشكل")}>
+            <Field label={L(ar, "Image shape", "شكل الصورة")}>
+              <Segmented
+                value={b.shape ?? "none"}
+                onChange={(shape) => set({ shape })}
+                options={(["none", "square", "rounded", "circle"] as ImageShape[]).map((v) => ({
+                  v,
+                  title: v,
+                  label: v === "none" ? L(ar, "None", "بدون") : <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx={v === "square" ? 0 : v === "rounded" ? 3 : 6} /></svg>,
+                }))}
+              />
+            </Field>
           </Group>
           <SectionLayout block={b} set={set} ar={ar}>
             <Field label={L(ar, "Image width", "عرض الصورة")}><Num value={b.width ?? 100} min={20} max={100} suffix="%" onChange={(width) => set({ width })} /></Field>
@@ -700,45 +867,73 @@ function Body({ block: b, set, ar, openSub }: { block: EmailBlock; set: Upd<Emai
         <>
           <Group title={L(ar, "Content", "المحتوى")}>
             <Area value={b.text} onChange={(text) => set({ text })} rows={b.type === "heading" ? 3 : 6} />
-            <p className="text-xs text-ink-soft">{L(ar, "**bold**, *italic*, and {{first_name}} work here.", "**عريض** و *مائل* و {{first_name}} بتشتغل هنا.")}</p>
+            <p className="text-xs text-ink-soft">
+              {L(ar, "You can also type straight into the email. **bold**, *italic*, [link](https://…) and {{first_name}} work here.", "تقدري تكتبي في الإيميل نفسه كمان. **عريض** و *مائل* و [رابط](https://…) و {{first_name}} بيشتغلوا هنا.")}
+            </p>
           </Group>
-          <SectionLayout block={b} set={set} ar={ar}>
-            <Field label={L(ar, "Text size", "حجم النص")}>
+          <Group title={L(ar, "Style", "الشكل")}>
+            <FontSelect value={b.font} onChange={(font) => set({ font: font || undefined })} ar={ar} />
+            <Field label={L(ar, "Font size", "حجم الخط")}>
               <Num value={b.type === "heading" ? b.size : b.size ?? 16} min={10} max={72} onChange={(size) => set({ size })} />
             </Field>
             <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color} onChange={(color) => set({ color })} />
+            <ColorRow label={L(ar, "Link color", "لون الروابط")} value={b.linkColor ?? b.color} onChange={(linkColor) => set({ linkColor })} />
             {b.type === "heading" && <Check label={L(ar, "Italic", "مائل")} checked={Boolean(b.italic)} onChange={(italic) => set({ italic })} />}
+          </Group>
+          <SectionLayout block={b} set={set} ar={ar}>
             <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
           </SectionLayout>
         </>
       );
-    case "button":
+    case "button": {
+      const shape: ButtonShape = b.shape ?? (b.radius == null ? "rounded" : b.radius === 0 ? "square" : b.radius >= 20 ? "pill" : "rounded");
       return (
         <>
           <Group title={L(ar, "Content", "المحتوى")}>
             <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.text} onChange={(text) => set({ text })} /></Field>
-            <Field label={L(ar, "Link", "الرابط")}><Text value={b.href} onChange={(href) => set({ href })} placeholder="https://" dir="ltr" /></Field>
+            <LinkInput value={b.href} onChange={(href) => set({ href })} ar={ar} label={L(ar, "URL", "الرابط")} />
           </Group>
           <Group title={L(ar, "Style", "الشكل")}>
-            <Segmented value={b.outline ? "outline" : "solid"} onChange={(v) => set({ outline: v === "outline" })} options={[{ v: "solid", label: L(ar, "Filled", "ممتلئ") }, { v: "outline", label: L(ar, "Outline", "إطار") }]} />
+            <FontSelect value={b.font} onChange={(font) => set({ font: font || undefined })} ar={ar} />
+            <Field label={L(ar, "Font size", "حجم الخط")}><Num value={b.size ?? 16} min={10} max={32} onChange={(size) => set({ size })} /></Field>
+            <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color} onChange={(color) => set({ color })} />
             <ColorRow label={L(ar, "Button color", "لون الزرار")} value={b.bg} onChange={(v) => set({ bg: v } as Partial<EmailBlock>)} />
-            {!b.outline && <ColorRow label={L(ar, "Label color", "لون النص")} value={b.color} onChange={(color) => set({ color })} />}
-            <Field label={L(ar, "Corner radius", "استدارة الحواف")}><Num value={b.radius ?? 4} max={40} onChange={(radius) => set({ radius })} /></Field>
-            <Check label={L(ar, "Full width", "بعرض كامل")} checked={Boolean(b.fullWidth)} onChange={(fullWidth) => set({ fullWidth })} />
+            <Field label={L(ar, "Fill", "التعبئة")}>
+              <Segmented value={b.outline ? "outline" : "solid"} onChange={(v) => set({ outline: v === "outline" })} options={[{ v: "solid", label: L(ar, "Solid", "ممتلئ") }, { v: "outline", label: L(ar, "Outline", "إطار") }]} />
+            </Field>
+            <ShapePicker value={shape} onChange={(sh) => set({ shape: sh })} ar={ar} />
+            <Field label={L(ar, "Width", "العرض")}>
+              <Segmented value={b.fullWidth ? "full" : "auto"} onChange={(v) => set({ fullWidth: v === "full" })} options={[{ v: "auto", label: L(ar, "Auto", "تلقائي") }, { v: "full", label: L(ar, "Full", "كامل") }]} />
+            </Field>
           </Group>
           <SectionLayout block={b} set={set} ar={ar}>
             <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
           </SectionLayout>
         </>
       );
+    }
     case "divider":
       return (
         <>
           <Group title={L(ar, "Style", "الشكل")}>
-            <ColorRow label={L(ar, "Line color", "لون الخط")} value={b.color} onChange={(color) => set({ color })} />
-            <Field label={L(ar, "Thickness", "السُمك")}><Num value={b.thickness ?? 1} min={1} max={10} onChange={(thickness) => set({ thickness })} /></Field>
+            <Field label={L(ar, "Stroke", "نوع الخط")}>
+              <Segmented
+                value={b.stroke ?? "solid"}
+                onChange={(stroke) => set({ stroke })}
+                options={(["solid", "dashed", "dotted"] as const).map((v) => ({
+                  v,
+                  title: v,
+                  label: <svg viewBox="0 0 40 6" className="h-2 w-10"><line x1="1" y1="3" x2="39" y2="3" stroke="currentColor" strokeWidth="2" strokeDasharray={v === "dashed" ? "6 4" : v === "dotted" ? "1 4" : undefined} strokeLinecap="round" /></svg>,
+                }))}
+              />
+            </Field>
+            <Field label={L(ar, "Thickness", "السُمك")}><Num value={b.thickness ?? 2} min={1} max={10} onChange={(thickness) => set({ thickness })} /></Field>
+            <Field label={L(ar, "Width", "العرض")}><Num value={b.width ?? 100} min={5} max={100} suffix="%" onChange={(width) => set({ width })} /></Field>
+            <ColorRow label={L(ar, "Divider color", "لون الفاصل")} value={b.color} onChange={(color) => set({ color })} />
           </Group>
-          <SectionLayout block={b} set={set} ar={ar} />
+          <SectionLayout block={b} set={set} ar={ar}>
+            <AlignField value={b.align ?? "center"} onChange={(align) => set({ align })} ar={ar} />
+          </SectionLayout>
         </>
       );
     case "spacer":
