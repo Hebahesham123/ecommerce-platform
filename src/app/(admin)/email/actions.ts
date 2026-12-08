@@ -458,12 +458,22 @@ export async function openDraftAction(templateId: string): Promise<R<DraftView>>
   }
 }
 
-/** Autosave of the email's details (name, subject, audience…) into its campaign; its status is left alone. */
+/**
+ * Autosave of the email's details (name, subject, audience…) into its campaign; its status is left alone.
+ *
+ * A scheduled campaign is frozen whole: its content was snapshotted when it
+ * was scheduled, so its name (the default utm_campaign), subject, preview
+ * text, audience and discount code stay as they were too, and what goes out
+ * is exactly what was reviewed. The edits stay in the email (the template)
+ * and go into the campaign with Review → Update schedule.
+ */
 export async function syncCampaignAction(input: CampaignInput): Promise<R> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
   if (!input.id) return { ok: true, data: undefined };
   try {
+    const { data: cur } = await getServerSupabase().from("email_campaigns").select("status").eq("id", input.id).maybeSingle();
+    if (cur && ["scheduled", "sending"].includes(String(cur.status))) return { ok: true, data: undefined };
     const r = await upsertCampaign(input);
     // Already sent: nothing of it can change any more, and that is not an error here.
     if (!r.ok && r.error !== "campaign_already_sent") return r;
