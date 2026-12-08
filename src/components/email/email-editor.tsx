@@ -459,7 +459,9 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
           onSend={async (to) => {
             if (!(await persist())) return { ok: false, text: errText(saveError ?? "save_failed", ar) };
             const r = await sendTestAction(campaignInput(SAMPLE_CONTEXT.discount_code), to.join(","));
-            return r.ok ? { ok: true, text: L(ar, `Test sent to ${r.data.sent} address(es).`, `اتبعتت التجربة لـ ${r.data.sent} إيميل.`) } : { ok: false, text: errText(r.error, ar) };
+            if (!r.ok) return { ok: false, text: errText(r.error, ar) };
+            const sent = L(ar, `Test sent to ${r.data.sent} address(es).`, `اتبعتت التجربة لـ ${r.data.sent} إيميل.`);
+            return { ok: true, text: r.data.viaMailbox ? `${sent} ${errText("test_via_mailbox", ar)}` : sent };
           }}
         />
       )}

@@ -11,6 +11,8 @@ export const ERRORS: Record<string, { ar: string; en: string }> = {
   from_not_on_domain: { ar: "عنوان المُرسِل لازم يكون على الدومين المتأكد.", en: "The From address must be on the verified domain." },
   daily_limit_reached: { ar: "وصلنا لحد الإرسال اليومي للدومين الجديد (فترة التسخين) — الحملة هتكمّل لوحدها بكرة.", en: "The new domain's daily warm-up limit was reached — the campaign continues by itself tomorrow." },
   interrupted: { ar: "الإرسال اتقطع (إعادة تشغيل السيرفر) — مش هيتبعت تاني علشان ميوصلش مرتين.", en: "Sending was cut off (server restart) — not resent, so nobody gets it twice." },
+  ses_unavailable: { ar: "Amazon SES مش شغال دلوقتي (الدومين مش متأكد، أو مفاتيح SES ناقصة، أو عنوان المُرسِل مش على الدومين) — الحملة واقفة وهتكمّل على SES لوحدها أول ما يرجع، ومش هتتبعت من بريد المتجر", en: "Amazon SES can't be used right now (domain not verified, SES keys missing, or the From address isn't on the domain) — the campaign is paused and continues on SES by itself once it's back; it never switches to the store mailbox" },
+  test_via_mailbox: { ar: "(التجربة اتبعتت من بريد المتجر لأن SES مش شغال دلوقتي — الحملة نفسها هتستنى SES)", en: "(Sent from the store mailbox because SES can't be used right now — the campaign itself waits for SES)" },
   smtp_not_configured: { ar: "أضيفي بريد الإرسال أولاً من تبويب «المُرسِل».", en: "Set up the sending mailbox first, in the Sender tab." },
   choose_template: { ar: "اختاري قالباً.", en: "Choose a template." },
   subject_required: { ar: "اكتبي موضوع الإيميل", en: "Add a subject" },

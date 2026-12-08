@@ -443,7 +443,11 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
     try {
       if (kind === "test") {
         const r = await sendTestAction(input, testTo);
-        setNote(r.ok ? { ok: true, text: ar ? `أُرسلت رسالة تجريبية إلى ${testTo}` : `Test sent to ${testTo}` } : { ok: false, text: errText(r.error, ar) });
+        setNote(
+          r.ok
+            ? { ok: true, text: `${ar ? `أُرسلت رسالة تجريبية إلى ${testTo}` : `Test sent to ${testTo}`}${r.data.viaMailbox ? ` ${errText("test_via_mailbox", ar)}` : ""}` }
+            : { ok: false, text: errText(r.error, ar) },
+        );
         return;
       }
       if (kind === "draft") {

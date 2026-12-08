@@ -4,7 +4,7 @@ import { DEFAULT_BRAND, hasPersonalProducts, applyMergeTags, renderEmailHtml, ty
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";
 import { personalize, recommender } from "@/lib/email-catalog";
-import { openTransport, readTransportSettings, sesAllowance, type SendResult, type Transport } from "@/lib/email-transport";
+import { campaignTransport, readTransportSettings, sesAllowance, type SendResult, type Transport } from "@/lib/email-transport";
 import { cropHosts, htmlToText, newToken, sendBlocker, siteBase, trackEmailHtml, unsubscribeUrl } from "@/lib/email-links";
 
 /**
@@ -333,9 +333,21 @@ async function runOnce(): Promise<void> {
   for (const c of active)
     await sb.from("email_sends").update({ status: "failed", error: "interrupted" }).eq("campaign_id", String(c.id)).eq("status", "sending").lt("next_attempt_at", staleBefore);
 
-  const transport = await openTransport();
+  const { transport, error } = await campaignTransport();
   if (!transport) {
-    for (const c of active) await sb.from("email_campaigns").update({ last_error: "smtp_not_configured" }).eq("id", String(c.id));
+    if (error === "ses_unavailable") {
+      // SES chosen but not usable now: wait (growing pause, as for a blocked
+      // provider) and carry on through SES once it is. Never the mailbox.
+      for (const c of active) {
+        const since = c.blocked_since ? Date.parse(String(c.blocked_since)) : Date.now();
+        await sb
+          .from("email_campaigns")
+          .update({ paused_until: new Date(Date.now() + blockedDelay(Date.now() - since)).toISOString(), blocked_since: new Date(since).toISOString(), last_error: "ses_unavailable" })
+          .eq("id", String(c.id));
+      }
+      return;
+    }
+    for (const c of active) await sb.from("email_campaigns").update({ last_error: error ?? "smtp_not_configured" }).eq("id", String(c.id));
     return;
   }
   try {

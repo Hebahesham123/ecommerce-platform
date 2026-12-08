@@ -434,10 +434,34 @@ export function sesReady(t: TransportSettings): boolean {
   return t.driver === "ses" && !!t.domain && domainVerified(t) && onDomain(t.fromEmail, t.domain);
 }
 
-/** The transport campaigns use right now: SES when the store may, else its mailbox. */
-export async function openTransport(): Promise<Transport | null> {
+export type TransportChoice = { transport: Transport | null; error: "ses_unavailable" | "smtp_not_configured" | null };
+
+/**
+ * The transport campaigns use. While the store has chosen SES, that is SES or
+ * nothing: when SES can't be used right now (domain unverified, keys missing,
+ * From not on the domain) the answer is "ses_unavailable" and campaigns pause.
+ * Never the mailbox instead: a big send through it would go out at the
+ * mailbox's pace, from another address, and could get the mailbox blocked.
+ */
+export async function campaignTransport(): Promise<TransportChoice> {
   const t = await readTransportSettings();
-  return (await sesTransport(t)) ?? (await smtpTransport());
+  if (t.driver === "ses") {
+    const ses = await sesTransport(t);
+    return ses ? { transport: ses, error: null } : { transport: null, error: "ses_unavailable" };
+  }
+  const smtp = await smtpTransport();
+  return smtp ? { transport: smtp, error: null } : { transport: null, error: "smtp_not_configured" };
+}
+
+/**
+ * Send test: the campaign's way out, except that a test may use the store's
+ * mailbox while SES can't be used (`viaMailbox` tells the page to say so).
+ */
+export async function testTransport(): Promise<TransportChoice & { viaMailbox: boolean }> {
+  const c = await campaignTransport();
+  if (c.transport || c.error !== "ses_unavailable") return { ...c, viaMailbox: false };
+  const smtp = await smtpTransport();
+  return smtp ? { transport: smtp, error: null, viaMailbox: true } : { transport: null, error: "ses_unavailable", viaMailbox: false };
 }
 
 // ---- Domain identity -----------------------------------------------------------------

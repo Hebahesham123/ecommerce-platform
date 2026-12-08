@@ -52,7 +52,8 @@ import {
   sesReady,
   sendStoreMail,
   setupSesDomain,
-  openTransport,
+  campaignTransport,
+  testTransport,
   type ChecklistItem,
   type DomainStatus,
   type SesAccount,
@@ -516,8 +517,9 @@ export async function sendCampaignAction(input: CampaignInput, at: string | null
   try {
     const blocked = sendBlocker();
     if (blocked) return { ok: false, error: blocked };
-    const transport = await openTransport();
-    if (!transport) return { ok: false, error: "smtp_not_configured" };
+    // SES chosen but unusable right now: refuse rather than send through the mailbox.
+    const { transport, error } = await campaignTransport();
+    if (!transport) return { ok: false, error: error ?? "smtp_not_configured" };
     transport.close();
     const tpl = await snapshot(input.templateId);
     const problem = await checkReady(input, tpl);
@@ -586,7 +588,7 @@ export async function staffEmailAction(): Promise<string> {
   return isEmail(who) ? who.toLowerCase() : "";
 }
 
-export async function sendTestAction(input: CampaignInput, to: string): Promise<R<{ sent: number }>> {
+export async function sendTestAction(input: CampaignInput, to: string): Promise<R<{ sent: number; viaMailbox: boolean }>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
   const list = [...new Set(String(to ?? "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
@@ -595,9 +597,9 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
   // Only the store's own mailbox (Sender tab), only to the addresses typed.
   const blocked = sendBlocker();
   if (blocked) return { ok: false, error: blocked };
-  // The same way out as the campaign itself (SES when the store's domain is set up there).
-  const transport = await openTransport();
-  if (!transport) return { ok: false, error: "smtp_not_configured" };
+  // The same way out as the campaign itself; a test (only) may use the mailbox while SES can't.
+  const { transport, error, viaMailbox } = await testTransport();
+  if (!transport) return { ok: false, error: error ?? "smtp_not_configured" };
   const tpl = await snapshot(input.templateId);
   if (!tpl) {
     transport.close();
@@ -619,7 +621,7 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
   } finally {
     transport.close();
   }
-  return { ok: true, data: { sent: list.length } };
+  return { ok: true, data: { sent: list.length, viaMailbox } };
 }
 
 export async function suppressionsAction(): Promise<R<{ email: string; reason: string; at: string }[]>> {
