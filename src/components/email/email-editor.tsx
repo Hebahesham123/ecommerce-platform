@@ -44,6 +44,7 @@ import {
 import { errText } from "@/app/(admin)/email/email-errors";
 import { EmailColors, SectionSettings } from "./section-settings";
 import { htmlToMarkup } from "./inline-edit";
+import { ChangeTemplateDialog, SaveTemplateDialog, UtmDialog, withTemplate } from "./template-dialogs";
 
 /**
  * The email editor, laid out like a messaging app's: a top bar (device, undo,
@@ -91,6 +92,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
   const [testOpen, setTestOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [dialog, setDialog] = useState<"utm" | "save" | "change" | null>(null);
   const [segments] = useSegments();
   const [campaign, setCampaign] = useState<DraftView | null>(null);
   const campaignRef = useRef<DraftView | null>(null);
@@ -393,6 +395,9 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
             {moreOpen && (
               <Popover onClose={() => setMoreOpen(false)} className="end-0 top-11 w-52">
                 <MenuItem onClick={() => { setMoreOpen(false); void duplicateEmail(); }}>{L(ar, "Duplicate email", "نسخ الإيميل")}</MenuItem>
+                <MenuItem onClick={() => { setMoreOpen(false); setDialog("save"); }}>{L(ar, "Save as template", "حفظ كقالب")}</MenuItem>
+                <MenuItem onClick={() => { setMoreOpen(false); setDialog("change"); }}>{L(ar, "Change template", "تغيير القالب")}</MenuItem>
+                <MenuItem onClick={() => { setMoreOpen(false); setDialog("utm"); }}>{L(ar, "Edit UTM parameters", "تعديل UTM")}</MenuItem>
                 <MenuItem onClick={() => { setMoreOpen(false); void persist(); }}>{L(ar, "Save now", "احفظ دلوقتي")}</MenuItem>
                 <MenuItem onClick={() => { setMoreOpen(false); nameRef.current?.select(); }}>{L(ar, "Rename", "تغيير الاسم")}</MenuItem>
                 <MenuItem onClick={() => { setMoreOpen(false); setSelected(null); }}>{L(ar, "Email colors", "ألوان الإيميل")}</MenuItem>
@@ -423,6 +428,48 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
           </button>
         </div>
       </div>
+
+      {dialog === "utm" && (
+        <UtmDialog
+          ar={ar}
+          value={tpl.theme.utm}
+          emailName={tpl.name}
+          onClose={() => setDialog(null)}
+          onSave={(utm) => {
+            update((t) => ({ ...t, theme: { ...t.theme, utm } }));
+            setDialog(null);
+            setToast(L(ar, "UTM parameters saved.", "اتحفظت الـ UTM."));
+          }}
+        />
+      )}
+      {dialog === "save" && (
+        <SaveTemplateDialog
+          ar={ar}
+          defaultName={tpl.name || L(ar, "My template", "قالبي")}
+          onClose={() => setDialog(null)}
+          onSave={async (name) => {
+            // A copy, kept with the templates: later edits to this email don't change it.
+            const copy: EmailTemplate = { ...structuredClone(tpl), id: crypto.randomUUID(), name, theme: { ...tpl.theme, savedTemplate: true }, updatedAt: Date.now() };
+            const r = await saveTemplateAction(copy);
+            if (!r.ok) return errText(r.error, ar);
+            setDialog(null);
+            setToast(L(ar, "Template saved.", "اتحفظ القالب."));
+            return null;
+          }}
+        />
+      )}
+      {dialog === "change" && (
+        <ChangeTemplateDialog
+          ar={ar}
+          onClose={() => setDialog(null)}
+          onPick={(src) => {
+            update((t) => withTemplate(t, src));
+            setSelected(null);
+            setDialog(null);
+            setToast(L(ar, "Template changed.", "اتغيّر القالب."));
+          }}
+        />
+      )}
 
       {saveError && status === "error" && (
         <div className="bg-rose-50 px-4 py-2 text-sm text-rose-700">{L(ar, "Not saved: ", "ما اتحفظش: ")}{errText(saveError, ar)}</div>

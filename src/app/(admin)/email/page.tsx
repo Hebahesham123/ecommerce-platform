@@ -501,7 +501,7 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
               <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "القالب" : "Template"}</span>
               <select value={form.templateId ?? ""} onChange={(e) => patch({ templateId: e.target.value || null })} className={input}>
                 <option value="">{ar ? "اختاري قالباً" : "Choose a template"}</option>
-                {templates.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
+                {templates.filter((t) => !t.theme.savedTemplate).map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
               </select>
             </label>
             <label className="block">
