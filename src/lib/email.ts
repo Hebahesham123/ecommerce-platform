@@ -10,6 +10,8 @@
 import { SOCIAL_NETWORKS, type SocialNetwork } from "./social-icons";
 
 export type Align = "left" | "center" | "right";
+export type ButtonShape = "square" | "rounded" | "pill";
+export type ImageShape = "none" | "square" | "rounded" | "circle";
 
 export type EmailProduct = {
   title: string;
@@ -57,12 +59,37 @@ export type ColumnItem = { image: string; title: string; text: string; href: str
 type S<T> = { id: string } & SectionStyle & T;
 
 export type EmailBlock =
-  | S<{ type: "logo"; src: string; width: number; align: Align; text?: string; size?: number; color?: string }>
-  | S<{ type: "image"; src: string; href: string; align: Align; width?: number }>
-  | S<{ type: "heading"; text: string; align: Align; size: number; color: string; italic?: boolean }>
-  | S<{ type: "text"; text: string; align: Align; color: string; size?: number }>
-  | S<{ type: "button"; text: string; href: string; align: Align; bg: string; color: string; radius?: number; outline?: boolean; fullWidth?: boolean }>
-  | S<{ type: "divider"; color: string; thickness?: number }>
+  | S<{
+      type: "logo";
+      src: string;
+      width: number;
+      align: Align;
+      text?: string;
+      size?: number;
+      color?: string;
+      /** "Store branding": the logo picture or the store name as text. Unset = logo when there is one. */
+      mode?: "logo" | "name";
+      font?: string;
+    }>
+  | S<{ type: "image"; src: string; href: string; align: Align; width?: number; alt?: string; name?: string; shape?: ImageShape }>
+  | S<{ type: "heading"; text: string; align: Align; size: number; color: string; italic?: boolean; font?: string; linkColor?: string }>
+  | S<{ type: "text"; text: string; align: Align; color: string; size?: number; font?: string; linkColor?: string }>
+  | S<{
+      type: "button";
+      text: string;
+      href: string;
+      align: Align;
+      bg: string;
+      color: string;
+      radius?: number;
+      outline?: boolean;
+      fullWidth?: boolean;
+      font?: string;
+      size?: number;
+      /** Square / rounded / pill; wins over `radius` when set. */
+      shape?: ButtonShape;
+    }>
+  | S<{ type: "divider"; color: string; thickness?: number; stroke?: "solid" | "dashed" | "dotted"; width?: number; align?: Align }>
   | S<{ type: "spacer"; height: number }>
   | S<{
       type: "products";
@@ -113,6 +140,10 @@ export type EmailBlock =
       showAddress?: boolean;
       showPhone?: boolean;
       showEmail?: boolean;
+      /** Additional information: "© year Shop" and the legal text. The unsubscribe line is always on. */
+      showCopyright?: boolean;
+      showLegal?: boolean;
+      legal?: string;
       /** Social links by network key (see lib/social-icons). */
       socials?: Record<string, string>;
       iconColor?: string;
@@ -143,6 +174,8 @@ export type EmailTheme = {
   border?: string;
   /** Corner radius of the content; undefined keeps the older rounded look. */
   radius?: number;
+  /** The "From" name for this email; empty = the sending mailbox's name. */
+  fromName?: string;
 };
 
 export type EmailTemplate = {
@@ -210,8 +243,13 @@ const esc = (s: string) =>
 const col = (c: string | undefined, fallback: string) => (c && /^#[0-9a-f]{3,8}$|^[a-z]+$|^rgba?\([\d\s.,%]+\)$/i.test(c.trim()) ? c.trim() : fallback);
 
 // Text allows a couple of simple, safe formatting marks the editor emits.
-function richText(s: string): string {
+/**
+ * The small markup text sections use: **bold**, *italic*, [label](https://link)
+ * and new lines. The editor's inline editing writes the same (see htmlToMarkup).
+ */
+export function richText(s: string, linkColor = ""): string {
   return esc(s)
+    .replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+|\{\{\s*[a-z_]+\s*\}\})\)/gi, (_m, label: string, href: string) => `<a href="${href}" style="${linkColor ? `color:${linkColor};` : ""}text-decoration:underline">${label}</a>`)
     .replace(/\n/g, "<br>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
@@ -220,12 +258,14 @@ function richText(s: string): string {
 const PLACEHOLDER = (label: string, h = 64) =>
   `<div style="background:#f3f4f6;padding:${h}px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif">${label}</div>`;
 
-function btnHtml(text: string, href: string, bg: string, color: string, font: string, opts: { radius?: number; outline?: boolean; fullWidth?: boolean } = {}): string {
-  const r = opts.radius ?? 4;
+const SHAPE_RADIUS: Record<ButtonShape, number> = { square: 0, rounded: 8, pill: 999 };
+
+function btnHtml(text: string, href: string, bg: string, color: string, font: string, opts: { radius?: number; outline?: boolean; fullWidth?: boolean; shape?: ButtonShape; size?: number; edit?: boolean } = {}): string {
+  const r = opts.shape ? SHAPE_RADIUS[opts.shape] : opts.radius ?? 4;
   const style = opts.outline
     ? `background:transparent;color:${bg};border:2px solid ${bg}`
     : `background:${bg};color:${color};border:2px solid ${bg}`;
-  return `<a href="${esc(href || "#")}" style="display:${opts.fullWidth ? "block" : "inline-block"};${style};font-family:${font};font-size:15px;font-weight:700;text-decoration:none;padding:12px 28px;border-radius:${r}px;text-align:center">${esc(text)}</a>`;
+  return `<a href="${esc(href || "#")}" style="display:${opts.fullWidth ? "block" : "inline-block"};${style};font-family:${font};font-size:${opts.size ?? 15}px;font-weight:700;text-decoration:none;padding:12px 28px;border-radius:${r}px;text-align:center">${opts.edit ? `<span data-edit="text">${esc(text)}</span>` : esc(text)}</a>`;
 }
 
 /** Default padding of each section type, [top/bottom, left/right]. */
@@ -257,29 +297,42 @@ function defaultPad(t: EmailBlockType): [number, number] {
 function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string {
   const f = theme.fontFamily;
   const m = (s: string) => applyMergeTags(s, ctx);
+  // In the editor (ctx.__edit = "1") text is shown as typed, merge tags included, and marked for inline editing.
+  const editing = ctx.__edit === "1";
+  const rich = (text: string, link: string) => (editing ? `<div data-edit="text">${richText(text, link)}</div>` : richText(m(text), link));
   switch (b.type) {
     case "logo": {
-      if (b.src)
-        return `<div style="text-align:${b.align}"><img src="${esc(b.src)}" width="${b.width}" alt="${esc(m(b.text || "{{shop_name}}"))}" style="display:inline-block;max-width:100%;height:auto;border:0"></div>`;
-      return `<div style="text-align:${b.align};font-family:${f};font-size:${b.size ?? 30}px;line-height:1.2;color:${col(b.color, "#333333")};letter-spacing:.5px">${esc(
+      const showLogo = b.mode === "logo" || (b.mode !== "name" && Boolean(b.src));
+      if (showLogo)
+        return `<div style="text-align:${b.align}">${
+          b.src
+            ? `<img src="${esc(b.src)}" width="${b.width}" alt="${esc(m(b.text || "{{shop_name}}"))}" style="display:inline-block;max-width:100%;height:auto;border:0">`
+            : `<div style="display:inline-block;width:${b.width}px;max-width:100%">${PLACEHOLDER("Logo", 18)}</div>`
+        }</div>`;
+      return `<div style="text-align:${b.align};font-family:${fontCss(b.font, f)};font-size:${b.size ?? 25}px;line-height:1.2;color:${col(b.color, "#333333")};letter-spacing:.5px">${esc(
         m(b.text || "{{shop_name}}"),
       )}</div>`;
     }
     case "image": {
       const w = b.width && b.width < 100 ? `${b.width}%` : "100%";
+      const shape = b.shape === "rounded" ? "border-radius:12px;" : b.shape === "circle" ? "border-radius:50%;aspect-ratio:1/1;object-fit:cover;" : b.shape === "square" ? "aspect-ratio:1/1;object-fit:cover;" : "";
       const img = b.src
-        ? `<img src="${esc(b.src)}" alt="" style="display:inline-block;width:${w};max-width:100%;height:auto;border:0">`
-        : PLACEHOLDER("Image", 90);
-      return `<div style="text-align:${b.align}">${b.href ? `<a href="${esc(m(b.href))}">${img}</a>` : img}</div>`;
+        ? `<img src="${esc(b.src)}" alt="${esc(m(b.alt ?? ""))}" style="display:inline-block;width:${w};max-width:100%;height:auto;border:0;${shape}">`
+        : `<div style="background:#f3f4f6;padding:70px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif"><div style="font-size:30px;line-height:1">&#128444;</div>Image</div>`;
+      const href = b.href && b.href !== "https://" ? b.href : "";
+      return `<div style="text-align:${b.align}">${href ? `<a href="${esc(m(href))}">${img}</a>` : img}</div>`;
     }
     case "heading":
-      return `<h1 style="margin:0;font-family:${f};font-size:${b.size}px;line-height:1.2;font-weight:700;${b.italic ? "font-style:italic;" : ""}color:${col(b.color, theme.text)};text-align:${b.align}">${richText(m(b.text))}</h1>`;
+      return `<h1 style="margin:0;font-family:${fontCss(b.font, f)};font-size:${b.size}px;line-height:1.2;font-weight:700;${b.italic ? "font-style:italic;" : ""}color:${col(b.color, theme.text)};text-align:${b.align}">${rich(b.text, col(b.linkColor ?? "", ""))}</h1>`;
     case "text":
-      return `<div style="margin:0;font-family:${f};font-size:${b.size ?? 16}px;line-height:1.6;color:${col(b.color, theme.text)};text-align:${b.align}">${richText(m(b.text))}</div>`;
+      return `<div style="margin:0;font-family:${fontCss(b.font, f)};font-size:${b.size ?? 16}px;line-height:1.6;color:${col(b.color, theme.text)};text-align:${b.align}">${rich(b.text, col(b.linkColor ?? "", ""))}</div>`;
     case "button":
-      return `<div style="text-align:${b.align}">${btnHtml(m(b.text), m(b.href || "#"), col(b.bg, "#111111"), col(b.color, "#ffffff"), f, b)}</div>`;
-    case "divider":
-      return `<div style="border-top:${b.thickness ?? 1}px solid ${col(b.color, "#e5e7eb")};font-size:0;line-height:0">&nbsp;</div>`;
+      return `<div style="text-align:${b.align}">${btnHtml(editing ? b.text : m(b.text), m(b.href || "#"), col(b.bg, "#111111"), col(b.color, "#ffffff"), fontCss(b.font, f), { ...b, edit: editing })}</div>`;
+    case "divider": {
+      const w = Math.min(100, Math.max(5, b.width ?? 100));
+      const a = b.align ?? "center";
+      return `<table role="presentation" width="${w}%" cellpadding="0" cellspacing="0" align="${a}" style="width:${w}%;${a === "center" ? "margin:0 auto;" : a === "right" ? "margin-left:auto;" : ""}"><tr><td style="border-top:${b.thickness ?? 1}px ${b.stroke ?? "solid"} ${col(b.color, "#e5e7eb")};font-size:0;line-height:0">&nbsp;</td></tr></table>`;
+    }
     case "spacer":
       return `<div style="height:${b.height}px;line-height:${b.height}px;font-size:0">&nbsp;</div>`;
     case "products": {
@@ -331,7 +384,11 @@ ${show.price ? `<div style="font-family:${fontCss(b.priceFont, f)};font-size:${b
         b.showPhone && ctx.shop_phone ? line(`<a href="tel:${esc(ctx.shop_phone.replace(/[^\d+]/g, ""))}" style="color:${link};text-decoration:none">${esc(ctx.shop_phone)}</a>`) : "",
         b.showEmail && ctx.shop_email ? line(`<a href="mailto:${esc(ctx.shop_email)}" style="color:${link};text-decoration:none">${esc(ctx.shop_email)}</a>`) : "",
       ].join("");
-      const extra = b.text.trim() ? `<div style="margin-top:${shopLines ? 10 : 0}px">${richText(m(b.text))}</div>` : "";
+      const extra = [
+        b.text.trim() ? `<div style="margin-top:${shopLines ? 10 : 0}px">${richText(m(b.text), link)}</div>` : "",
+        b.showLegal && (b.legal ?? "").trim() ? `<div style="margin-top:8px">${richText(m(b.legal ?? ""), link)}</div>` : "",
+        b.showCopyright ? `<div style="margin-top:8px">© ${new Date().getFullYear()} ${esc(ctx.shop_name || "")}</div>` : "",
+      ].join("");
       const unsub = `<div style="margin-top:12px">${esc(m("No longer want to receive these emails?"))} <a href="${esc(ctx.unsubscribe_url || "#")}" style="color:${link};text-decoration:underline">Unsubscribe</a></div>`;
       const box = (inner: string, a: Align) => `<div style="font-family:${ff};font-size:${size}px;line-height:1.6;color:${color};text-align:${a}">${inner}</div>`;
       if (b.layout === "expanded") {
@@ -427,6 +484,31 @@ ${it.text ? `<div style="font-size:14px;line-height:1.55;margin-top:4px">${richT
 }
 
 /** One section as the <tr> of the email's content table. */
+// ---- Validation --------------------------------------------------------------
+/**
+ * What stops an email from being sent (errors) or should be looked at first
+ * (warnings), each tied to the section it is about. The editor shows them live;
+ * the send and schedule actions refuse while there is an error.
+ */
+export type EmailIssue = { code: string; level: "error" | "warning"; blockId?: string };
+
+export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; subject?: string }): { errors: EmailIssue[]; warnings: EmailIssue[] } {
+  const errors: EmailIssue[] = [];
+  const warnings: EmailIssue[] = [];
+  if (!o.segmentId) errors.push({ code: "choose_segment", level: "error" });
+  if (!(o.subject ?? t.subject).trim()) errors.push({ code: "subject_required", level: "error" });
+  if (!t.blocks.some((b) => b.type === "footer") && !JSON.stringify(t.blocks).includes("{{unsubscribe_url}}"))
+    errors.push({ code: "unsubscribe_link_required", level: "error" });
+  const noLink = (h: string | undefined) => !h || h === "#" || h === "https://" || h === "http://";
+  for (const b of t.blocks) {
+    if (b.hidden) continue;
+    if (b.type === "products" && b.source !== "dynamic" && b.items.length === 0) errors.push({ code: "add_products", level: "error", blockId: b.id });
+    if (b.type === "collection" && !b.handle && !/^https?:\/\/[^/]+\/./.test(b.href)) errors.push({ code: "choose_collection", level: "error", blockId: b.id });
+    if (b.type === "button" && noLink(b.href)) warnings.push({ code: "link_empty", level: "warning", blockId: b.id });
+  }
+  return { errors, warnings };
+}
+
 /** A footer's social links in network order, older footers' Facebook/Instagram/TikTok included. */
 export function footerSocials(b: Extract<EmailBlock, { type: "footer" }>): { net: SocialNetwork; url: string }[] {
   const urls: Record<string, string> = { facebook: b.facebook ?? "", instagram: b.instagram ?? "", tiktok: b.tiktok ?? "", ...(b.socials ?? {}) };
@@ -503,19 +585,19 @@ export function newBlock(type: SectionKind): EmailBlock {
   const id = uid();
   switch (type) {
     case "logo":
-      return { id, type, src: "", width: 140, align: "center", text: "{{shop_name}}", size: 30, color: "#333333" };
+      return { id, type, src: "", width: 140, align: "center", text: "{{shop_name}}", size: 25, color: "#333333", mode: "name", background: "#ffffff" };
     case "image":
-      return { id, type, src: "", href: "", align: "center" };
+      return { id, type, src: "", href: "", align: "center", alt: "", shape: "none" };
     case "heading":
       return { id, type, text: "Your headline here", align: "center", size: 28, color: "#111111" };
     case "text":
-      return { id, type, text: "Write your message here. Use **bold** and new lines freely.", align: "center", color: "#333333" };
+      return { id, type, text: "This is a text field. Add and edit content here.", align: "center", color: "#333333", size: 16 };
     case "button":
-      return { id, type, text: "Shop now", href: "https://", align: "center", bg: "#111111", color: "#ffffff", radius: 4 };
+      return { id, type, text: "Shop now", href: "", align: "center", bg: "#111111", color: "#ffffff", shape: "rounded", size: 16 };
     case "divider":
-      return { id, type, color: "#e5e7eb", thickness: 1 };
+      return { id, type, color: "#A1A1A1", thickness: 2, stroke: "solid", width: 100, align: "center" };
     case "spacer":
-      return { id, type, height: 32 };
+      return { id, type, height: 30, background: "#ffffff" };
     case "products":
       return { id, type, heading: "", columns: 2, items: [], source: "static", align: "center", showImage: true, showTitle: true, showPrice: true, showButton: false, buttonText: "Shop now", spacing: true };
     case "express":
