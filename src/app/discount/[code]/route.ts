@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
-import { DISCOUNT_COOKIE } from "@/lib/discount-link";
 
 export const dynamic = "force-dynamic";
+
+/** The cookie the code is kept in. */
+const DISCOUNT_COOKIE = "sf_discount";
 
 /**
  * A discount link, as in Shopify: /discount/CODE?redirect=/collections/sale
  *
- * The code is kept in a cookie for a week and checkout applies it by itself,
- * so a shopper who taps "Apply discount" in an email never has to type it.
+ * The code is kept in a cookie for a week. Checkout doesn't read it (yet), so
+ * the email's Discount section always shows the code for the shopper to type.
  * `redirect` is a path in the store (the theme storefront at /shop); "/" is the
  * store's home. Only same-site paths are honoured, never another host.
  */

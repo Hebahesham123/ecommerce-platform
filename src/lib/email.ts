@@ -393,10 +393,11 @@ export type EmailBlock =
       showHeader?: boolean;
       showTitle?: boolean;
       showDescription?: boolean;
+      /** Older sections could hide the code; it is now always shown. */
       showCode?: boolean;
       showButton?: boolean;
       showRequirements?: boolean;
-      /** Where "Apply discount" lands after the code is saved (a store path). */
+      /** The store page the button opens, through /discount/CODE (a store path). */
       redirect?: string;
       buttonBg?: string;
       buttonColor?: string;
@@ -709,7 +710,11 @@ function btnHtml(text: string, href: string, bg: string, color: string, font: st
 export const checkoutHref = (base: string, variantId: string) =>
   `${base}/shop/cart/add?id=${encodeURIComponent(variantId)}&quantity=1&return_to=/checkout`;
 
-/** "Apply discount": /discount/CODE saves the code for checkout, then opens `redirect` in the store. */
+/**
+ * The Discount section's button: /discount/CODE keeps the code in a cookie and
+ * opens `redirect` in the store. Checkout doesn't apply it by itself, so the
+ * section always shows the code for the customer to type at checkout.
+ */
 export const discountHref = (base: string, code: string, redirect?: string) =>
   `${base}/discount/${encodeURIComponent(code)}?redirect=${encodeURIComponent(redirect || "/")}`;
 
@@ -1104,14 +1109,15 @@ ${b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), m(b.hr
     case "discount": {
       const c = col(b.color, theme.text);
       const code = m(b.code || "{{discount_code}}");
-      // Picked discounts link to /discount/CODE, which saves the code for checkout; older sections keep their own link.
+      // Picked discounts link to /discount/CODE (saves the code, opens the store page); older sections keep their own link.
       const href = b.discountId || !b.href || b.href === "https://" ? discountHref((ctx.site_url || "").replace(/\/+$/, ""), code, b.redirect) : m(b.href);
       const on = (v: boolean | undefined) => v !== false;
+      // The code is always shown (showCode is no longer read): the customer types it at checkout.
       return `<div style="text-align:${b.align};font-family:${f};color:${c}">
 ${b.showHeader && b.header ? `<div style="font-size:13px;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:8px;opacity:.8">${esc(m(b.header))}</div>` : ""}
 ${on(b.showTitle) && b.title ? `<div style="font-size:24px;font-weight:700">${esc(m(b.title))}</div>` : ""}
 ${on(b.showDescription) && b.text ? `<div style="font-size:15px;line-height:1.6;margin-top:6px">${richText(m(b.text))}</div>` : ""}
-${on(b.showCode) ? `<div style="display:inline-block;margin-top:16px;border:2px dashed ${col(b.accent, c)};padding:12px 26px;font-size:22px;font-weight:700;letter-spacing:2px">${esc(code)}</div>` : ""}
+<div style="display:inline-block;margin-top:16px;border:2px dashed ${col(b.accent, c)};padding:12px 26px;font-size:22px;font-weight:700;letter-spacing:2px">${esc(code)}</div>
 ${on(b.showButton) && b.buttonText ? `<div style="margin-top:16px">${btnHtml(m(b.buttonText), href, col(b.buttonBg ?? b.accent, "#111111"), col(b.buttonColor, "#ffffff"), f, { shape: b.buttonShape, width: buttonWidthOf(b.buttonWidth) })}</div>` : ""}
 ${b.showRequirements && b.requirements ? `<div style="font-size:12px;line-height:1.5;margin-top:12px;opacity:.75">${esc(b.requirements)}</div>` : ""}</div>`;
     }
@@ -1488,7 +1494,7 @@ export function newBlock(type: SectionKind, dir: "ltr" | "rtl" = "ltr", tz: stri
         code: "",
         text: "Use this code at checkout.",
         href: "",
-        buttonText: "Apply discount",
+        buttonText: "Shop now",
         align: "center",
         color: "#111111",
         accent: "#111111",

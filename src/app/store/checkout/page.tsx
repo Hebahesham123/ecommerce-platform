@@ -4,8 +4,6 @@ import { getPaymentMethods } from "@/lib/payments-server";
 import { PAGE_COPY } from "@/lib/page-copy";
 import { getCheckoutIdentity } from "../actions";
 import { getMyLoyalty } from "../loyalty-actions";
-import { cookies } from "next/headers";
-import { DISCOUNT_COOKIE } from "@/lib/discount-link";
 import CheckoutClient from "./checkout-client";
 
 export const metadata = { title: "Checkout" };
@@ -36,10 +34,8 @@ export default async function CheckoutPage() {
     // there is no session, and a shop without a loyalty programme fails soft.
     getMyLoyalty(),
   ]);
-  const linkCode = (await cookies()).get(DISCOUNT_COOKIE)?.value ?? "";
   return (
     <CheckoutClient
-      linkCode={linkCode}
       initialItems={initialItems}
       identity={identity}
       copy={copy}

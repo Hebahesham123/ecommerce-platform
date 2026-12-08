@@ -165,11 +165,8 @@ export default function CheckoutClient({
   copy = {},
   methods = [],
   loyalty = null,
-  linkCode = "",
 }: {
   initialItems: CartItem[];
-  /** A code left by a /discount/CODE link (an email's "Apply discount"), applied once the basket is known. */
-  linkCode?: string;
   identity?: CheckoutIdentity | null;
   /** The merchant's wording for this page, from the Pages screen. */
   copy?: Copy;
@@ -505,16 +502,6 @@ export default function CheckoutClient({
     return null;
   }
 
-  // The code from a discount link is applied by itself, the first time there is a basket to price.
-  const triedLinkCode = useRef(false);
-  useEffect(() => {
-    if (!linkCode || triedLinkCode.current || !hydrated || !items.length || appliedCoupon) return;
-    triedLinkCode.current = true;
-    setCouponInput(linkCode);
-    void applyCode(linkCode).then((why) => why && setCouponErr(why));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [linkCode, hydrated, items.length]);
-
   async function applyCoupon() {
     const c = couponInput.trim();
     if (!c) {
@@ -687,8 +674,6 @@ export default function CheckoutClient({
     if (initialItems.length > 0) {
       try { await fetch("/shop/cart/clear", { method: "POST" }); } catch {}
     }
-    // A discount link's code is for one order.
-    if (linkCode) document.cookie = "sf_discount=; Max-Age=0; path=/";
     router.push(`/store/order/${res.data.orderNumber}`);
     return true;
   }

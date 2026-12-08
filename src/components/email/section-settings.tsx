@@ -1344,7 +1344,8 @@ function DiscountPanel({ b, set, ar, openSub, picking, setPicking }: PanelProps<
           <ContentRow ar={ar} label={L(ar, "Header", "الهيدر")} icon={ico.lines} shown={Boolean(b.showHeader)} onToggle={() => set({ showHeader: !b.showHeader })} onOpen={() => openSub("d_header", L(ar, "Header", "الهيدر"))} />
           <ContentRow ar={ar} label={L(ar, "Title", "العنوان")} icon={ico.title} shown={on(b.showTitle)} onToggle={() => set({ showTitle: !on(b.showTitle) })} onOpen={() => openSub("d_title", L(ar, "Title", "العنوان"))} />
           <ContentRow ar={ar} label={L(ar, "Description", "الوصف")} icon={ico.lines} shown={on(b.showDescription)} onToggle={() => set({ showDescription: !on(b.showDescription) })} onOpen={() => openSub("d_description", L(ar, "Description", "الوصف"))} />
-          <ContentRow ar={ar} label={L(ar, "Discount code", "كود الخصم")} icon={ico.price} shown={on(b.showCode)} onToggle={() => set({ showCode: !on(b.showCode) })} />
+          {/* No hide toggle: the code is what the customer types at checkout. */}
+          <ContentRow ar={ar} label={L(ar, "Discount code", "كود الخصم")} icon={ico.price} shown />
           <ContentRow ar={ar} label={L(ar, "Button", "الزرار")} icon={ico.button} shown={on(b.showButton)} onToggle={() => set({ showButton: !on(b.showButton) })} onOpen={() => openSub("d_button", L(ar, "Button", "الزرار"))} />
           <ContentRow ar={ar} label={L(ar, "Requirements", "الشروط")} icon={ico.lines} shown={Boolean(b.showRequirements)} onToggle={() => set({ showRequirements: !b.showRequirements })} onOpen={() => openSub("d_requirements", L(ar, "Requirements", "الشروط"))} />
         </div>
@@ -1461,8 +1462,8 @@ function SubBody2({ block: b, set, ar, which, openSub }: { block: EmailBlock; se
           <>
             <Group title={L(ar, "Content", "المحتوى")}>
               <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.buttonText} onChange={(buttonText) => set({ buttonText })} /></Field>
-              <Field label={L(ar, "After applying, open", "بعد التطبيق افتحي")}><Text value={b.redirect ?? "/"} onChange={(redirect) => set({ redirect })} placeholder="/" dir="ltr" /></Field>
-              {auto(L(ar, "The button saves the code for checkout, then opens this page of the store (/ is the home page, e.g. /collections/sale).", "الزرار بيحفظ الكود لصفحة الدفع، وبعدين يفتح الصفحة دي من المتجر (/ هي الرئيسية، مثلاً /collections/sale)."))}
+              <Field label={L(ar, "Button opens", "الزرار بيفتح")}><Text value={b.redirect ?? "/"} onChange={(redirect) => set({ redirect })} placeholder="/" dir="ltr" /></Field>
+              {auto(L(ar, "This page of the store (/ is the home page, e.g. /collections/sale). The code isn't applied by itself: customers type it at checkout, so it's always shown above the button.", "الصفحة دي من المتجر (/ هي الرئيسية، مثلاً /collections/sale). الكود مش بيتطبق لوحده: العميل بيكتبه في صفحة الدفع، علشان كده بيظهر دايمًا فوق الزرار."))}
             </Group>
             <Group title={L(ar, "Style", "الشكل")}>
               <ColorRow label={L(ar, "Button color", "لون الزرار")} value={b.buttonBg ?? b.accent ?? "#111111"} onChange={(buttonBg) => set({ buttonBg })} />
