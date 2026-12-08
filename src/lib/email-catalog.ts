@@ -5,6 +5,7 @@ import { siteBase } from "@/lib/email-links";
 import { discountLive } from "@/lib/email-discount";
 import { DYNAMIC_MAX, dynamicCount, dynamicSpec, isPersonal, type CatalogStatus, type DynamicSpec, type EmailProduct, type EmailTemplate } from "@/lib/email";
 import { emailMoney as money, type PickerProduct } from "@/lib/email-picker";
+import { normalizePhone, phoneVariants } from "@/lib/phone";
 
 export type { PickerProduct, PickerVariant } from "@/lib/email-picker";
 
@@ -179,7 +180,7 @@ export async function dynamicLists(keys: string[]): Promise<Record<string, Email
 
 // ---- Per-recipient products (Similar / Complementary) ---------------------------------
 
-type Index = { at: number; itemsByOrder: Map<string, string[]>; ordersByTitle: Map<string, string[]> };
+type Index = { at: number; itemsByOrder: Map<string, string[]>; ordersByTitle: Map<string, string[]>; ordersByPhone: Map<string, string[]> };
 let coIndex: Index | null = null;
 
 /** Which products were bought together, over the last 5,000 orders that weren't cancelled. Cached five minutes. */
@@ -188,8 +189,16 @@ async function purchaseIndex(): Promise<Index> {
   const sb = getServerSupabase();
   const itemsByOrder = new Map<string, string[]>();
   const ordersByTitle = new Map<string, string[]>();
-  const { data: orders } = await sb.from("store_orders").select("id,lifecycle").order("created_at", { ascending: false }).limit(5000);
-  const kept = ((orders ?? []) as Row[]).filter((o) => !/cancel|void/i.test(String(o.lifecycle ?? ""))).map((o) => String(o.id));
+  const ordersByPhone = new Map<string, string[]>();
+  const { data: orders } = await sb.from("store_orders").select("id,phone,lifecycle").order("created_at", { ascending: false }).limit(5000);
+  const keptRows = ((orders ?? []) as Row[]).filter((o) => !/cancel|void/i.test(String(o.lifecycle ?? "")));
+  // Keyed by the normalised phone, so "0102 754 6062" and "+201027546062" are one customer.
+  for (const o of keptRows) {
+    if (!o.phone) continue;
+    const ph = normalizePhone(String(o.phone));
+    ordersByPhone.set(ph, [...(ordersByPhone.get(ph) ?? []), String(o.id)]);
+  }
+  const kept = keptRows.map((o) => String(o.id));
   for (let i = 0; i < kept.length; i += 500) {
     const { data: lines } = await sb.from("store_order_items").select("order_id,product_name").in("order_id", kept.slice(i, i + 500));
     for (const l of (lines ?? []) as Row[]) {
@@ -202,7 +211,7 @@ async function purchaseIndex(): Promise<Index> {
     }
   }
   for (const [o, titles] of itemsByOrder) for (const t of titles) ordersByTitle.set(t, [...(ordersByTitle.get(t) ?? []), o]);
-  coIndex = { at: Date.now(), itemsByOrder, ordersByTitle };
+  coIndex = { at: Date.now(), itemsByOrder, ordersByTitle, ordersByPhone };
   return coIndex;
 }
 
@@ -236,20 +245,27 @@ export async function recommender(phones: string[]): Promise<Recommender> {
   const idx = await purchaseIndex();
   const catchAll = new Set(cat.collections.filter((c) => c.handle === "all" || (live.length > 2 && c.products.filter((p) => p.available).length >= live.length * 0.9)).map((c) => c.handle));
 
-  // What each recipient bought.
+  // What each recipient bought. Phones are compared normalised on both sides
+  // (+20 / 0020 / 20 / 0 prefixes, spaces): recent orders through the index
+  // under any spelling, older ones by each phone's stored spellings.
   const bought = new Map<string, Set<string>>();
-  const want = [...new Set(phones.filter(Boolean))];
-  for (let i = 0; i < want.length; i += 200) {
-    const { data: orders } = await sb.from("store_orders").select("id,phone,lifecycle").in("phone", want.slice(i, i + 200)).limit(20000);
-    const mine = ((orders ?? []) as Row[]).filter((o) => !/cancel|void/i.test(String(o.lifecycle ?? "")));
-    const phoneOf = new Map(mine.map((o) => [String(o.id), String(o.phone)]));
+  const add = (ph: string, t: string) => bought.set(ph, (bought.get(ph) ?? new Set()).add(t));
+  const want = [...new Set(phones.filter(Boolean).map(normalizePhone))];
+  const wanted = new Set(want);
+  for (const ph of want) for (const o of idx.ordersByPhone.get(ph) ?? []) for (const t of idx.itemsByOrder.get(o) ?? []) add(ph, t);
+  const seen = new Set(idx.itemsByOrder.keys());
+  const spellings = want.flatMap(phoneVariants);
+  for (let i = 0; i < spellings.length; i += 300) {
+    const { data: orders } = await sb.from("store_orders").select("id,phone,lifecycle").in("phone", spellings.slice(i, i + 300)).limit(20000);
+    const mine = ((orders ?? []) as Row[]).filter((o) => !seen.has(String(o.id)) && !/cancel|void/i.test(String(o.lifecycle ?? "")));
+    const phoneOf = new Map(mine.map((o) => [String(o.id), normalizePhone(String(o.phone))]));
     const ids = [...phoneOf.keys()];
     for (let j = 0; j < ids.length; j += 500) {
       const { data: lines } = await sb.from("store_order_items").select("order_id,product_name").in("order_id", ids.slice(j, j + 500));
       for (const l of (lines ?? []) as Row[]) {
         const ph = phoneOf.get(String(l.order_id));
         const t = String(l.product_name ?? "").trim().toLowerCase();
-        if (ph && t) bought.set(ph, (bought.get(ph) ?? new Set()).add(t));
+        if (ph && t && wanted.has(ph)) add(ph, t);
       }
     }
   }
@@ -257,7 +273,7 @@ export async function recommender(phones: string[]): Promise<Recommender> {
   const byRank = (a: ProductDrop, b: ProductDrop) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9);
   return {
     forPhone(phone, spec, count) {
-      const mine = bought.get(phone);
+      const mine = phone ? bought.get(normalizePhone(phone)) : undefined;
       if (!mine?.size) return null;
       const inScope = (p: ProductDrop) => !spec.handle || (collectionsOf.get(p.id)?.has(spec.handle) ?? false);
       const fresh = (p: ProductDrop) => !mine.has(p.title.trim().toLowerCase()) && inScope(p);
