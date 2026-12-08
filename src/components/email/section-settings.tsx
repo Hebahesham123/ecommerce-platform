@@ -920,6 +920,18 @@ export function EmailColors({ theme, onChange, ar }: { theme: EmailTheme; onChan
       <Group title={L(ar, "Corners", "الحواف")}>
         <Num value={theme.radius ?? 16} max={32} onChange={(radius) => onChange({ ...theme, radius })} />
       </Group>
+      <Group title={L(ar, "Text direction", "اتجاه الكتابة")}>
+        <Segmented
+          value={theme.dir ?? "auto"}
+          onChange={(dir) => onChange({ ...theme, dir: dir === "auto" ? undefined : dir })}
+          options={[
+            { v: "auto", label: L(ar, "Auto", "تلقائي") },
+            { v: "ltr", label: L(ar, "Left to right", "من الشمال") },
+            { v: "rtl", label: L(ar, "Right to left", "من اليمين") },
+          ]}
+        />
+        <p className="text-xs text-ink-soft">{L(ar, "Auto reads right to left when the email's text is mostly Arabic.", "التلقائي بيخلي الإيميل من اليمين للشمال لما أغلب الكلام عربي.")}</p>
+      </Group>
       <p className="px-5 py-4 text-xs leading-relaxed text-ink-soft">
         {L(ar, "Click a section in the email to change it, or use + to add one.", "دوسي على أي سكشن في الإيميل علشان تعدّليه، أو استخدمي + علشان تضيفي سكشن.")}
       </p>

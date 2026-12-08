@@ -12,6 +12,7 @@ import {
   type CatalogStatus,
   SECTION_GROUPS,
   blockHtml,
+  emailDir,
   fillDynamicProducts,
   newBlock,
   uid,
@@ -303,8 +304,13 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
   useEffect(() => {
     shopInfoAction().then((r) => r.ok && setShop(r.data));
   }, []);
-  const ctx = useMemo(() => ({ ...SAMPLE_CONTEXT, ...shop, shop_name: shop.shop_name || sender?.fromName || SAMPLE_CONTEXT.shop_name, __edit: "1", __mobile: device === "mobile" ? "1" : "" }), [sender, shop, device]);
   const shown = useMemo(() => fillDynamicProducts(tpl, dynamic), [tpl, dynamic]);
+  // The email's own text direction (right-to-left for Arabic), not the dashboard's.
+  const dir = emailDir(shown);
+  const ctx = useMemo(
+    () => ({ ...SAMPLE_CONTEXT, ...shop, shop_name: shop.shop_name || sender?.fromName || SAMPLE_CONTEXT.shop_name, __edit: "1", __mobile: device === "mobile" ? "1" : "", __dir: dir }),
+    [sender, shop, device, dir],
+  );
   const issues = useMemo(() => validateEmail(shown, { segmentId, subject: tpl.subject, catalog }), [shown, segmentId, tpl.subject, catalog]);
   const issuesOf = (id: string) => [...issues.errors, ...issues.warnings].filter((x) => x.blockId === id);
   const goToIssue = (x: EmailIssue) => {
@@ -612,6 +618,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                           html={blockHtml({ ...b, hidden: false }, shown.theme, ctx).replace(/<table /g, '<table class="no-grid" ')}
                           editable={isSel && INLINE_EDIT.has(b.type)}
                           ar={ar}
+                          dir={dir}
                           onCommit={(path, text) => {
                             const cur = blocks.find((x) => x.id === b.id);
                             const next = cur && setPath(cur, path, text);
@@ -762,7 +769,7 @@ function setPath(b: EmailBlock, path: string, value: string): EmailBlock | null 
  * into directly (bold / italic / link from the little toolbar for rich text);
  * the change is saved when the text loses focus.
  */
-function CanvasBlock({ html, editable, onCommit, ar }: { html: string; editable: boolean; onCommit: (path: string, text: string) => void; ar: boolean }) {
+function CanvasBlock({ html, editable, onCommit, ar, dir }: { html: string; editable: boolean; onCommit: (path: string, text: string) => void; ar: boolean; dir: "ltr" | "rtl" }) {
   const ref = useRef<HTMLTableSectionElement>(null);
   const commit = useRef(onCommit);
   commit.current = onCommit;
@@ -828,7 +835,7 @@ function CanvasBlock({ html, editable, onCommit, ar }: { html: string; editable:
         </div>
       )}
       {/* no-grid: keep the dashboard's table striping and cell borders out of the email. */}
-      <table className="no-grid" width="100%" cellPadding={0} cellSpacing={0} style={{ borderCollapse: "collapse" }}>
+      <table className="no-grid" dir={dir} width="100%" cellPadding={0} cellSpacing={0} style={{ borderCollapse: "collapse" }}>
         <tbody ref={ref} />
       </table>
     </>

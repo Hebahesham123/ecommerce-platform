@@ -348,6 +348,8 @@ export type EmailTheme = {
   utm?: UtmParams;
   /** Set on a template saved with "Save as template": listed with the templates, not as an email. */
   savedTemplate?: boolean;
+  /** Text direction; unset or "auto" = right-to-left when the email's text is mostly Arabic. */
+  dir?: "auto" | "ltr" | "rtl";
 };
 
 export type EmailTemplate = {
@@ -906,10 +908,12 @@ ${b.heading ? `<div style="font-size:22px;font-weight:700;line-height:1.25;margi
 ${showTxt ? `<div style="font-size:${st.size}px;line-height:1.6">${rich(b.text, st.link)}</div>` : ""}
 ${showBtn ? `<div style="margin-top:14px">${btnHtml(editing ? b.buttonText : m(b.buttonText), m(b.href || "#"), st.btnBg, st.btnColor, st.btnFont, { ...st.btnOpts, edit: editing ? "buttonText" : false })}</div>` : ""}</div>`;
       if (!showImg) return txtHtml;
-      // Phones: picture on top, then the text. Desktop: side by side (dir=rtl puts the picture on the right).
+      // Phones: picture on top, then the text, so the picture comes first in the HTML. On a
+      // desktop the table's own dir puts it on the chosen side; the cells read in the email's direction.
       if (mobile) return `${imgHtml}<div style="padding-top:16px">${txtHtml}</div>`;
-      const cell = (html: string) => `<td class="es-col" width="50%" valign="middle" dir="ltr" style="padding:0 8px">${html}</td>`;
-      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" ${b.imageSide === "right" ? 'dir="rtl" ' : ""}style="table-layout:fixed"><tr>${cell(imgHtml)}${cell(txtHtml)}</tr></table>`;
+      const dir = ctx.__dir === "rtl" ? "rtl" : "ltr";
+      const cell = (html: string) => `<td class="es-col" width="50%" valign="middle" dir="${dir}" style="padding:0 8px">${html}</td>`;
+      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" dir="${b.imageSide === "right" ? "rtl" : "ltr"}" style="table-layout:fixed"><tr>${cell(imgHtml)}${cell(txtHtml)}</tr></table>`;
     }
     case "columns": {
       const st = tbStyle(b, theme, f);
@@ -1041,19 +1045,44 @@ export function cardStyle(theme: EmailTheme): string {
 }
 
 /** Render a template to a full, responsive HTML email document. */
+/** The words of an email (no links or merge tags), to tell its language's direction. */
+function emailWords(t: EmailTemplate): string {
+  const keys = new Set(["text", "heading", "title", "buttonText", "caption", "header", "legal"]);
+  const out: string[] = [t.subject, t.preheader];
+  const walk = (v: unknown, key = "") => {
+    if (typeof v === "string") {
+      if (keys.has(key)) out.push(v);
+    } else if (Array.isArray(v)) v.forEach((x) => walk(x, key === "items" ? "" : key));
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, k);
+  };
+  walk(t.blocks);
+  return out.join(" ").replace(/\{\{[^}]*\}\}|https?:\/\/\S+/g, " ");
+}
+
+/** The email's text direction: its own setting, or rtl when Arabic letters outnumber Latin ones. */
+export function emailDir(t: EmailTemplate): "ltr" | "rtl" {
+  if (t.theme.dir === "ltr" || t.theme.dir === "rtl") return t.theme.dir;
+  const words = emailWords(t);
+  const arabic = (words.match(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/g) ?? []).length;
+  const latin = (words.match(/[A-Za-z]/g) ?? []).length;
+  return arabic > latin ? "rtl" : "ltr";
+}
+
 export function renderEmailHtml(t: EmailTemplate, ctx: MergeContext = SAMPLE_CONTEXT): string {
   const theme = t.theme;
+  const dir = emailDir(t);
+  ctx = { ...ctx, __dir: dir };
   const body = t.blocks.map((b) => blockHtml(b, theme, ctx)).join("");
   const preheader = t.preheader
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(applyMergeTags(t.preheader, ctx))}</div>`
     : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(
+  return `<!doctype html><html dir="${dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(
     applyMergeTags(t.subject, ctx),
   )}</title><style>@media only screen and (max-width:${theme.width + 40}px){.email-card{width:100%!important}.es-col{display:block!important;width:100%!important;box-sizing:border-box}}</style></head>
-<body style="margin:0;padding:0;background:${col(theme.pageBg, "#f3f4f6")}">${preheader}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${col(theme.pageBg, "#f3f4f6")}">
+<body dir="${dir}" style="margin:0;padding:0;background:${col(theme.pageBg, "#f3f4f6")}">${preheader}
+<table role="presentation" dir="${dir}" width="100%" cellpadding="0" cellspacing="0" style="background:${col(theme.pageBg, "#f3f4f6")}">
 <tr><td align="center" style="padding:24px 12px">
-<table role="presentation" class="email-card" width="${theme.width}" cellpadding="0" cellspacing="0" style="width:${theme.width}px;max-width:100%;${cardStyle(theme)}">
+<table role="presentation" class="email-card" dir="${dir}" width="${theme.width}" cellpadding="0" cellspacing="0" style="width:${theme.width}px;max-width:100%;${cardStyle(theme)}">
 ${body}
 </table>
 </td></tr></table>
