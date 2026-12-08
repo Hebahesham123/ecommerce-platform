@@ -734,7 +734,7 @@ function FooterSub({ block: b, set, ar, which }: { block: FooterBlock; set: Upd<
 function SubBody({ block: b, set, ar, which, openSub }: { block: EmailBlock; set: Upd<EmailBlock>; ar: boolean; which: string; openSub: (key: string, title: string) => void }) {
   if (b.type === "footer") return <FooterSub block={b} set={set} ar={ar} which={which} />;
   if (b.type === "imagetext" || b.type === "columns") return <LayoutSub b={b} set={set} ar={ar} which={which} openSub={openSub} />;
-  const extra = SubBody2({ block: b, set, ar, which });
+  const extra = SubBody2({ block: b, set, ar, which, openSub });
   if (extra) return <>{extra}</>;
   if (b.type !== "products") return null;
   switch (which) {
@@ -1178,15 +1178,10 @@ function ExpressPanel({ b, set, ar, openSub, picking, setPicking }: PanelProps<P
       </Group>
       <Group title={L(ar, "Content", "المحتوى")}>
         <div className="-mx-2">
-          <ContentRow ar={ar} label={L(ar, "Image", "الصورة")} icon={ico.image} shown={b.showImage !== false} onToggle={() => set({ showImage: b.showImage === false })} onOpen={() => openSub("image", L(ar, "Image", "الصورة"))} />
+          {/* No Image row: the product's picture is always shown. */}
           <ContentRow ar={ar} label={L(ar, "Title", "الاسم")} icon={ico.title} shown={b.showTitle !== false} onToggle={() => set({ showTitle: b.showTitle === false })} onOpen={() => openSub("title", L(ar, "Title", "الاسم"))} />
           <ContentRow ar={ar} label={L(ar, "Price", "السعر")} icon={ico.price} shown={b.showPrice !== false} onToggle={() => set({ showPrice: b.showPrice === false })} onOpen={() => openSub("price", L(ar, "Price", "السعر"))} />
-          <ContentRow ar={ar} label={L(ar, "Checkout button", "زرار الدفع")} icon={ico.button} shown onOpen={() => openSub("checkout", L(ar, "Checkout button", "زرار الدفع"))} />
-          <div className="flex items-center gap-2.5 rounded-lg px-2 py-2 text-ink-soft" title={L(ar, "Coming soon", "قريبًا")}>
-            <span className="shrink-0">{ico.button}</span>
-            <span className="flex-1 text-sm">{L(ar, "Wallet button", "زرار المحفظة")}</span>
-            <span className="rounded-full bg-surface-page px-2 py-0.5 text-[11px]">{L(ar, "Coming soon", "قريبًا")}</span>
-          </div>
+          <ContentRow ar={ar} label={L(ar, "Checkout buttons", "زراير الدفع")} icon={ico.button} shown onOpen={() => openSub("buttons", L(ar, "Checkout buttons", "زراير الدفع"))} />
         </div>
       </Group>
       <SectionLayout block={b} set={set} ar={ar}>
@@ -1347,7 +1342,7 @@ function DiscountPanel({ b, set, ar, openSub, picking, setPicking }: PanelProps<
 }
 
 /** The drill-in pages added in Phase 2 (product description and checkout button, collection, discount). */
-function SubBody2({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<EmailBlock>; ar: boolean; which: string }): ReactNode {
+function SubBody2({ block: b, set, ar, which, openSub }: { block: EmailBlock; set: Upd<EmailBlock>; ar: boolean; which: string; openSub: (key: string, title: string) => void }): ReactNode {
   if (b.type === "products") {
     if (which === "description")
       return (
@@ -1355,6 +1350,30 @@ function SubBody2({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<Em
           <p className="text-xs text-ink-soft">{L(ar, "The product's own description, shortened to two lines.", "وصف المنتج نفسه، متقصّر لسطرين.")}</p>
           <ColorRow label={L(ar, "Text color", "لون النص")} value={b.descriptionColor ?? b.textColor ?? "#333333"} onChange={(descriptionColor) => set({ descriptionColor })} />
         </Group>
+      );
+    if (which === "buttons")
+      return (
+        <>
+          <Group title={L(ar, "Standard checkout", "الدفع العادي")}>
+            <div className="-mx-2">
+              <ContentRow ar={ar} label={L(ar, "Checkout button", "زرار الدفع")} icon={ico.button} shown onOpen={() => openSub("checkout", L(ar, "Checkout button", "زرار الدفع"))} />
+            </div>
+          </Group>
+          {/* A wallet button needs a wallet the store can take payments with; none is offered yet. */}
+          <Group title={L(ar, "Wallet", "المحفظة")}>
+            <p className="text-sm text-ink-muted">
+              {L(ar, "Add a wallet button to your email by activating a wallet. ", "ضيفي زرار محفظة للإيميل لما تفعّلي محفظة دفع. ")}
+              <a href="/settings/payments" target="_blank" className="font-medium text-blue-600 hover:underline">{L(ar, "Manage payment methods", "إدارة طرق الدفع")}</a>
+            </p>
+            <button type="button" disabled title={L(ar, "Coming soon", "قريبًا")} className="h-9 w-full rounded-lg border border-line text-sm font-medium text-ink-soft">
+              {L(ar, "Add wallet button", "إضافة زرار المحفظة")}
+            </button>
+          </Group>
+          <Group title={L(ar, "Button styles", "شكل الزراير")}>
+            <ShapePicker value={b.buttonShape ?? "square"} onChange={(buttonShape) => set({ buttonShape })} ar={ar} />
+            <WidthSelect value={buttonWidthOf(b.buttonWidth, b.buttonFull ?? true)} onChange={(buttonWidth) => set({ buttonWidth, buttonFull: undefined })} ar={ar} />
+          </Group>
+        </>
       );
     if (which === "checkout")
       return (
@@ -1371,8 +1390,6 @@ function SubBody2({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<Em
             <Field label={L(ar, "Fill", "التعبئة")}>
               <Segmented value={b.buttonOutline ? "outline" : "fill"} onChange={(v) => set({ buttonOutline: v === "outline" })} options={[{ v: "fill", label: L(ar, "Fill", "مليان") }, { v: "outline", label: L(ar, "Outline", "إطار") }]} />
             </Field>
-            <ShapePicker value={b.buttonShape ?? "rounded"} onChange={(buttonShape) => set({ buttonShape })} ar={ar} />
-            <WidthSelect value={buttonWidthOf(b.buttonWidth, b.buttonFull ?? (b.express ? true : undefined))} onChange={(buttonWidth) => set({ buttonWidth, buttonFull: undefined })} ar={ar} />
           </Group>
         </>
       );
