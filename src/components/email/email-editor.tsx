@@ -232,7 +232,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
     return () => clearTimeout(t);
   }, [toast]);
   const insert = (kind: SectionKind, at: number) => {
-    const blk = newBlock(kind);
+    const blk = newBlock(kind, dir);
     setBlocks((bs) => {
       // Never below the footer.
       const fi = bs.findIndex((b) => b.type === "footer");
@@ -495,7 +495,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
         {/* ---- settings panel ---- */}
         <aside className="shrink-0 overflow-hidden rounded-2xl border border-line bg-surface lg:sticky lg:top-[4.25rem] lg:max-h-[calc(100vh-6rem)] lg:w-[340px] lg:overflow-y-auto">
           {sel ? (
-            <SectionSettings key={sel.id} block={sel} onChange={changeBlock} onClose={() => setSelected(null)} ar={ar} autoPick={justAdded === sel.id} onPicked={() => setJustAdded(null)} tz={shop.shop_timezone || undefined} tzMissing={tzMissing} />
+            <SectionSettings key={sel.id} block={sel} onChange={changeBlock} onClose={() => setSelected(null)} ar={ar} autoPick={justAdded === sel.id} onPicked={() => setJustAdded(null)} tz={shop.shop_timezone || undefined} tzMissing={tzMissing} dir={dir} />
           ) : (
             <EmailColors theme={tpl.theme} onChange={(theme) => update((t) => ({ ...t, theme }))} ar={ar} />
           )}

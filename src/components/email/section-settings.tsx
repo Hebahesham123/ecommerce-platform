@@ -503,6 +503,7 @@ export function SectionSettings({
   onPicked,
   tz = DEFAULT_TIMEZONE,
   tzMissing = false,
+  dir = "ltr",
 }: {
   block: EmailBlock;
   onChange: (b: EmailBlock) => void;
@@ -515,6 +516,8 @@ export function SectionSettings({
   tz?: string;
   /** Settings → General → Timezone was never set (times are then in DEFAULT_TIMEZONE). */
   tzMissing?: boolean;
+  /** The email's direction: alignment not chosen yet starts on its side. */
+  dir?: "ltr" | "rtl";
 }) {
   const set = (patch: Partial<EmailBlock>) => onChange({ ...block, ...patch } as EmailBlock);
   const title = blockLabel(block, ar);
@@ -533,7 +536,7 @@ export function SectionSettings({
       ) : (
         <>
           <PanelHeader title={title} onClose={onClose} ar={ar} />
-          <Body block={block} set={set} ar={ar} openSub={openSub} autoPick={autoPick} onPicked={onPicked} tz={tz} tzMissing={tzMissing} />
+          <Body block={block} set={set} ar={ar} openSub={openSub} autoPick={autoPick} onPicked={onPicked} tz={tz} tzMissing={tzMissing} dir={dir} />
         </>
       )}
     </div>
@@ -716,6 +719,7 @@ function Body({
   onPicked,
   tz,
   tzMissing,
+  dir,
 }: {
   block: EmailBlock;
   set: Upd<EmailBlock>;
@@ -725,6 +729,7 @@ function Body({
   onPicked?: () => void;
   tz: string;
   tzMissing: boolean;
+  dir: "ltr" | "rtl";
 }) {
   const [picking, setPickingRaw] = useState(Boolean(autoPick));
   const setPicking = (v: boolean) => {
@@ -903,9 +908,9 @@ function Body({
     case "discount":
       return <DiscountPanel b={b} set={set} ar={ar} openSub={openSub} picking={picking} setPicking={setPicking} />;
     case "imagetext":
-      return <ImageTextPanel b={b} set={set} ar={ar} openSub={openSub} />;
+      return <ImageTextPanel b={b} set={set} ar={ar} openSub={openSub} dir={dir} />;
     case "columns":
-      return <ColumnsPanel b={b} set={set} ar={ar} openSub={openSub} />;
+      return <ColumnsPanel b={b} set={set} ar={ar} openSub={openSub} dir={dir} />;
     case "html":
       return <HtmlPanel b={b} set={set} ar={ar} />;
   }
@@ -1473,7 +1478,7 @@ function TBRows({ shown, toggle, open, ar }: { shown: { image: boolean; text: bo
   );
 }
 
-function ImageTextPanel({ b, set, ar, openSub }: P3<ImageTextBlock> & { openSub: (key: string, title: string) => void }) {
+function ImageTextPanel({ b, set, ar, openSub, dir }: P3<ImageTextBlock> & { openSub: (key: string, title: string) => void; dir: "ltr" | "rtl" }) {
   const shown = { image: b.showImage !== false, text: b.showText !== false, button: b.showButton !== false };
   const key = { image: "showImage", text: "showText", button: "showButton" } as const;
   return (
@@ -1486,7 +1491,7 @@ function ImageTextPanel({ b, set, ar, openSub }: P3<ImageTextBlock> & { openSub:
           <Segmented value={b.imageSide} onChange={(imageSide) => set({ imageSide })} options={[{ v: "left", label: L(ar, "Left", "شمال") }, { v: "right", label: L(ar, "Right", "يمين") }]} />
         </Field>
         <p className="-mt-1 text-xs text-ink-soft">{L(ar, "On phones the image goes on top.", "على الموبايل الصورة بتبقى فوق.")}</p>
-        <AlignField value={b.align ?? "left"} onChange={(align) => set({ align })} ar={ar} />
+        <AlignField value={b.align ?? (dir === "rtl" ? "right" : "left")} onChange={(align) => set({ align })} ar={ar} />
       </SectionLayout>
     </>
   );
@@ -1498,7 +1503,7 @@ const ORDINAL = [
   ["Column three", "العمود التالت"],
 ];
 
-function ColumnsPanel({ b, set, ar, openSub }: P3<ColumnsBlock> & { openSub: (key: string, title: string) => void }) {
+function ColumnsPanel({ b, set, ar, openSub, dir }: P3<ColumnsBlock> & { openSub: (key: string, title: string) => void; dir: "ltr" | "rtl" }) {
   return (
     <>
       <Group title={L(ar, "Columns", "الأعمدة")}>
@@ -1518,7 +1523,7 @@ function ColumnsPanel({ b, set, ar, openSub }: P3<ColumnsBlock> & { openSub: (ke
         <Field label={L(ar, "Position", "مكان الصورة")}>
           <Segmented value={b.position ?? "top"} onChange={(position) => set({ position })} options={[{ v: "top", label: L(ar, "Top", "فوق") }, { v: "bottom", label: L(ar, "Bottom", "تحت") }]} />
         </Field>
-        <AlignField value={b.align ?? "left"} onChange={(align) => set({ align })} ar={ar} />
+        <AlignField value={b.align ?? (dir === "rtl" ? "right" : "left")} onChange={(align) => set({ align })} ar={ar} />
       </SectionLayout>
     </>
   );

@@ -948,7 +948,7 @@ ${b.showRequirements && b.requirements ? `<div style="font-size:12px;line-height
       const showImg = b.showImage !== false;
       const showTxt = b.showText !== false;
       const showBtn = b.showButton !== false && Boolean(b.buttonText);
-      const a = b.align ?? "left";
+      const a = b.align ?? (ctx.__dir === "rtl" ? "right" : "left");
       const imgHtml = showImg ? imageEl(b.image, m(b.alt ?? ""), b.imageShape ?? "square", b.imageHref ? m(b.imageHref) : "", shaper, mobile ? theme.width : theme.width / 2) : "";
       const txtHtml = `<div style="font-family:${st.font};color:${st.color};text-align:${a}">
 ${b.heading ? `<div style="font-size:22px;font-weight:700;line-height:1.25;margin-bottom:8px">${esc(m(b.heading))}</div>` : ""}
@@ -964,7 +964,7 @@ ${showBtn ? `<div style="margin-top:14px">${btnHtml(editing ? b.buttonText : m(b
     }
     case "columns": {
       const st = tbStyle(b, theme, f);
-      const a = b.align ?? "left";
+      const a = b.align ?? (ctx.__dir === "rtl" ? "right" : "left");
       const gap = b.spacing === false ? 0 : 8;
       const items = (b.items.length ? b.items : [{ image: "", title: "", text: "", href: "" }]).slice(0, 3);
       const w = Math.floor(100 / items.length);
@@ -1171,8 +1171,10 @@ const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString(
 /** What "Add section" offers. `express` is a product section set up as "Buy now". */
 export type SectionKind = EmailBlockType | "express";
 
-export function newBlock(type: SectionKind): EmailBlock {
+/** A new section. `dir` is the email's direction: text that isn't centred starts on its side (right in an Arabic email). */
+export function newBlock(type: SectionKind, dir: "ltr" | "rtl" = "ltr"): EmailBlock {
   const id = uid();
+  const start: Align = dir === "rtl" ? "right" : "left";
   switch (type) {
     case "logo":
       return { id, type, src: "", width: 140, align: "center", text: "{{shop_name}}", size: 25, color: "#333333", mode: "name", background: "#ffffff" };
@@ -1283,7 +1285,7 @@ export function newBlock(type: SectionKind): EmailBlock {
         buttonText: "Learn more",
         imageSide: "left",
         imageShape: "square",
-        align: "left",
+        align: start,
         color: "#111111",
         textSize: 16,
         buttonShape: "rounded",
@@ -1292,7 +1294,7 @@ export function newBlock(type: SectionKind): EmailBlock {
       return {
         id,
         type,
-        align: "left",
+        align: start,
         position: "top",
         spacing: true,
         color: "#111111",
