@@ -41,6 +41,8 @@ export type MetaSetupView = {
   appId: string;
   appIdFromServerFile: boolean;
   appSecretSet: boolean;
+  appSecretFromServerFile: boolean;
+  loginConfigFromServerFile: boolean;
   loginConfigId: string;
   adAccountId: string;
   adAccountFromServerFile: boolean;
@@ -83,6 +85,8 @@ export async function getMetaSetup(): Promise<R<MetaSetupView>> {
         appId: cfg.appId,
         appIdFromServerFile: !str(r.app_id) && Boolean(cfg.appId),
         appSecretSet: Boolean(cfg.appSecret),
+        appSecretFromServerFile: !str(r.app_secret) && Boolean(cfg.appSecret),
+        loginConfigFromServerFile: !str(r.login_config_id) && Boolean(cfg.loginConfigId),
         loginConfigId: cfg.loginConfigId,
         adAccountId: cfg.adAccountId,
         adAccountFromServerFile: !str(r.ad_account_id) && Boolean(cfg.adAccountId),

@@ -205,7 +205,7 @@ export function MetaSetupPanel({ ar, onChanged }: { ar: boolean; onChanged?: () 
           </label>
           <label className="text-xs text-ink-muted">
             App secret
-            {v.appSecretSet && <Badge className="ms-2 bg-emerald-50 text-emerald-700">{label("saved", "محفوظ")}</Badge>}
+            {v.appSecretSet && (v.appSecretFromServerFile ? <span className="ms-1 text-[10px] text-amber-600">({label("from server file", "من ملف الخادم")})</span> : <Badge className="ms-2 bg-emerald-50 text-emerald-700">{label("saved", "محفوظ")}</Badge>)}
             <input
               type="password"
               autoComplete="new-password"
@@ -218,6 +218,7 @@ export function MetaSetupPanel({ ar, onChanged }: { ar: boolean; onChanged?: () 
           </label>
           <label className="text-xs text-ink-muted sm:col-span-2">
             {label("Facebook Login for Business — Configuration ID (optional)", "Facebook Login for Business — Configuration ID (اختياري)")}
+            {v.loginConfigFromServerFile && <span className="ms-1 text-[10px] text-amber-600">({label("from server file", "من ملف الخادم")})</span>}
             <input value={f.loginConfigId ?? ""} onChange={set("loginConfigId")} className={`${input} mt-1`} dir="ltr" />
           </label>
         </div>
