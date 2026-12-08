@@ -11,7 +11,27 @@ import { SOCIAL_NETWORKS, type SocialNetwork } from "./social-icons";
 
 export type Align = "left" | "center" | "right";
 export type ButtonShape = "square" | "rounded" | "pill";
-export type ImageShape = "none" | "square" | "rounded" | "circle";
+export type ImageShape = "none" | "square" | "rounded" | "arch" | "circle";
+
+/**
+ * A picture's shape as CSS, for the editor and for email apps that read it
+ * (the sent email uses a picture cut to shape, see shapedSrc). Arch: a
+ * portrait (4:5) picture whose top is a half circle over its width.
+ */
+export function shapeCss(shape: ImageShape | undefined): string {
+  switch (shape) {
+    case "rounded":
+      return "border-radius:12px;";
+    case "circle":
+      return "border-radius:50%;aspect-ratio:1/1;object-fit:cover;";
+    case "square":
+      return "aspect-ratio:1/1;object-fit:cover;";
+    case "arch":
+      return "aspect-ratio:4/5;object-fit:cover;border-radius:9999px 9999px 0 0;";
+    default:
+      return "";
+  }
+}
 /** A button's width: fits its label, half the space, or all of it. */
 export type ButtonWidth = "auto" | "narrow" | "wide";
 /** Older sections had a "Full width" on/off: on is Wide. */
@@ -756,7 +776,7 @@ type Shaper = (src: string, shape: ImageShape | undefined, shown: number) => { s
 
 /** An <img> (or the grey placeholder) with one of the image shapes, optionally linked. */
 function imageEl(src: string, alt: string, shape: ImageShape, href: string, shaper: Shaper, shown: number): string {
-  const sh = shape === "rounded" ? "border-radius:12px;" : shape === "circle" ? "border-radius:50%;aspect-ratio:1/1;object-fit:cover;" : shape === "square" ? "aspect-ratio:1/1;object-fit:cover;" : "";
+  const sh = shapeCss(shape);
   const out = shaper(src, shape, shown);
   const img = src
     ? `<img src="${esc(out.src)}"${out.attr} alt="${esc(alt)}" style="display:block;width:100%;max-width:100%;height:auto;border:0;${sh}">`
@@ -846,7 +866,7 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
     }
     case "image": {
       const w = b.width && b.width < 100 ? `${b.width}%` : "100%";
-      const shape = b.shape === "rounded" ? "border-radius:12px;" : b.shape === "circle" ? "border-radius:50%;aspect-ratio:1/1;object-fit:cover;" : b.shape === "square" ? "aspect-ratio:1/1;object-fit:cover;" : "";
+      const shape = shapeCss(b.shape);
       const out = shaper(b.src, b.shape, (theme.width * (b.width && b.width < 100 ? b.width : 100)) / 100);
       const img = b.src
         ? `<img src="${esc(out.src)}"${out.attr} alt="${esc(m(b.alt ?? ""))}" style="display:inline-block;width:${w};max-width:100%;height:auto;border:0;${shape}">`

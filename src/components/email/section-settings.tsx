@@ -843,17 +843,7 @@ function Body({
             <LinkInput value={b.href} onChange={(href) => set({ href })} ar={ar} label={L(ar, "URL", "الرابط")} />
           </Group>
           <Group title={L(ar, "Style", "الشكل")}>
-            <Field label={L(ar, "Image shape", "شكل الصورة")}>
-              <Segmented
-                value={b.shape ?? "none"}
-                onChange={(shape) => set({ shape })}
-                options={(["none", "square", "rounded", "circle"] as ImageShape[]).map((v) => ({
-                  v,
-                  title: v,
-                  label: v === "none" ? L(ar, "None", "بدون") : <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx={v === "square" ? 0 : v === "rounded" ? 3 : 6} /></svg>,
-                }))}
-              />
-            </Field>
+            <ImageShapeField value={b.shape ?? "none"} onChange={(shape) => set({ shape })} ar={ar} />
           </Group>
           <SectionLayout block={b} set={set} ar={ar}>
             <Field label={L(ar, "Image width", "عرض الصورة")}><Num value={b.width ?? 100} min={20} max={100} suffix="%" onChange={(width) => set({ width })} /></Field>
@@ -1519,18 +1509,48 @@ function CountdownPanel({ b: raw, set: setRaw, ar, tz, tzMissing }: P3<Countdown
   );
 }
 
+const SHAPES: ImageShape[] = ["none", "square", "rounded", "arch", "circle"];
+const shapeName = (v: ImageShape, ar: boolean) =>
+  v === "none" ? L(ar, "None", "بدون") : v === "square" ? L(ar, "Square", "مربع") : v === "rounded" ? L(ar, "Rounded corners", "حواف مدوّرة") : v === "arch" ? L(ar, "Arch", "قوس") : L(ar, "Circle", "دايرة");
+function ShapeIcon({ v }: { v: ImageShape }) {
+  return (
+    <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+      {v === "none" ? <><rect x="2" y="3" width="12" height="10" strokeDasharray="2 2" /></> : v === "arch" ? <path d="M3 14V7a5 5 0 0 1 10 0v7Z" /> : <rect x="2" y="2" width="12" height="12" rx={v === "square" ? 0 : v === "rounded" ? 3 : 6} />}
+    </svg>
+  );
+}
+
+/** Image shape: a select whose options each have their icon (None, Square, Rounded corners, Arch, Circle). */
 function ImageShapeField({ value, onChange, ar }: { value: ImageShape; onChange: (v: ImageShape) => void; ar: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const off = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("mousedown", off);
+    return () => document.removeEventListener("mousedown", off);
+  }, [open]);
   return (
     <Field label={L(ar, "Image shape", "شكل الصورة")}>
-      <Segmented
-        value={value}
-        onChange={onChange}
-        options={(["none", "square", "rounded", "circle"] as ImageShape[]).map((v) => ({
-          v,
-          title: v === "none" ? L(ar, "Original", "الأصلي") : v === "square" ? L(ar, "Square", "مربع") : v === "rounded" ? L(ar, "Rounded", "مدوّر") : L(ar, "Circle", "دايرة"),
-          label: v === "none" ? L(ar, "None", "بدون") : <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx={v === "square" ? 0 : v === "rounded" ? 3 : 6} /></svg>,
-        }))}
-      />
+      <div ref={ref} className="relative">
+        <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`${inputCls} flex items-center gap-2 text-start`}>
+          <ShapeIcon v={value} />
+          <span className="flex-1">{shapeName(value, ar)}</span>
+          <IcChevron className="h-3.5 w-3.5 rotate-90 text-ink-muted" />
+        </button>
+        {open && (
+          <ul role="listbox" aria-label={L(ar, "Image shape", "شكل الصورة")} className="absolute inset-x-0 top-11 z-30 rounded-lg border border-line bg-surface p-1 shadow-lg">
+            {SHAPES.map((v) => (
+              <li key={v}>
+                <button type="button" role="option" aria-selected={v === value} onClick={() => { onChange(v); setOpen(false); }} className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-start text-sm text-ink hover:bg-surface-hover ${v === value ? "bg-surface-page font-medium" : ""}`}>
+                  <ShapeIcon v={v} />
+                  {shapeName(v, ar)}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Field>
   );
 }

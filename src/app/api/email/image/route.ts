@@ -8,7 +8,7 @@ export const runtime = "nodejs";
  * aspect-ratio and object-fit (and Outlook ignores border-radius), so the
  * square, circle and rounded shapes are made here as a real JPEG.
  *
- *   /api/email/image?src=<picture>&shape=square|circle|rounded&w=<shown width px>&bg=<hex>
+ *   /api/email/image?src=<picture>&shape=square|circle|rounded|arch&w=<shown width px>&bg=<hex>
  *
  * The picture is drawn at twice the shown width (sharp on high-density
  * screens); corners outside a circle or rounded shape get `bg`, the colour
@@ -21,7 +21,7 @@ export const runtime = "nodejs";
  */
 
 const MAX_BYTES = 12 * 1024 * 1024;
-const SHAPES = new Set(["square", "circle", "rounded"]);
+const SHAPES = new Set(["square", "circle", "rounded", "arch"]);
 
 function allowed(u: URL): boolean {
   const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
@@ -85,11 +85,16 @@ export async function GET(req: Request) {
       h = Math.max(1, Math.round((size * (meta.height ?? size)) / (meta.width ?? size)));
       img = sharp(bytes).resize(w, h, { fit: "fill" });
     } else {
+      // Arch is a portrait 4:5 picture; square and circle are 1:1.
+      if (shape === "arch") h = Math.round(size * 1.25);
       img = sharp(bytes).resize(w, h, { fit: "cover", position: "attention" });
     }
     if (shape !== "square") {
       const rx = shape === "circle" ? w / 2 : 24;
-      const mask = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" rx="${rx}" ry="${rx}"/></svg>`);
+      // Arch: a half circle over the width on top, square corners at the bottom.
+      const r = w / 2;
+      const outline = shape === "arch" ? `<path d="M0 ${r} A${r} ${r} 0 0 1 ${w} ${r} V${h} H0 Z"/>` : `<rect width="${w}" height="${h}" rx="${rx}" ry="${rx}"/>`;
+      const mask = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${outline}</svg>`);
       img = sharp(await img.ensureAlpha().composite([{ input: mask, blend: "dest-in" }]).png().toBuffer());
     }
     const jpeg = await img.flatten({ background: bg }).jpeg({ quality: 80, mozjpeg: true, progressive: true }).toBuffer();
