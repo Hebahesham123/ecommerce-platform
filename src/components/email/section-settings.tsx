@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ImagePicker } from "@/components/image-picker";
 import { IcEye, IcEyeOff, IcChevron, IcX, IcSearch } from "@/components/icons";
@@ -100,27 +100,75 @@ function Num({ value, onChange, min = 0, max = 200, suffix }: { value: number; o
   );
 }
 
-/** Shopify's font dropdown, with the "A" glyph in front. */
+type FontPick = { value: string | undefined; onChange: (v: string) => void };
+/** Lets a Font field open "Select font" in place of the panel it is in (SectionSettings provides it). */
+const FontPageCtx = createContext<((p: FontPick) => void) | null>(null);
+
+const fontLabel = (key: string | undefined, ar: boolean) => {
+  const f = EMAIL_FONTS.find((x) => x.key === (key ?? ""));
+  return !f || f.key === "" ? L(ar, "Default", "الافتراضي") : f.label;
+};
+const fontStyle = (key: string | undefined) => {
+  const css = EMAIL_FONTS.find((x) => x.key === (key ?? ""))?.css;
+  return css ? { fontFamily: css } : undefined;
+};
+
+/** The Font field: shows the font in itself; opens "Select font". */
 export function FontSelect({ value, onChange, ar }: { value: string | undefined; onChange: (v: string) => void; ar: boolean }) {
+  const openPage = useContext(FontPageCtx);
+  const [modal, setModal] = useState(false);
   return (
     <Field label={L(ar, "Font", "الخط")}>
-
-      <div className="relative">
+      <button type="button" onClick={() => (openPage ? openPage({ value, onChange }) : setModal(true))} className={`${inputCls} relative flex items-center ps-8 pe-8 text-start`}>
         <span className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 font-serif text-[15px] text-ink-muted">A</span>
-        <select value={value ?? ""} onChange={(e) => onChange(e.target.value)} className={`${inputCls} appearance-none ps-8 pe-8`}>
-          {EMAIL_FONTS.map((f) => (
-            <option key={f.key} value={f.key} style={f.css ? { fontFamily: f.css } : undefined}>
-              {f.key === "" ? L(ar, "Default (email font)", "الافتراضي (خط الإيميل)") : f.label}
-            </option>
-          ))}
-        </select>
-        <span className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-[10px] leading-[0.6] text-ink-muted">▲<br />▼</span>
-      </div>
-      <span className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
-        <Info text={L(ar, "Some email apps don't have every font and show a similar one instead.", "بعض برامج الإيميل مش عندها كل الخطوط، فبتعرض خط شبهه.")} />
-        {L(ar, "Some inboxes use a fallback font.", "بعض البرامج بتستخدم خط بديل.")}
-      </span>
+        <span className="truncate" style={fontStyle(value)}>{fontLabel(value, ar)}</span>
+        <IcChevron className="pointer-events-none absolute end-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted rtl:rotate-180" />
+      </button>
+      {modal &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setModal(false)}>
+            <div className="h-[80vh] w-full max-w-sm overflow-hidden rounded-2xl bg-surface shadow-2xl" onClick={(e) => e.stopPropagation()} dir={ar ? "rtl" : "ltr"}>
+              <FontPage value={value} onChange={onChange} onDone={() => setModal(false)} ar={ar} />
+            </div>
+          </div>,
+          document.body,
+        )}
     </Field>
+  );
+}
+
+/** "Select font": every listed font, each shown in itself; the chosen one large at the bottom. */
+function FontPage({ value, onChange, onDone, ar }: FontPick & { onDone: () => void; ar: boolean }) {
+  const [cur, setCur] = useState(value ?? "");
+  const pick = (k: string) => {
+    setCur(k);
+    onChange(k);
+  };
+  return (
+    <div className="flex h-full min-h-[480px] flex-col">
+      <div className="flex items-center gap-2 border-b border-line px-3 py-4">
+        <button onClick={onDone} aria-label={L(ar, "Back", "رجوع")} className="btn-ghost h-8 w-8 p-0 text-ink">
+          <IcChevron className="h-4 w-4 rotate-180 rtl:rotate-0" />
+        </button>
+        <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">{L(ar, "Select font", "اختاري الخط")}</h2>
+        <button onClick={onDone} className="px-2 text-sm font-semibold text-blue-600 hover:underline">{L(ar, "Done", "تم")}</button>
+      </div>
+      <p className="px-4 pt-3 text-xs text-ink-soft">{L(ar, "These fonts appear in most email providers. Otherwise, a similar font will show.", "الخطوط دي بتظهر في أغلب برامج الإيميل. لو مش موجودة، هيظهر خط شبهها.")}</p>
+      <ul role="listbox" aria-label={L(ar, "Fonts", "الخطوط")} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+        {EMAIL_FONTS.filter((f) => !f.hidden).map((f) => (
+          <li key={f.key}>
+            <button role="option" aria-selected={cur === f.key} onClick={() => pick(f.key)} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-start text-[15px] text-ink hover:bg-surface-hover ${cur === f.key ? "bg-surface-page" : ""}`}>
+              <span className="min-w-0 flex-1 truncate" style={{ fontFamily: f.css }}>{f.label}</span>
+              {cur === f.key && <span aria-hidden className="text-ink">✓</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="border-t border-line px-4 py-4">
+        <div className="text-xs text-ink-soft">{L(ar, "Preview", "معاينة")}</div>
+        <div className="mt-1 truncate text-[28px] leading-tight text-ink" style={fontStyle(cur)} dir="ltr">{fontLabel(cur, ar)}</div>
+      </div>
+    </div>
   );
 }
 
@@ -523,23 +571,31 @@ export function SectionSettings({
   const title = blockLabel(block, ar);
   // A content row's own page (Shopify's "‹ Title"); back to the section when another one is selected.
   const [sub, setSub] = useState<Sub>(null);
-  useEffect(() => setSub(null), [block.id]);
+  // "Select font" replaces the panel (or the sub-page) it was opened from; Back / Done return to it.
+  const [fontPage, setFontPage] = useState<FontPick | null>(null);
+  useEffect(() => {
+    setSub(null);
+    setFontPage(null);
+  }, [block.id]);
   const openSub = (key: string, t: string) => setSub((cur) => ({ key, title: t, parent: cur ?? undefined }));
   const subBody = sub ? <SubBody block={block} set={set} ar={ar} which={sub.key} openSub={openSub} /> : null;
+  if (fontPage) return <FontPage {...fontPage} onDone={() => setFontPage(null)} ar={ar} />;
   return (
-    <div>
-      {sub && subBody ? (
-        <>
-          <SubHeader title={sub.title} onBack={() => setSub(sub.parent ?? null)} ar={ar} />
-          {subBody}
-        </>
-      ) : (
-        <>
-          <PanelHeader title={title} onClose={onClose} ar={ar} />
-          <Body block={block} set={set} ar={ar} openSub={openSub} autoPick={autoPick} onPicked={onPicked} tz={tz} tzMissing={tzMissing} dir={dir} />
-        </>
-      )}
-    </div>
+    <FontPageCtx.Provider value={setFontPage}>
+      <div>
+        {sub && subBody ? (
+          <>
+            <SubHeader title={sub.title} onBack={() => setSub(sub.parent ?? null)} ar={ar} />
+            {subBody}
+          </>
+        ) : (
+          <>
+            <PanelHeader title={title} onClose={onClose} ar={ar} />
+            <Body block={block} set={set} ar={ar} openSub={openSub} autoPick={autoPick} onPicked={onPicked} tz={tz} tzMissing={tzMissing} dir={dir} />
+          </>
+        )}
+      </div>
+    </FontPageCtx.Provider>
   );
 }
 

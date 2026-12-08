@@ -37,19 +37,35 @@ export type EmailCollection = { id: string; handle: string; title: string; image
 export type DynamicRule = "newest" | "bestsellers" | "collection";
 export const dynamicKey = (rule: DynamicRule | undefined, handle?: string) => (rule === "collection" ? `collection:${handle ?? ""}` : rule ?? "newest");
 
-/** Fonts a section's text can use. "" (Default) means the email's own font. All are email-safe stacks. */
-export const EMAIL_FONTS: { key: string; label: string; css: string }[] = [
-  { key: "", label: "Default", css: "" },
+/**
+ * Fonts a section's text can use: the picker's list ("Select font"), in its
+ * order, each with an email-safe fallback stack. "Default" (the email's own
+ * font) and a few older keys stay for sections saved before; they aren't
+ * listed.
+ */
+export const EMAIL_FONTS: { key: string; label: string; css: string; hidden?: boolean }[] = [
+  { key: "baskerville", label: "Baskerville", css: "Baskerville, 'Baskerville Old Face', 'Libre Baskerville', Georgia, serif" },
+  { key: "mono", label: "Courier New", css: "'Courier New', Courier, monospace" },
+  { key: "futura", label: "Futura", css: "Futura, 'Century Gothic', 'Trebuchet MS', Arial, sans-serif" },
+  { key: "garamond", label: "Garamond", css: "Garamond, 'EB Garamond', Baskerville, Georgia, serif" },
+  { key: "georgia", label: "Georgia", css: "Georgia, Times, 'Times New Roman', serif" },
+  { key: "gillsans", label: "Gill Sans", css: "'Gill Sans', 'Gill Sans MT', Calibri, 'Trebuchet MS', sans-serif" },
+  { key: "impact", label: "Impact", css: "Impact, Haettenschweiler, 'Arial Narrow Bold', sans-serif" },
+  { key: "lucida", label: "Lucida Grande", css: "'Lucida Grande', 'Lucida Sans Unicode', 'Lucida Sans', Geneva, Verdana, sans-serif" },
+  { key: "monaco", label: "Monaco", css: "Monaco, Consolas, 'Lucida Console', 'Courier New', monospace" },
+  { key: "palatino", label: "Palatino", css: "Palatino, 'Palatino Linotype', 'Book Antiqua', Georgia, serif" },
+  { key: "rockwell", label: "Rockwell", css: "Rockwell, 'Rockwell Extra Bold', 'Courier New', Georgia, serif" },
   { key: "sans", label: "Sans-serif", css: "Helvetica, Arial, sans-serif" },
-  { key: "serif", label: "Serif", css: "Georgia, 'Times New Roman', serif" },
-  { key: "futura", label: "Futura", css: "Futura, 'Trebuchet MS', Arial, sans-serif" },
-  { key: "mono", label: "Monospace", css: "'Courier New', Courier, monospace" },
-  { key: "arial", label: "Arial", css: "Arial, Helvetica, sans-serif" },
-  { key: "georgia", label: "Georgia", css: "Georgia, serif" },
+  { key: "segoe", label: "Segoe UI", css: "'Segoe UI', Tahoma, Geneva, Verdana, sans-serif" },
+  { key: "system", label: "System Font", css: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" },
+  { key: "tahoma", label: "Tahoma", css: "Tahoma, Geneva, Verdana, sans-serif" },
   { key: "times", label: "Times New Roman", css: "'Times New Roman', Times, serif" },
-  { key: "verdana", label: "Verdana", css: "Verdana, Geneva, sans-serif" },
-  { key: "tahoma", label: "Tahoma", css: "Tahoma, Geneva, sans-serif" },
   { key: "trebuchet", label: "Trebuchet MS", css: "'Trebuchet MS', Helvetica, sans-serif" },
+  { key: "verdana", label: "Verdana", css: "Verdana, Geneva, sans-serif" },
+  // Older sections only.
+  { key: "", label: "Default", css: "", hidden: true },
+  { key: "serif", label: "Serif", css: "Georgia, 'Times New Roman', serif", hidden: true },
+  { key: "arial", label: "Arial", css: "Arial, Helvetica, sans-serif", hidden: true },
 ];
 const fontCss = (key: string | undefined, fallback: string) => EMAIL_FONTS.find((x) => x.key === key && x.css)?.css ?? fallback;
 
