@@ -3,7 +3,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { DEFAULT_BRAND, applyMergeTags, renderEmailHtml, type EmailBrand, type EmailTemplate, type MergeContext, type UtmDefaults } from "@/lib/email";
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";
-import { bulkSender } from "@/lib/mailer";
+import { openTransport, readTransportSettings, sesAllowance, type SendResult, type Transport } from "@/lib/email-transport";
 import { cropHosts, htmlToText, newToken, sendBlocker, siteBase, trackEmailHtml, unsubscribeUrl } from "@/lib/email-links";
 
 /**
@@ -15,10 +15,11 @@ import { cropHosts, htmlToText, newToken, sendBlocker, siteBase, trackEmailHtml,
  *  2. Each recipient gets a row in email_sends with their own token and their
  *     own merge values (first name, orders, spend), so the send can stop and
  *     pick up again after a restart without anyone getting it twice.
- *  3. The mails go out through the store's own mailbox (Settings → the Email
- *     page's Sender card), at EMAIL_RATE_PER_MINUTE (30 by default, within
- *     what Outlook / Gmail allow a mailbox), with a one-click unsubscribe
- *     header the big inboxes require for bulk mail.
+ *  3. The mails go out through lib/email-transport: Amazon SES when the store
+ *     has verified its domain there (at the SES account's rate, within the
+ *     domain's warm-up cap), otherwise the store's own mailbox at
+ *     EMAIL_RATE_PER_MINUTE (30 by default). Every email carries the
+ *     one-click unsubscribe headers the big inboxes require for bulk mail.
  *  4. A scheduled campaign starts by itself at its time (the dispatcher runs
  *     every minute from instrumentation.ts).
  *
@@ -253,89 +254,232 @@ export async function dispatchEmail(): Promise<void> {
   }
 }
 
+/** Tries per recipient before a temporary failure counts as failed. */
+const MAX_ATTEMPTS = 5;
+/** A row claimed this long ago and never finished was cut off by a crash or a deploy. */
+const STALE_CLAIM_MS = 10 * 60_000;
+
+/** Wait 30s, 1m, 2m, 4m… before trying a temporarily failed recipient again. */
+export function retryDelay(attempts: number): number {
+  return Math.min(30 * 60_000, 30_000 * 2 ** Math.max(0, attempts - 1));
+}
+
+/**
+ * Hands out send slots at a fixed rate (per second). A throttle reply from
+ * the provider slows it down for a while instead of hammering on.
+ */
+export function rateLimiter(perSecond: number) {
+  let rate = Math.max(0.01, perSecond);
+  let next = Date.now();
+  let slowUntil = 0;
+  return {
+    async take(): Promise<void> {
+      const now = Date.now();
+      const r = now < slowUntil ? rate / 2 : rate;
+      const at = Math.max(now, next);
+      next = at + 1000 / r;
+      if (at > now) await new Promise((res) => setTimeout(res, at - now));
+    },
+    throttled(): void {
+      slowUntil = Date.now() + 10_000;
+      next = Math.max(next, Date.now() + 1000);
+    },
+    get rate() {
+      return rate;
+    },
+    set rate(v: number) {
+      rate = Math.max(0.01, v);
+    },
+  };
+}
+
+type Active = { id: string; row: Row; template: EmailTemplate; done: boolean };
+
 async function runOnce(): Promise<void> {
   const sb = getServerSupabase();
   const now = new Date().toISOString();
   const { data: due } = await sb.from("email_campaigns").select("id").eq("status", "scheduled").lte("scheduled_at", now).limit(20);
   for (const d of (due ?? []) as Row[]) await startCampaign(String(d.id));
 
-  const { data: active } = await sb.from("email_campaigns").select("*").eq("status", "sending").order("started_at").limit(10);
-  if (!active?.length) return;
+  const { data: sending } = await sb.from("email_campaigns").select("*").eq("status", "sending").order("started_at").limit(10);
+  // A campaign waiting for tomorrow's warm-up allowance sits this run out.
+  const active = ((sending ?? []) as Row[]).filter((c) => !c.paused_until || Date.parse(String(c.paused_until)) <= Date.now());
+  if (!active.length) return;
 
   // No address for the links or no key to sign them: wait, rather than send emails whose links don't work.
   const blocked = sendBlocker();
   if (blocked) {
-    for (const c of active as Row[]) await sb.from("email_campaigns").update({ last_error: blocked }).eq("id", String(c.id));
+    for (const c of active) await sb.from("email_campaigns").update({ last_error: blocked }).eq("id", String(c.id));
     return;
   }
-  const mailer = await bulkSender();
-  if (!mailer) {
-    for (const c of active as Row[])
-      await sb.from("email_campaigns").update({ last_error: "smtp_not_configured" }).eq("id", String(c.id));
-    return;
-  }
-  const perMinute = Math.min(600, Math.max(1, Number(process.env.EMAIL_RATE_PER_MINUTE) || 30));
-  const gap = Math.ceil(60_000 / perMinute);
-  const [shop, utmDefaults] = await Promise.all([shopInfo(), readUtmDefaults()]);
 
+  // Rows a crash left claimed may already be with the provider: never send them again.
+  const staleBefore = new Date(Date.now() - STALE_CLAIM_MS).toISOString();
+  for (const c of active)
+    await sb.from("email_sends").update({ status: "failed", error: "interrupted" }).eq("campaign_id", String(c.id)).eq("status", "sending").lt("next_attempt_at", staleBefore);
+
+  const transport = await openTransport();
+  if (!transport) {
+    for (const c of active) await sb.from("email_campaigns").update({ last_error: "smtp_not_configured" }).eq("id", String(c.id));
+    return;
+  }
   try {
-    for (const c of active as Row[]) {
-      const id = String(c.id);
-      const template = c.content as EmailTemplate;
-      for (;;) {
-        // Cancelled while sending? Stop between batches.
-        const { data: still } = await sb.from("email_campaigns").select("status").eq("id", id).maybeSingle();
-        if (still?.status !== "sending") break;
-        const { data: batch } = await sb.from("email_sends").select("id,email,token,merge").eq("campaign_id", id).eq("status", "queued").limit(25);
-        if (!batch?.length) {
-          await finishCampaign(id);
-          break;
+    await sendAll(transport, active);
+  } finally {
+    transport.close();
+  }
+}
+
+/**
+ * Work through every active campaign's queue at the transport's rate:
+ * campaigns take turns batch by batch (so two sends at once share the rate),
+ * each batch is rendered up front and sent concurrently through the limiter.
+ */
+async function sendAll(transport: Transport, rows: Row[]): Promise<void> {
+  const sb = getServerSupabase();
+  const [shop, utmDefaults, settings] = await Promise.all([shopInfo(), readUtmDefaults(), readTransportSettings()]);
+  const tz = shop.shop_timezone || "UTC";
+  const limiter = rateLimiter(await transport.maxRate());
+  // Enough in flight to keep the rate busy while a few responses are slow.
+  const batchSize = Math.max(5, Math.min(200, Math.ceil(limiter.rate * 2)));
+  const list: Active[] = rows.map((row) => ({ id: String(row.id), row, template: row.content as EmailTemplate, done: false }));
+  // SES: today's warm-up cap and the account's 24-hour quota.
+  let allowance = transport.driver === "ses" ? await sesAllowance(settings, tz) : null;
+  let left = allowance ? allowance.left : Infinity;
+
+  while (list.some((c) => !c.done)) {
+    for (const c of list) {
+      if (c.done) continue;
+      // Cancelled while sending? Stop between batches.
+      const { data: still } = await sb.from("email_campaigns").select("status").eq("id", c.id).maybeSingle();
+      if (still?.status !== "sending") {
+        c.done = true;
+        continue;
+      }
+      if (left <= 0) {
+        // Warm-up cap (or the account quota) reached: carry on when the day turns over.
+        const until = allowance && allowance.cap != null ? allowance.resetsAt : Date.now() + 60 * 60_000;
+        await sb.from("email_campaigns").update({ paused_until: new Date(until).toISOString(), last_error: "daily_limit_reached" }).eq("id", c.id);
+        c.done = true;
+        continue;
+      }
+      const take = Math.min(batchSize, Number.isFinite(left) ? left : batchSize);
+      const claimed = await claimBatch(c.id, take);
+      if (!claimed.length) {
+        // Nothing ready: finished, or only retries that aren't due yet.
+        if (await hasPending(c.id)) c.done = true;
+        else {
+          await finishCampaign(c.id);
+          c.done = true;
         }
-        for (const s of batch as Row[]) {
-          const started = Date.now();
-          const msg = renderForRecipient(
-            template,
-            { id, name: String(c.name ?? ""), subject: String(c.subject ?? ""), preheader: String(c.preheader ?? ""), discount_code: String(c.discount_code ?? "") },
-            { token: String(s.token), merge: (s.merge as Record<string, string>) ?? {} },
-            shop,
-            utmDefaults,
-          );
-          const unsub = unsubscribeUrl(String(s.token));
-          const res = await mailer.send({
-            fromName: template.theme?.fromName,
-            to: String(s.email),
-            subject: msg.subject,
-            html: msg.html,
-            text: msg.text,
-            headers: {
-              "List-Unsubscribe": `<${unsub}>`,
-              "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-              "X-Campaign-Id": id,
-            },
-          });
-          if (res.ok) {
-            await sb.from("email_sends").update({ status: "sent", sent_at: new Date().toISOString(), error: null }).eq("id", String(s.id));
-          } else {
-            const err = String(res.error ?? "send_failed").slice(0, 500);
-            await sb.from("email_sends").update({ status: "failed", error: err }).eq("id", String(s.id));
-            // A mailbox that does not exist bounces every time: stop sending to it.
-            if (/\b55[0-4]\b|mailbox (unavailable|not found)|user unknown|does not exist/i.test(err))
-              await sb.from("email_suppressions").upsert({ email: String(s.email), reason: "bounced", campaign_id: id }, { onConflict: "email", ignoreDuplicates: true });
-            await sb.from("email_campaigns").update({ last_error: err }).eq("id", id);
-            // The mailbox itself refused us (wrong password, blocked): no point trying the rest now.
-            if (/\b(535|534|530)\b|auth|login|credentials/i.test(err)) {
-              await sb.from("email_campaigns").update({ status: "failed", last_error: err }).eq("id", id);
-              break;
-            }
-          }
-          const wait = gap - (Date.now() - started);
-          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        continue;
+      }
+      if (c.row.paused_until) {
+        await sb.from("email_campaigns").update({ paused_until: null, last_error: null }).eq("id", c.id);
+        c.row.paused_until = null;
+      }
+      const results = await sendBatch(transport, limiter, c, claimed, shop, utmDefaults);
+      left -= results.filter((r) => r.ok).length;
+      const fatal = results.find((r) => r.fatal);
+      if (fatal) {
+        await sb.from("email_campaigns").update({ last_error: fatal.error }).eq("id", c.id);
+        // A refused login won't fix itself: the campaign fails, as before.
+        if (transport.driver === "smtp" && /\b(535|534|530)\b|auth|login|credentials/i.test(String(fatal.error))) {
+          await sb.from("email_campaigns").update({ status: "failed" }).eq("id", c.id);
         }
+        c.done = true;
       }
     }
-  } finally {
-    mailer.close();
+    if (allowance && left <= 0 && list.some((c) => !c.done)) allowance = await sesAllowance(settings, tz);
   }
+}
+
+/** Take up to n queued recipients whose turn it is, marking them 'sending' so no other run takes them. */
+async function claimBatch(campaignId: string, n: number): Promise<Row[]> {
+  const sb = getServerSupabase();
+  const nowIso = new Date().toISOString();
+  const { data } = await sb
+    .from("email_sends")
+    .select("id,email,token,merge,attempts")
+    .eq("campaign_id", campaignId)
+    .eq("status", "queued")
+    .or(`next_attempt_at.is.null,next_attempt_at.lte.${nowIso}`)
+    .limit(n);
+  const ids = ((data ?? []) as Row[]).map((r) => String(r.id));
+  if (!ids.length) return [];
+  const { data: got } = await sb
+    .from("email_sends")
+    .update({ status: "sending", next_attempt_at: nowIso })
+    .in("id", ids)
+    .eq("status", "queued")
+    .select("id");
+  const mine = new Set(((got ?? []) as Row[]).map((r) => String(r.id)));
+  return ((data ?? []) as Row[]).filter((r) => mine.has(String(r.id)));
+}
+
+/** Recipients still waiting for a retry later. */
+async function hasPending(campaignId: string): Promise<boolean> {
+  const { count } = await getServerSupabase().from("email_sends").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId).in("status", ["queued", "sending"]);
+  return (count ?? 0) > 0;
+}
+
+async function sendBatch(
+  transport: Transport,
+  limiter: ReturnType<typeof rateLimiter>,
+  c: Active,
+  batch: Row[],
+  shop: Record<string, string>,
+  utmDefaults: UtmDefaults,
+): Promise<SendResult[]> {
+  const sb = getServerSupabase();
+  const meta = { id: c.id, name: String(c.row.name ?? ""), subject: String(c.row.subject ?? ""), preheader: String(c.row.preheader ?? ""), discount_code: String(c.row.discount_code ?? "") };
+  // Render the whole batch first, then send it at the limiter's pace.
+  const msgs = batch.map((s) => ({ s, msg: renderForRecipient(c.template, meta, { token: String(s.token), merge: (s.merge as Record<string, string>) ?? {} }, shop, utmDefaults) }));
+  let stop = false;
+  return Promise.all(
+    msgs.map(async ({ s, msg }): Promise<SendResult> => {
+      const id = String(s.id);
+      const attempts = (Number(s.attempts) || 0) + 1;
+      await limiter.take();
+      if (stop) {
+        // The run is stopping: hand the row back untouched.
+        await sb.from("email_sends").update({ status: "queued", next_attempt_at: null }).eq("id", id);
+        return { ok: false, providerId: null, error: null, retryable: true, fatal: false };
+      }
+      const unsub = unsubscribeUrl(String(s.token));
+      const res = await transport.send({
+        fromName: c.template.theme?.fromName,
+        to: String(s.email),
+        subject: msg.subject,
+        html: msg.html,
+        text: msg.text,
+        headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click", "X-Campaign-Id": c.id },
+        tags: { campaign: c.id },
+      });
+      if (res.ok) {
+        // Accepted: recorded once, never sent again.
+        await sb.from("email_sends").update({ status: "sent", sent_at: new Date().toISOString(), error: null, provider: transport.driver, provider_id: res.providerId, attempts, next_attempt_at: null }).eq("id", id);
+        return res;
+      }
+      const err = String(res.error ?? "send_failed").slice(0, 500);
+      if (res.fatal) {
+        stop = true;
+        await sb.from("email_sends").update({ status: "queued", next_attempt_at: null, error: err }).eq("id", id);
+        return res;
+      }
+      if (res.retryable && attempts < MAX_ATTEMPTS) {
+        if (/Throttl|TooManyRequests/i.test(err)) limiter.throttled();
+        await sb.from("email_sends").update({ status: "queued", attempts, error: err, next_attempt_at: new Date(Date.now() + retryDelay(attempts)).toISOString() }).eq("id", id);
+        return res;
+      }
+      await sb.from("email_sends").update({ status: "failed", attempts, error: err, provider: transport.driver, next_attempt_at: null }).eq("id", id);
+      // A mailbox that does not exist bounces every time: stop sending to it.
+      if (/\b55[0-4]\b|mailbox (unavailable|not found)|user unknown|does not exist/i.test(err))
+        await sb.from("email_suppressions").upsert({ email: String(s.email), reason: "bounced", campaign_id: c.id }, { onConflict: "email", ignoreDuplicates: true });
+      await sb.from("email_campaigns").update({ last_error: err }).eq("id", c.id);
+      return res;
+    }),
+  );
 }
 
 async function finishCampaign(id: string): Promise<void> {
@@ -352,6 +496,7 @@ async function finishCampaign(id: string): Promise<void> {
       sent_at: new Date().toISOString(),
       delivered,
       failed,
+      paused_until: null,
       updated_at: new Date().toISOString(),
     })
     .eq("id", id)
