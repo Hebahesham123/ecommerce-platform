@@ -1232,7 +1232,7 @@ export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; s
     if (b.hidden) continue;
     const cat = o.catalog;
     if (b.type === "products" && b.source !== "dynamic") {
-      if (b.items.length === 0) errors.push({ code: b.express ? "choose_express_product" : "add_products", level: "error", blockId: b.id });
+      if (b.items.length === 0) errors.push({ code: "add_products", level: "error", blockId: b.id });
       if (cat) {
         const st = b.items.filter((p) => p.id).map((p) => cat.products[p.id as string] ?? "unavailable");
         if (st.includes("unavailable")) errors.push({ code: "product_unavailable", level: "error", blockId: b.id });
