@@ -644,18 +644,27 @@ const esc = (s: string) =>
 const col = (c: string | undefined, fallback: string) => (c && /^#[0-9a-f]{3,8}$|^[a-z]+$|^rgba?\([\d\s.,%]+\)$/i.test(c.trim()) ? c.trim() : fallback);
 
 /**
+ * Starts every list line the text toolbar writes (LIST_MARK + "- item" or
+ * LIST_MARK + "1. item"). Only marked lines become lists, so text typed to
+ * start with "1. " or "- " stays text. U+2063 (invisible separator) never
+ * shows and is removed from the output.
+ */
+export const LIST_MARK = "\u2063";
+
+/**
  * The small markup text sections use: **bold**, *italic*, [label](https://link),
- * new lines, and lists: lines starting "- " (bulleted) or "1. " (numbered).
- * The editor's inline editing writes the same (see htmlToMarkup).
+ * new lines, and lists: lines starting LIST_MARK + "- " (bulleted) or
+ * LIST_MARK + "1. " (numbered), which only the editor's list buttons write
+ * (see htmlToMarkup).
  */
 export function richText(s: string, linkColor = "", dir: "ltr" | "rtl" = "ltr"): string {
   const inline = (t: string) =>
-    esc(t)
+    esc(t.replace(/\u2063/g, ""))
       .replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+|\{\{\s*[a-z_.]+\s*\}\})\)/gi, (_m, label: string, href: string) => `<a href="${href}" style="${linkColor ? `color:${linkColor};` : ""}text-decoration:underline">${label}</a>`)
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-  const BULLET = /^\s*[-•]\s+(.*)$/;
-  const NUMBER = /^\s*\d+[.)]\s+(.*)$/;
+  const BULLET = /^\u2063\s*[-•]\s+(.*)$/;
+  const NUMBER = /^\u2063\s*\d+[.)]\s+(.*)$/;
   // Lists: inline styles only (email apps drop <style>); the indent is on the email's start side.
   const pad = dir === "rtl" ? "padding:0 1.4em 0 0" : "padding:0 0 0 1.4em";
   const out: string[] = [];

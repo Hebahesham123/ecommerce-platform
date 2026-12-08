@@ -1,7 +1,10 @@
+import { LIST_MARK } from "@/lib/email";
+
 /**
  * Turns what was typed into a section on the canvas (contenteditable HTML)
  * back into the small markup the email uses: **bold**, *italic*,
- * [label](link), new lines, and lists ("- item" / "1. item", one per line).
+ * [label](link), new lines, and lists ("- item" / "1. item", one per line,
+ * each starting with LIST_MARK so typed text that looks like one stays text).
  * Anything else is kept as plain text.
  */
 export function htmlToMarkup(root: Node): string {
@@ -26,7 +29,7 @@ export function htmlToMarkup(root: Node): string {
           if (li.nodeType !== Node.ELEMENT_NODE || (li as HTMLElement).tagName !== "LI") return;
           // One line per item: line breaks inside an item become spaces.
           const t = walk(li).replace(/\n+/g, " ").trim();
-          if (t) items.push(`${tag === "OL" ? `${++i}.` : "-"} ${t}`);
+          if (t) items.push(`${LIST_MARK}${tag === "OL" ? `${++i}.` : "-"} ${t}`);
         });
         block(items.join("\n"));
         return;
