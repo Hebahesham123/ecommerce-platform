@@ -361,7 +361,7 @@ const dict = {
   binary_no_preview: { ar: "لا تتوفر معاينة لهذا الملف", en: "No preview for this file type" },
   theme_settings: { ar: "إعدادات القالب", en: "Theme settings" },
   search_files: { ar: "بحث في الملفات…", en: "Search files…" },
-  shopify_theme_note: { ar: "قالب Shopify (Liquid) — يُعرض كمستكشف ملفات لأنه يحتاج محرك Shopify للعرض المباشر.", en: "Shopify (Liquid) theme — shown as a file inspector since live rendering needs Shopify." },
+  shopify_theme_note: { ar: "قالب Liquid — يُعرض كمستكشف ملفات لأن العرض المباشر مش متاح له هنا.", en: "Liquid theme — shown as a file inspector since it can't be rendered live here." },
 
   // ---- Meta (Facebook) integration ----
   group_channels: { ar: "قنوات البيع", en: "Sales channels" },

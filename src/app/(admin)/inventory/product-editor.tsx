@@ -969,7 +969,7 @@ export function ProductEditor({
                       onChange={(e) => set("supplierUrl", e.target.value)}
                       className="inp"
                       dir="ltr"
-                      placeholder="https://supplier.myshopify.com/products/..."
+                      placeholder="https://supplier.example.com/products/..."
                     />
                   </Field>
                   <Field label={ar ? "كلمة البحث (اختياري)" : "Search term override (optional)"}>

@@ -320,8 +320,8 @@ export function Customizer({ themeId }: { themeId: string }) {
         title={ar ? "هذا القالب HTML ثابت" : "This theme is static HTML"}
         body={
           ar
-            ? "التخصيص متاح لقوالب Liquid فقط. ارفع قالب Shopify مضغوطاً."
-            : "Customizing works on Liquid themes. Upload a Shopify theme zip to use it."
+            ? "التخصيص متاح لقوالب Liquid فقط. ارفع قالب Liquid مضغوطاً."
+            : "Customizing works on Liquid themes. Upload a Liquid theme zip to use it."
         }
       />
     );
