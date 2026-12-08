@@ -42,6 +42,7 @@ export const EMAIL_FONTS: { key: string; label: string; css: string }[] = [
   { key: "", label: "Default", css: "" },
   { key: "sans", label: "Sans-serif", css: "Helvetica, Arial, sans-serif" },
   { key: "serif", label: "Serif", css: "Georgia, 'Times New Roman', serif" },
+  { key: "futura", label: "Futura", css: "Futura, 'Trebuchet MS', Arial, sans-serif" },
   { key: "mono", label: "Monospace", css: "'Courier New', Courier, monospace" },
   { key: "arial", label: "Arial", css: "Arial, Helvetica, sans-serif" },
   { key: "georgia", label: "Georgia", css: "Georgia, serif" },
@@ -558,6 +559,44 @@ export function videoInfo(url: string): { provider: "youtube" | "vimeo"; id: str
 
 export const DEFAULT_TIMEZONE = "Africa/Cairo";
 export const COUNTDOWN_SIZE = { width: 520 };
+
+function offsetMs(epoch: number, tz: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(new Date(epoch));
+  const v = (t: string) => Number(parts.find((x) => x.type === t)?.value ?? 0);
+  return Date.UTC(v("year"), v("month") - 1, v("day"), v("hour"), v("minute"), v("second")) - epoch;
+}
+
+/** "2026-12-09T18:00" on the clocks of `tz` (e.g. Africa/Cairo) → epoch ms; NaN when unreadable. */
+export function wallTimeToEpoch(wall: string, tz: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(wall);
+  if (!m) return NaN;
+  const naive = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0));
+  try {
+    // Twice, so a daylight-saving change between the guess and the answer is accounted for.
+    const first = naive - offsetMs(naive, tz);
+    return naive - offsetMs(first, tz);
+  } catch {
+    return naive; // unknown timezone: read it as UTC
+  }
+}
+
+/** The timezone's short name for labels ("EET", or "GMT+2" where there is none). */
+export function tzLabel(tz: string, at = Date.now()): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: tz, timeZoneName: "short" }).formatToParts(new Date(at)).find((x) => x.type === "timeZoneName")?.value ?? tz;
+  } catch {
+    return tz;
+  }
+}
 
 /** A countdown's end as a wall time in the store's timezone ("2026-12-09T18:00"). */
 export function countdownEnd(b: Extract<EmailBlock, { type: "countdown" }>): string {

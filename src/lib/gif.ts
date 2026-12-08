@@ -3,8 +3,8 @@ import { inflateSync } from "node:zlib";
 
 /**
  * Small image helpers for the email countdown (api/email/countdown.gif):
- * an animated-GIF encoder, a PNG decoder for the glyph sheet next/og draws,
- * and wall-clock time in a timezone → epoch. No dependencies.
+ * an animated-GIF encoder and a PNG decoder for the glyph sheet next/og draws.
+ * No dependencies.
  */
 
 // ---- GIF ---------------------------------------------------------------------------
@@ -165,35 +165,4 @@ export function decodePng(png: Buffer): { width: number; height: number; rgba: U
     rgba[j + 3] = 255;
   }
   return { width, height, rgba };
-}
-
-// ---- Time --------------------------------------------------------------------------
-
-function offsetMs(epoch: number, tz: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(new Date(epoch));
-  const v = (t: string) => Number(parts.find((x) => x.type === t)?.value ?? 0);
-  return Date.UTC(v("year"), v("month") - 1, v("day"), v("hour"), v("minute"), v("second")) - epoch;
-}
-
-/** "2026-12-09T18:00" on the clocks of `tz` (e.g. Africa/Cairo) → epoch ms; NaN when unreadable. */
-export function wallTimeToEpoch(wall: string, tz: string): number {
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(wall);
-  if (!m) return NaN;
-  const naive = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0));
-  try {
-    // Twice, so a daylight-saving change between the guess and the answer is accounted for.
-    const first = naive - offsetMs(naive, tz);
-    return naive - offsetMs(first, tz);
-  } catch {
-    return naive; // unknown timezone: read it as UTC
-  }
 }

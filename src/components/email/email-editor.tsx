@@ -301,7 +301,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
   useEffect(() => {
     shopInfoAction().then((r) => r.ok && setShop(r.data));
   }, []);
-  const ctx = useMemo(() => ({ ...SAMPLE_CONTEXT, ...shop, shop_name: shop.shop_name || sender?.fromName || SAMPLE_CONTEXT.shop_name, __edit: "1" }), [sender, shop]);
+  const ctx = useMemo(() => ({ ...SAMPLE_CONTEXT, ...shop, shop_name: shop.shop_name || sender?.fromName || SAMPLE_CONTEXT.shop_name, __edit: "1", __mobile: device === "mobile" ? "1" : "" }), [sender, shop, device]);
   const shown = useMemo(() => fillDynamicProducts(tpl, dynamic), [tpl, dynamic]);
   const issues = useMemo(() => validateEmail(shown, { segmentId, subject: tpl.subject, catalog }), [shown, segmentId, tpl.subject, catalog]);
   const issuesOf = (id: string) => [...issues.errors, ...issues.warnings].filter((x) => x.blockId === id);
@@ -432,7 +432,7 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
         {/* ---- settings panel ---- */}
         <aside className="shrink-0 overflow-hidden rounded-2xl border border-line bg-surface lg:sticky lg:top-[4.25rem] lg:max-h-[calc(100vh-6rem)] lg:w-[340px] lg:overflow-y-auto">
           {sel ? (
-            <SectionSettings key={sel.id} block={sel} onChange={changeBlock} onClose={() => setSelected(null)} ar={ar} autoPick={justAdded === sel.id} onPicked={() => setJustAdded(null)} />
+            <SectionSettings key={sel.id} block={sel} onChange={changeBlock} onClose={() => setSelected(null)} ar={ar} autoPick={justAdded === sel.id} onPicked={() => setJustAdded(null)} tz={shop.shop_timezone || undefined} />
           ) : (
             <EmailColors theme={tpl.theme} onChange={(theme) => update((t) => ({ ...t, theme }))} ar={ar} />
           )}
@@ -563,12 +563,12 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
                       ) : (
                         <CanvasBlock
                           html={blockHtml({ ...b, hidden: false }, shown.theme, ctx).replace(/<table /g, '<table class="no-grid" ')}
-                          editable={isSel && (b.type === "text" || b.type === "heading" || b.type === "button")}
-                          rich={b.type !== "button"}
+                          editable={isSel && INLINE_EDIT.has(b.type)}
                           ar={ar}
-                          onCommit={(text) => {
+                          onCommit={(path, text) => {
                             const cur = blocks.find((x) => x.id === b.id);
-                            if (cur && "text" in cur && cur.text !== text) changeBlock({ ...cur, text } as EmailBlock);
+                            const next = cur && setPath(cur, path, text);
+                            if (next) changeBlock(next);
                           }}
                         />
                       )}
@@ -690,16 +690,37 @@ export function EmailEditor({ initial, ar }: { initial: EmailTemplate; ar: boole
 
 // ---- pieces ----------------------------------------------------------------------
 
+/** Sections whose text is typed straight into the canvas. */
+const INLINE_EDIT = new Set<EmailBlock["type"]>(["text", "heading", "button", "imagetext", "columns"]);
+
+/**
+ * The section with the text at a [data-edit] path changed ("text", "buttonText",
+ * "items.1.text"), or null when nothing changed.
+ */
+function setPath(b: EmailBlock, path: string, value: string): EmailBlock | null {
+  const [key, idx, sub] = path.split(".");
+  const rec = b as unknown as Record<string, unknown>;
+  if (idx === undefined) {
+    if (typeof rec[key] !== "string" || rec[key] === value) return null;
+    return { ...b, [key]: value } as EmailBlock;
+  }
+  const list = rec[key];
+  const i = Number(idx);
+  if (!Array.isArray(list) || !list[i] || !sub || list[i][sub] === value) return null;
+  return { ...b, [key]: list.map((x, j) => (j === i ? { ...x, [sub]: value } : x)) } as EmailBlock;
+}
+
 /**
  * One section on the canvas. When `editable`, its [data-edit] text can be typed
  * into directly (bold / italic / link from the little toolbar for rich text);
  * the change is saved when the text loses focus.
  */
-function CanvasBlock({ html, editable, rich, onCommit, ar }: { html: string; editable: boolean; rich: boolean; onCommit: (text: string) => void; ar: boolean }) {
+function CanvasBlock({ html, editable, onCommit, ar }: { html: string; editable: boolean; onCommit: (path: string, text: string) => void; ar: boolean }) {
   const ref = useRef<HTMLTableSectionElement>(null);
   const commit = useRef(onCommit);
   commit.current = onCommit;
-  const [focused, setFocused] = useState(false);
+  // Which kind of text has focus: rich (paragraphs, with the toolbar) or plain (button labels).
+  const [focused, setFocused] = useState<"" | "rich" | "plain">("");
   // The HTML is written here, not with dangerouslySetInnerHTML: React re-applied that on
   // unrelated renders, which threw away the contenteditable text being typed.
   useLayoutEffect(() => {
@@ -711,13 +732,14 @@ function CanvasBlock({ html, editable, rich, onCommit, ar }: { html: string; edi
     const els = Array.from(root.querySelectorAll<HTMLElement>("[data-edit]"));
     const off: (() => void)[] = [];
     for (const el of els) {
+      const rich = el.dataset.rich === "1";
       el.contentEditable = "true";
       el.style.outline = "none";
       el.style.cursor = "text";
-      const onFocus = () => setFocused(true);
+      const onFocus = () => setFocused(rich ? "rich" : "plain");
       const onBlur = () => {
-        setFocused(false);
-        commit.current(rich ? htmlToMarkup(el) : (el.textContent ?? "").replace(/\s+/g, " ").trim());
+        setFocused("");
+        commit.current(el.dataset.edit || "text", rich ? htmlToMarkup(el) : (el.textContent ?? "").replace(/\s+/g, " ").trim());
       };
       const onKey = (e: KeyboardEvent) => {
         if (!rich && e.key === "Enter") {
@@ -738,7 +760,7 @@ function CanvasBlock({ html, editable, rich, onCommit, ar }: { html: string; edi
       });
     }
     return () => off.forEach((f) => f());
-  }, [editable, rich, html]);
+  }, [editable, html]);
   const cmd = (name: string) => (e: React.MouseEvent) => {
     e.preventDefault(); // keep the text focused
     if (name === "createLink") {
@@ -750,7 +772,7 @@ function CanvasBlock({ html, editable, rich, onCommit, ar }: { html: string; edi
   };
   return (
     <>
-      {editable && rich && focused && (
+      {editable && focused === "rich" && (
         <div className="absolute -top-10 right-0 z-30 flex gap-1 rounded-lg border border-line bg-surface p-1 shadow-md" dir="ltr">
           <button onMouseDown={cmd("bold")} title={L(ar, "Bold", "عريض")} className="h-7 w-7 rounded font-bold text-ink hover:bg-surface-hover">B</button>
           <button onMouseDown={cmd("italic")} title={L(ar, "Italic", "مائل")} className="h-7 w-7 rounded italic text-ink hover:bg-surface-hover">I</button>

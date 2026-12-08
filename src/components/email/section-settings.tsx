@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ImagePicker } from "@/components/image-picker";
 import { IcEye, IcEyeOff, IcChevron, IcX, IcSearch } from "@/components/icons";
 import { listStoreProducts } from "@/app/store/actions";
 import { listCollections } from "@/app/(admin)/collections/actions";
 import { SOCIAL_NETWORKS } from "@/lib/social-icons";
-import { EMAIL_FONTS, PICK_MAX, blockLabel, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, type DynamicRule } from "@/lib/email";
+import { EMAIL_FONTS, PICK_MAX, DEFAULT_TIMEZONE, MERGE_TAGS, blockLabel, countdownEnd, tzLabel, videoInfo, wallTimeToEpoch, type Align, type ButtonShape, type ImageShape, type EmailBlock, type EmailTheme, type ColumnItem, type DynamicRule } from "@/lib/email";
 import { toEmailProduct } from "@/lib/email-picker";
 import { discountRequirements, discountTitle } from "@/lib/email-discount";
 import { CollectionsPicker, DiscountPicker, GiftCardPanel, ProductPicker, type PickerCollection } from "./pickers";
@@ -490,7 +490,9 @@ const ico = {
 
 // ---- per-type settings -----------------------------------------------------------
 
-type Sub = { key: string; title: string } | null;
+/** A drilled-in page; `parent` is the page Back returns to (Multicolumn: column → its image). */
+type SubPage = { key: string; title: string; parent?: SubPage };
+type Sub = SubPage | null;
 
 export function SectionSettings({
   block,
@@ -499,6 +501,7 @@ export function SectionSettings({
   ar,
   autoPick = false,
   onPicked,
+  tz = DEFAULT_TIMEZONE,
 }: {
   block: EmailBlock;
   onChange: (b: EmailBlock) => void;
@@ -507,24 +510,27 @@ export function SectionSettings({
   /** Open the section's picker straight away (a collection or express checkout that was just added). */
   autoPick?: boolean;
   onPicked?: () => void;
+  /** The store's timezone, for the countdown's end time. */
+  tz?: string;
 }) {
   const set = (patch: Partial<EmailBlock>) => onChange({ ...block, ...patch } as EmailBlock);
   const title = blockLabel(block, ar);
   // A content row's own page (Shopify's "‹ Title"); back to the section when another one is selected.
   const [sub, setSub] = useState<Sub>(null);
   useEffect(() => setSub(null), [block.id]);
-  const subBody = sub ? <SubBody block={block} set={set} ar={ar} which={sub.key} /> : null;
+  const openSub = (key: string, t: string) => setSub((cur) => ({ key, title: t, parent: cur ?? undefined }));
+  const subBody = sub ? <SubBody block={block} set={set} ar={ar} which={sub.key} openSub={openSub} /> : null;
   return (
     <div>
       {sub && subBody ? (
         <>
-          <SubHeader title={sub.title} onBack={() => setSub(null)} ar={ar} />
+          <SubHeader title={sub.title} onBack={() => setSub(sub.parent ?? null)} ar={ar} />
           {subBody}
         </>
       ) : (
         <>
           <PanelHeader title={title} onClose={onClose} ar={ar} />
-          <Body block={block} set={set} ar={ar} openSub={(key, t) => setSub({ key, title: t })} autoPick={autoPick} onPicked={onPicked} />
+          <Body block={block} set={set} ar={ar} openSub={openSub} autoPick={autoPick} onPicked={onPicked} tz={tz} />
         </>
       )}
     </div>
@@ -642,8 +648,9 @@ function FooterSub({ block: b, set, ar, which }: { block: FooterBlock; set: Upd<
 }
 
 /** The pages behind a product section's content rows. */
-function SubBody({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<EmailBlock>; ar: boolean; which: string }) {
+function SubBody({ block: b, set, ar, which, openSub }: { block: EmailBlock; set: Upd<EmailBlock>; ar: boolean; which: string; openSub: (key: string, title: string) => void }) {
   if (b.type === "footer") return <FooterSub block={b} set={set} ar={ar} which={which} />;
+  if (b.type === "imagetext" || b.type === "columns") return <LayoutSub b={b} set={set} ar={ar} which={which} openSub={openSub} />;
   const extra = SubBody2({ block: b, set, ar, which });
   if (extra) return <>{extra}</>;
   if (b.type !== "products") return null;
@@ -704,6 +711,7 @@ function Body({
   openSub,
   autoPick,
   onPicked,
+  tz,
 }: {
   block: EmailBlock;
   set: Upd<EmailBlock>;
@@ -711,6 +719,7 @@ function Body({
   openSub: (key: string, title: string) => void;
   autoPick?: boolean;
   onPicked?: () => void;
+  tz: string;
 }) {
   const [picking, setPickingRaw] = useState(Boolean(autoPick));
   const setPicking = (v: boolean) => {
@@ -879,34 +888,9 @@ function Body({
         </>
       );
     case "video":
-      return (
-        <>
-          <Group title={L(ar, "Content", "المحتوى")}>
-            <ImageField label={L(ar, "Thumbnail", "صورة الفيديو")} value={b.thumb} onChange={(thumb) => set({ thumb })} ar={ar} />
-            <Field label={L(ar, "Video link (YouTube, TikTok…)", "رابط الفيديو")}><Text value={b.href} onChange={(href) => set({ href })} placeholder="https://" dir="ltr" /></Field>
-            <Field label={L(ar, "Caption", "تعليق")}><Text value={b.caption ?? ""} onChange={(caption) => set({ caption })} /></Field>
-            <p className="text-xs text-ink-soft">{L(ar, "Email apps can't play video, so this shows the picture with a play button that opens the link.", "تطبيقات الإيميل مش بتشغّل فيديو، فبتظهر الصورة وعليها زرار تشغيل بيفتح الرابط.")}</p>
-          </Group>
-          <SectionLayout block={b} set={set} ar={ar} />
-        </>
-      );
+      return <VideoPanel b={b} set={set} ar={ar} />;
     case "countdown":
-      return (
-        <>
-          <Group title={L(ar, "Content", "المحتوى")}>
-            <Field label={L(ar, "Heading", "العنوان")}><Text value={b.heading} onChange={(heading) => set({ heading })} /></Field>
-            <Field label={L(ar, "Ends at", "ينتهي في")}>
-              <input type="datetime-local" value={b.endsAt} onChange={(e) => set({ endsAt: e.target.value })} className={inputCls} />
-            </Field>
-            <p className="text-xs text-ink-soft">{L(ar, "The time left is worked out when each email is sent.", "الوقت المتبقي بيتحسب وقت إرسال كل إيميل.")}</p>
-          </Group>
-          <SectionLayout block={b} set={set} ar={ar}>
-            <ColorRow label={L(ar, "Heading color", "لون العنوان")} value={b.color} onChange={(color) => set({ color })} />
-            <ColorRow label={L(ar, "Box color", "لون المربعات")} value={b.boxBg} onChange={(boxBg) => set({ boxBg })} />
-            <ColorRow label={L(ar, "Number color", "لون الأرقام")} value={b.boxColor} onChange={(boxColor) => set({ boxColor })} />
-          </SectionLayout>
-        </>
-      );
+      return <CountdownPanel b={b} set={set} ar={ar} tz={tz} />;
     case "collection":
       return <CollectionPanel b={b} set={set} ar={ar} openSub={openSub} picking={picking} setPicking={setPicking} />;
     case "giftcard":
@@ -914,65 +898,11 @@ function Body({
     case "discount":
       return <DiscountPanel b={b} set={set} ar={ar} openSub={openSub} picking={picking} setPicking={setPicking} />;
     case "imagetext":
-      return (
-        <>
-          <Group title={L(ar, "Content", "المحتوى")}>
-            <ImageField label={L(ar, "Image", "الصورة")} value={b.image} onChange={(image) => set({ image })} ar={ar} />
-            <Field label={L(ar, "Heading", "العنوان")}><Text value={b.heading} onChange={(heading) => set({ heading })} /></Field>
-            <Field label={L(ar, "Text", "النص")}><Area value={b.text} onChange={(text) => set({ text })} rows={3} /></Field>
-            <Field label={L(ar, "Button label", "نص الزرار")}><Text value={b.buttonText} onChange={(buttonText) => set({ buttonText })} /></Field>
-            <Field label={L(ar, "Link", "الرابط")}><Text value={b.href} onChange={(href) => set({ href })} placeholder="https://" dir="ltr" /></Field>
-          </Group>
-          <SectionLayout block={b} set={set} ar={ar}>
-            <Field label={L(ar, "Image position", "مكان الصورة")}>
-              <Segmented value={b.imageSide} onChange={(imageSide) => set({ imageSide })} options={[{ v: "left", label: L(ar, "Left", "شمال") }, { v: "right", label: L(ar, "Right", "يمين") }]} />
-            </Field>
-            <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color} onChange={(color) => set({ color })} />
-          </SectionLayout>
-        </>
-      );
-    case "columns": {
-      const setItem = (i: number, patch: Partial<ColumnItem>) => set({ items: b.items.map((it, j) => (j === i ? { ...it, ...patch } : it)) });
-      return (
-        <>
-          <Group title={L(ar, "Columns", "الأعمدة")}>
-            {b.items.map((it, i) => (
-              <div key={i} className="space-y-2 rounded-lg border border-line p-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-ink">{L(ar, `Column ${i + 1}`, `عمود ${i + 1}`)}</span>
-                  {b.items.length > 1 && (
-                    <button type="button" onClick={() => set({ items: b.items.filter((_, j) => j !== i) })} className="text-xs text-rose-600 hover:underline">{L(ar, "Remove", "إزالة")}</button>
-                  )}
-                </div>
-                <ImageField label={L(ar, "Image", "الصورة")} value={it.image} onChange={(image) => setItem(i, { image })} ar={ar} />
-                <Text value={it.title} onChange={(title) => setItem(i, { title })} placeholder={L(ar, "Title", "العنوان")} />
-                <Area value={it.text} onChange={(text) => setItem(i, { text })} rows={2} />
-                <Text value={it.href} onChange={(href) => setItem(i, { href })} placeholder="https://" dir="ltr" />
-              </div>
-            ))}
-            {b.items.length < 3 && (
-              <button type="button" onClick={() => set({ items: [...b.items, { image: "", title: L(ar, "New column", "عمود جديد"), text: "", href: "" }] })} className="btn-outline h-9 w-full text-sm">
-                + {L(ar, "Add column", "إضافة عمود")}
-              </button>
-            )}
-          </Group>
-          <SectionLayout block={b} set={set} ar={ar}>
-            <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color} onChange={(color) => set({ color })} />
-            <AlignField value={b.align} onChange={(align) => set({ align })} ar={ar} />
-          </SectionLayout>
-        </>
-      );
-    }
+      return <ImageTextPanel b={b} set={set} ar={ar} openSub={openSub} />;
+    case "columns":
+      return <ColumnsPanel b={b} set={set} ar={ar} openSub={openSub} />;
     case "html":
-      return (
-        <>
-          <Group title={L(ar, "Code", "الكود")}>
-            <Area value={b.html} onChange={(html) => set({ html })} rows={14} mono />
-            <p className="text-xs text-ink-soft">{L(ar, "Tables and inline styles work best in email. Scripts and forms are removed when you save.", "الجداول والـ inline styles هي الأنسب للإيميل. الـ scripts والفورمز بتتشال وقت الحفظ.")}</p>
-          </Group>
-          <SectionLayout block={b} set={set} ar={ar} />
-        </>
-      );
+      return <HtmlPanel b={b} set={set} ar={ar} />;
   }
 }
 
@@ -1429,4 +1359,331 @@ function SubBody2({ block: b, set, ar, which }: { block: EmailBlock; set: Upd<Em
     }
   }
   return null;
+}
+
+// ---- Phase 3 panels: video, countdown, image with text, multicolumn, custom HTML ----
+
+type VideoBlock = Extract<EmailBlock, { type: "video" }>;
+type CountdownBlock = Extract<EmailBlock, { type: "countdown" }>;
+type ImageTextBlock = Extract<EmailBlock, { type: "imagetext" }>;
+type ColumnsBlock = Extract<EmailBlock, { type: "columns" }>;
+type HtmlBlock = Extract<EmailBlock, { type: "html" }>;
+type P3<B> = { b: B; set: Upd<EmailBlock>; ar: boolean };
+
+const warnCls = "rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800";
+
+function VideoPanel({ b, set, ar }: P3<VideoBlock>) {
+  const url = b.href.trim();
+  const notVideo = url !== "" && url !== "https://" && !videoInfo(url);
+  return (
+    <>
+      <Group title={L(ar, "Content", "المحتوى")}>
+        <Field label={L(ar, "URL", "الرابط")}>
+          <Text value={b.href} onChange={(href) => set({ href })} placeholder="https://" dir="ltr" />
+        </Field>
+        <p className="-mt-1 text-xs text-ink-soft">{L(ar, "Accepts YouTube or Vimeo links", "بيقبل روابط YouTube أو Vimeo")}</p>
+        {notVideo && <p className={warnCls}>{L(ar, "This isn't a YouTube or Vimeo link, so there's no thumbnail to show.", "ده مش رابط YouTube أو Vimeo، فمفيش صورة للفيديو تظهر.")}</p>}
+        <p className="text-xs text-ink-soft">{L(ar, "Email apps can't play video: the email shows the video's thumbnail with ▶, and opens the video when clicked.", "برامج الإيميل مش بتشغّل فيديو: الإيميل بيعرض صورة الفيديو وعليها ▶، ولما تدوسي عليها بيفتح الفيديو.")}</p>
+        {/* Older sections had their own picture and caption: kept until removed. */}
+        {b.thumb && <ImageField label={L(ar, "Custom thumbnail", "صورة مخصصة")} value={b.thumb} onChange={(thumb) => set({ thumb })} ar={ar} />}
+        {b.caption ? <Field label={L(ar, "Caption", "تعليق")}><Text value={b.caption} onChange={(caption) => set({ caption })} /></Field> : null}
+      </Group>
+      <SectionLayout block={b} set={set} ar={ar} />
+    </>
+  );
+}
+
+function CountdownPanel({ b, set, ar, tz }: P3<CountdownBlock> & { tz: string }) {
+  const [date, time = "00:00"] = countdownEnd(b).split("T");
+  const expired = wallTimeToEpoch(`${date}T${time}`, tz) <= Date.now();
+  return (
+    <>
+      <Group title={L(ar, "Content", "المحتوى")}>
+        <div className="flex items-center gap-1.5 text-sm font-medium text-ink">
+          {L(ar, "Fixed timer", "تايمر ثابت")}
+          <Info text={L(ar, "Every recipient counts down to the same end time.", "كل اللي هيستلموا الإيميل بيعدّوا لنفس وقت الانتهاء.")} />
+        </div>
+        <Field label={L(ar, "End date", "تاريخ الانتهاء")}>
+          <input type="date" value={date} onChange={(e) => e.target.value && set({ endDate: e.target.value, endTime: time })} className={inputCls} />
+        </Field>
+        <Field label={L(ar, `End time (${tzLabel(tz)})`, `وقت الانتهاء (${tzLabel(tz)})`)}>
+          <input type="time" value={time} onChange={(e) => e.target.value && set({ endDate: date, endTime: e.target.value })} className={inputCls} />
+        </Field>
+        {expired && <p className={warnCls}>{L(ar, "This time has passed: the email shows 00:00:00:00.", "الوقت ده عدّى: الإيميل هيعرض 00:00:00:00.")}</p>}
+        <LinkInput value={b.href ?? ""} onChange={(href) => set({ href })} ar={ar} label={L(ar, "URL", "الرابط")} />
+        {b.heading ? <Field label={L(ar, "Heading", "العنوان")}><Text value={b.heading} onChange={(heading) => set({ heading })} /></Field> : null}
+        <p className="text-xs text-ink-soft">{L(ar, "The timer is a picture made each time the email is opened, so it's always right.", "التايمر صورة بتتعمل كل مرة الإيميل يتفتح، فبيبقى مظبوط دايمًا.")}</p>
+      </Group>
+      <Group title={L(ar, "Style", "الشكل")}>
+        <FontSelect value={b.font ?? "futura"} onChange={(font) => set({ font: font || undefined })} ar={ar} />
+        <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color || "#000000"} onChange={(color) => set({ color })} />
+        <Check label={L(ar, "Hide labels", "إخفاء الكلمات (أيام، ساعات…)")} checked={Boolean(b.hideLabels)} onChange={(hideLabels) => set({ hideLabels })} />
+      </Group>
+      <SectionLayout block={b} set={set} ar={ar} />
+    </>
+  );
+}
+
+function ImageShapeField({ value, onChange, ar }: { value: ImageShape; onChange: (v: ImageShape) => void; ar: boolean }) {
+  return (
+    <Field label={L(ar, "Image shape", "شكل الصورة")}>
+      <Segmented
+        value={value}
+        onChange={onChange}
+        options={(["none", "square", "rounded", "circle"] as ImageShape[]).map((v) => ({
+          v,
+          title: v === "none" ? L(ar, "Original", "الأصلي") : v === "square" ? L(ar, "Square", "مربع") : v === "rounded" ? L(ar, "Rounded", "مدوّر") : L(ar, "Circle", "دايرة"),
+          label: v === "none" ? L(ar, "None", "بدون") : <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2" width="12" height="12" rx={v === "square" ? 0 : v === "rounded" ? 3 : 6} /></svg>,
+        }))}
+      />
+    </Field>
+  );
+}
+
+/** The rows of Image with text, or of one column: [Image] [Text] [Button]. */
+function TBRows({ shown, toggle, open, ar }: { shown: { image: boolean; text: boolean; button: boolean }; toggle: (k: "image" | "text" | "button") => void; open: (k: "image" | "text" | "button", title: string) => void; ar: boolean }) {
+  const t = { image: L(ar, "Image", "الصورة"), text: L(ar, "Text", "النص"), button: L(ar, "Button", "الزرار") };
+  return (
+    <div className="-mx-2">
+      <ContentRow ar={ar} label={t.image} icon={ico.image} shown={shown.image} onToggle={() => toggle("image")} onOpen={() => open("image", t.image)} />
+      <ContentRow ar={ar} label={t.text} icon={ico.lines} shown={shown.text} onToggle={() => toggle("text")} onOpen={() => open("text", t.text)} />
+      <ContentRow ar={ar} label={t.button} icon={ico.button} shown={shown.button} onToggle={() => toggle("button")} onOpen={() => open("button", t.button)} />
+    </div>
+  );
+}
+
+function ImageTextPanel({ b, set, ar, openSub }: P3<ImageTextBlock> & { openSub: (key: string, title: string) => void }) {
+  const shown = { image: b.showImage !== false, text: b.showText !== false, button: b.showButton !== false };
+  const key = { image: "showImage", text: "showText", button: "showButton" } as const;
+  return (
+    <>
+      <Group title={L(ar, "Content", "المحتوى")}>
+        <TBRows shown={shown} ar={ar} toggle={(k) => set({ [key[k]]: !shown[k] } as Partial<EmailBlock>)} open={(k, t) => openSub(`it:${k}`, t)} />
+      </Group>
+      <SectionLayout block={b} set={set} ar={ar}>
+        <Field label={L(ar, "Position", "مكان الصورة")}>
+          <Segmented value={b.imageSide} onChange={(imageSide) => set({ imageSide })} options={[{ v: "left", label: L(ar, "Left", "شمال") }, { v: "right", label: L(ar, "Right", "يمين") }]} />
+        </Field>
+        <p className="-mt-1 text-xs text-ink-soft">{L(ar, "On phones the image goes on top.", "على الموبايل الصورة بتبقى فوق.")}</p>
+        <AlignField value={b.align ?? "left"} onChange={(align) => set({ align })} ar={ar} />
+      </SectionLayout>
+    </>
+  );
+}
+
+const ORDINAL = [
+  ["Column one", "العمود الأول"],
+  ["Column two", "العمود التاني"],
+  ["Column three", "العمود التالت"],
+];
+
+function ColumnsPanel({ b, set, ar, openSub }: P3<ColumnsBlock> & { openSub: (key: string, title: string) => void }) {
+  return (
+    <>
+      <Group title={L(ar, "Columns", "الأعمدة")}>
+        <div className="-mx-2">
+          {b.items.slice(0, 3).map((_, i) => {
+            const t = L(ar, ORDINAL[i][0], ORDINAL[i][1]);
+            return <ContentRow key={i} ar={ar} label={t} icon={ico.image} shown onOpen={() => openSub(`col:${i}`, t)} />;
+          })}
+        </div>
+      </Group>
+      <SectionLayout
+        block={b}
+        set={set}
+        ar={ar}
+        after={<Check label={L(ar, "Show column spacing", "مسافة بين الأعمدة")} checked={b.spacing !== false} onChange={(spacing) => set({ spacing })} />}
+      >
+        <Field label={L(ar, "Position", "مكان الصورة")}>
+          <Segmented value={b.position ?? "top"} onChange={(position) => set({ position })} options={[{ v: "top", label: L(ar, "Top", "فوق") }, { v: "bottom", label: L(ar, "Bottom", "تحت") }]} />
+        </Field>
+        <AlignField value={b.align ?? "left"} onChange={(align) => set({ align })} ar={ar} />
+      </SectionLayout>
+    </>
+  );
+}
+
+/** Text styling shared by Image with text and every column. */
+function TextStyle({ b, set, ar, shared }: P3<ImageTextBlock | ColumnsBlock> & { shared?: boolean }) {
+  return (
+    <Group title={L(ar, "Style", "الشكل")}>
+      {shared && <p className="text-xs text-ink-soft">{L(ar, "Applies to every column.", "بيتطبق على كل الأعمدة.")}</p>}
+      <FontSelect value={b.textFont} onChange={(textFont) => set({ textFont: textFont || undefined })} ar={ar} />
+      <Field label={L(ar, "Font size", "حجم الخط")}><Num value={b.textSize ?? 16} min={10} max={40} onChange={(textSize) => set({ textSize })} /></Field>
+      <ColorRow label={L(ar, "Text color", "لون النص")} value={b.color || "#111111"} onChange={(color) => set({ color })} />
+      <ColorRow label={L(ar, "Link color", "لون الروابط")} value={b.linkColor ?? b.color ?? "#111111"} onChange={(linkColor) => set({ linkColor })} />
+    </Group>
+  );
+}
+
+function ButtonStyle({ b, set, ar, shared }: P3<ImageTextBlock | ColumnsBlock> & { shared?: boolean }) {
+  return (
+    <Group title={L(ar, "Style", "الشكل")}>
+      {shared && <p className="text-xs text-ink-soft">{L(ar, "Applies to every column.", "بيتطبق على كل الأعمدة.")}</p>}
+      <FontSelect value={b.buttonFont} onChange={(buttonFont) => set({ buttonFont: buttonFont || undefined })} ar={ar} />
+      <Field label={L(ar, "Font size", "حجم الخط")}><Num value={b.buttonSize ?? 16} min={10} max={32} onChange={(buttonSize) => set({ buttonSize })} /></Field>
+      <ColorRow label={L(ar, "Button color", "لون الزرار")} value={b.buttonBg ?? "#111111"} onChange={(buttonBg) => set({ buttonBg })} />
+      <ColorRow label={L(ar, "Label color", "لون النص")} value={b.buttonColor ?? "#FFFFFF"} onChange={(buttonColor) => set({ buttonColor })} />
+      <Field label={L(ar, "Fill", "التعبئة")}>
+        <Segmented value={b.buttonOutline ? "outline" : "solid"} onChange={(v) => set({ buttonOutline: v === "outline" })} options={[{ v: "solid", label: L(ar, "Solid", "ممتلئ") }, { v: "outline", label: L(ar, "Outline", "إطار") }]} />
+      </Field>
+      <ShapePicker value={b.buttonShape ?? "rounded"} onChange={(buttonShape) => set({ buttonShape })} ar={ar} />
+      <Field label={L(ar, "Width", "العرض")}>
+        <Segmented value={b.buttonFull ? "full" : "auto"} onChange={(v) => set({ buttonFull: v === "full" })} options={[{ v: "auto", label: L(ar, "Auto", "تلقائي") }, { v: "full", label: L(ar, "Full", "كامل") }]} />
+      </Field>
+    </Group>
+  );
+}
+
+const inlineHint = (ar: boolean) => (
+  <p className="text-xs text-ink-soft">{L(ar, "You can also type straight into the email. **bold**, *italic*, [link](https://…) and {{first_name}} work here.", "تقدري تكتبي في الإيميل نفسه كمان. **عريض** و *مائل* و [رابط](https://…) و {{first_name}} بيشتغلوا هنا.")}</p>
+);
+
+/** The pages behind Image with text's rows (it:image…) and Multicolumn's columns (col:0, col:0:image…). */
+function LayoutSub({ b, set, ar, which, openSub }: P3<ImageTextBlock | ColumnsBlock> & { which: string; openSub: (key: string, title: string) => void }) {
+  // One shape of fields for both: Image with text keeps them on the section, a column on its item.
+  let item: { image: string; alt: string; imageHref: string; text: string; buttonText: string; href: string; shown: Record<"image" | "text" | "button", boolean> };
+  let setItem: (patch: Partial<ColumnItem>) => void;
+  let page: string;
+  let shared = false;
+  if (b.type === "imagetext") {
+    if (!which.startsWith("it:")) return null;
+    page = which.slice(3);
+    item = { image: b.image, alt: b.alt ?? "", imageHref: b.imageHref ?? "", text: b.text, buttonText: b.buttonText, href: b.href, shown: { image: b.showImage !== false, text: b.showText !== false, button: b.showButton !== false } };
+    setItem = (patch) => set(patch as Partial<EmailBlock>);
+  } else {
+    const m = /^col:(\d)(?::(\w+))?$/.exec(which);
+    if (!m) return null;
+    const i = Number(m[1]);
+    const it = b.items[i];
+    if (!it) return null;
+    shared = true;
+    setItem = (patch) => set({ items: b.items.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+    item = { image: it.image, alt: it.alt ?? "", imageHref: it.imageHref ?? "", text: it.text, buttonText: it.buttonText ?? "", href: it.href, shown: { image: it.showImage !== false, text: it.showText !== false, button: it.showButton !== false } };
+    if (!m[2]) {
+      const key = { image: "showImage", text: "showText", button: "showButton" } as const;
+      return (
+        <Group title={L(ar, "Content", "المحتوى")}>
+          <TBRows shown={item.shown} ar={ar} toggle={(k) => setItem({ [key[k]]: !item.shown[k] })} open={(k, t) => openSub(`col:${i}:${k}`, t)} />
+          {it.title && (
+            <Field label={L(ar, "Title (older section)", "العنوان (سكشن قديم)")}><Text value={it.title} onChange={(title) => setItem({ title })} /></Field>
+          )}
+        </Group>
+      );
+    }
+    page = m[2];
+  }
+  if (page === "image")
+    return (
+      <>
+        <Group title={L(ar, "Image", "الصورة")}>
+          <ImageField label={L(ar, "File", "الملف")} value={item.image} onChange={(image) => setItem({ image })} ar={ar} freeImages />
+          <Field label={L(ar, "Alt text (optional)", "وصف الصورة (اختياري)")}><Text value={item.alt} onChange={(alt) => setItem({ alt })} placeholder={L(ar, "What the image shows", "الصورة فيها إيه")} /></Field>
+          <LinkInput value={item.imageHref} onChange={(imageHref) => setItem({ imageHref })} ar={ar} label={L(ar, "URL", "الرابط")} />
+        </Group>
+        <Group title={L(ar, "Style", "الشكل")}>
+          {shared && <p className="text-xs text-ink-soft">{L(ar, "The shape applies to every column.", "الشكل بيتطبق على كل الأعمدة.")}</p>}
+          <ImageShapeField value={b.imageShape ?? (b.type === "imagetext" ? "square" : "none")} onChange={(imageShape) => set({ imageShape })} ar={ar} />
+        </Group>
+      </>
+    );
+  if (page === "text")
+    return (
+      <>
+        <Group title={L(ar, "Content", "المحتوى")}>
+          <Area value={item.text} onChange={(text) => setItem({ text })} rows={5} />
+          {inlineHint(ar)}
+        </Group>
+        <TextStyle b={b} set={set} ar={ar} shared={shared} />
+      </>
+    );
+  if (page === "button")
+    return (
+      <>
+        <Group title={L(ar, "Content", "المحتوى")}>
+          <Field label={L(ar, "Button label", "نص الزرار")}><Text value={item.buttonText} onChange={(buttonText) => setItem({ buttonText })} /></Field>
+          <LinkInput value={item.href} onChange={(href) => setItem({ href })} ar={ar} label={L(ar, "URL", "الرابط")} />
+        </Group>
+        <ButtonStyle b={b} set={set} ar={ar} shared={shared} />
+      </>
+    );
+  return null;
+}
+
+/** A plain code editor: line numbers beside a textarea; Tab indents. */
+function CodeEditor({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  const gutter = useRef<HTMLDivElement>(null);
+  const lines = Math.max(12, value.split("\n").length);
+  return (
+    <div dir="ltr" className="flex h-80 overflow-hidden rounded-lg border border-line bg-surface font-mono text-xs leading-5 focus-within:border-brand-600">
+      <div ref={gutter} aria-hidden className="w-9 shrink-0 select-none overflow-hidden border-e border-line bg-surface-page py-2 pe-1.5 text-end text-ink-soft">
+        {Array.from({ length: lines }, (_, i) => (
+          <div key={i}>{i + 1}</div>
+        ))}
+        <div className="h-8" />
+      </div>
+      <textarea
+        aria-label={label}
+        value={value}
+        spellCheck={false}
+        wrap="off"
+        onChange={(e) => onChange(e.target.value)}
+        onScroll={(e) => {
+          if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop;
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Tab" || e.shiftKey) return;
+          e.preventDefault();
+          const el = e.currentTarget;
+          el.setRangeText("  ", el.selectionStart, el.selectionEnd, "end");
+          onChange(el.value);
+        }}
+        className="min-w-0 flex-1 resize-none whitespace-pre bg-transparent px-2 py-2 pb-8 text-ink outline-none"
+      />
+    </div>
+  );
+}
+
+const HTML_VARS = [
+  ...MERGE_TAGS.map((t) => t.tag),
+  "{{customer.first_name}}",
+  "{{shop.name}}",
+  "{{discount.code}}",
+  "{{unsubscribe.url}}",
+];
+
+function HtmlPanel({ b, set, ar }: P3<HtmlBlock>) {
+  const [copied, setCopied] = useState("");
+  return (
+    <>
+      <Group title={L(ar, "Code", "الكود")}>
+        <p className="text-xs text-ink-soft">
+          {L(ar, "Add a custom section with HTML and template variables.", "ضيفي سكشن مخصص بـ HTML ومتغيرات القالب.")}{" "}
+          <a href="https://www.caniemail.com/" target="_blank" rel="noreferrer" className="text-ink underline">{L(ar, "What works in email", "إيه اللي بيشتغل في الإيميل")}</a>
+        </p>
+        <CodeEditor value={b.html} onChange={(html) => set({ html })} label={L(ar, "HTML", "HTML")} />
+        <p className="text-xs text-ink-soft">{L(ar, "Tables and inline styles work best in email. Scripts, forms and event handlers are removed when you save.", "الجداول والـ inline styles هي الأنسب للإيميل. الـ scripts والفورمز والـ event handlers بتتشال وقت الحفظ.")}</p>
+      </Group>
+      <Group title={L(ar, "Variables", "المتغيرات")}>
+        <p className="text-xs text-ink-soft">{L(ar, "Click one to copy it.", "دوسي على أي واحد علشان تنسخيه.")}</p>
+        <div className="flex flex-wrap gap-1.5" dir="ltr">
+          {HTML_VARS.map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(v);
+                setCopied(v);
+                setTimeout(() => setCopied((c) => (c === v ? "" : c)), 1200);
+              }}
+              className="rounded-md border border-line bg-surface-page px-2 py-1 font-mono text-[11px] text-ink hover:border-ink-soft"
+            >
+              {copied === v ? L(ar, "Copied", "اتنسخ") : v}
+            </button>
+          ))}
+        </div>
+      </Group>
+      <SectionLayout block={b} set={set} ar={ar} />
+    </>
+  );
 }

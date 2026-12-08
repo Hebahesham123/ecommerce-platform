@@ -1,5 +1,6 @@
 import { ImageResponse } from "next/og";
-import { decodePng, encodeGif, wallTimeToEpoch, type GifFrame } from "@/lib/gif";
+import { decodePng, encodeGif, type GifFrame } from "@/lib/gif";
+import { wallTimeToEpoch } from "@/lib/email";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
