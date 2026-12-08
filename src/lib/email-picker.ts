@@ -12,6 +12,12 @@ export type PickerProduct = {
   compareAt: number | null;
   description: string;
   productType: string;
+  /** For the picker's filters (Add filter +). */
+  category?: string;
+  vendor?: string;
+  tags?: string[];
+  /** Titles of the collections it is in. */
+  collections?: string[];
   variants: PickerVariant[];
   availability: "available" | "partial" | "unavailable";
   href: string;

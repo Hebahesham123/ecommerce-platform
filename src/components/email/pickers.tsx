@@ -53,6 +53,89 @@ function StatusBadge({ status, ar }: { status: string; ar: boolean }) {
 
 type SearchBy = "all" | "title" | "id" | "barcode" | "sku";
 
+/** The picker's "Add filter +" filters. */
+type FilterKind = "category" | "collection" | "status" | "type" | "tag" | "vendor";
+const FILTERS: { kind: FilterKind; en: string; ar: string }[] = [
+  { kind: "category", en: "Categories", ar: "الفئات" },
+  { kind: "collection", en: "Collection", ar: "المجموعة" },
+  { kind: "status", en: "Status", ar: "الحالة" },
+  { kind: "type", en: "Types", ar: "الأنواع" },
+  { kind: "tag", en: "Tags", ar: "التاجز" },
+  { kind: "vendor", en: "Vendors", ar: "الموردين" },
+];
+/** A product's values for a filter. */
+function filterValues(p: PickerProduct, k: FilterKind): string[] {
+  switch (k) {
+    case "category":
+      return p.category ? [p.category] : [];
+    case "collection":
+      return p.collections ?? [];
+    case "status":
+      return [p.status || "active"];
+    case "type":
+      return p.productType ? [p.productType] : [];
+    case "tag":
+      return p.tags ?? [];
+    case "vendor":
+      return p.vendor ? [p.vendor] : [];
+  }
+}
+const statusName = (v: string, ar: boolean) => (v === "active" ? L(ar, "Active", "نشط") : v === "draft" ? L(ar, "Draft", "مسودة") : v === "archived" ? L(ar, "Archived", "مؤرشف") : v);
+
+/** "Add filter +" and its chips: each chip picks one value, × removes it. */
+function PickerFilters({ ar, list, value, onChange }: { ar: boolean; list: PickerProduct[]; value: Partial<Record<FilterKind, string>>; onChange: (v: Partial<Record<FilterKind, string>>) => void }) {
+  const [menu, setMenu] = useState(false);
+  const options = (k: FilterKind) => [...new Set(list.flatMap((p) => filterValues(p, k)))].sort((a, b) => a.localeCompare(b));
+  const unused = FILTERS.filter((f) => !(f.kind in value));
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+      {FILTERS.filter((f) => f.kind in value).map((f) => (
+        <span key={f.kind} className="flex items-center gap-1 rounded-full border border-line bg-surface-page py-0.5 pe-1 ps-3 text-xs text-ink">
+          {L(ar, f.en, f.ar)}:
+          <select
+            value={value[f.kind] ?? ""}
+            onChange={(e) => onChange({ ...value, [f.kind]: e.target.value })}
+            aria-label={L(ar, f.en, f.ar)}
+            className="max-w-[10rem] bg-transparent text-xs font-medium text-ink outline-none"
+          >
+            <option value="">{L(ar, "Any", "أي")}</option>
+            {options(f.kind).map((o) => (
+              <option key={o} value={o}>{f.kind === "status" ? statusName(o, ar) : o}</option>
+            ))}
+          </select>
+          <button
+            onClick={() => {
+              const next = { ...value };
+              delete next[f.kind];
+              onChange(next);
+            }}
+            aria-label={L(ar, `Remove ${f.en} filter`, `شيل فلتر ${f.ar}`)}
+            className="flex h-5 w-5 items-center justify-center rounded-full text-ink-muted hover:bg-surface-hover"
+          >
+            <IcX className="h-3 w-3" />
+          </button>
+        </span>
+      ))}
+      {unused.length > 0 && (
+        <div className="relative">
+          <button onClick={() => setMenu((m) => !m)} aria-expanded={menu} className="h-7 rounded-full border border-dashed border-line px-3 text-xs font-medium text-ink hover:bg-surface-hover">
+            {L(ar, "Add filter +", "إضافة فلتر +")}
+          </button>
+          {menu && (
+            <div role="menu" className="absolute start-0 top-8 z-10 w-44 rounded-lg border border-line bg-surface p-1 shadow-lg">
+              {unused.map((f) => (
+                <button key={f.kind} role="menuitem" onClick={() => { onChange({ ...value, [f.kind]: "" }); setMenu(false); }} className="block w-full rounded-md px-2.5 py-1.5 text-start text-sm text-ink hover:bg-surface-hover">
+                  {L(ar, f.en, f.ar)}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function matches(p: PickerProduct, q: string, by: SearchBy): boolean {
   const s = q.trim().toLowerCase();
   if (!s) return true;
@@ -98,10 +181,17 @@ export function ProductPicker({
   const [q, setQ] = useState("");
   const [by, setBy] = useState<SearchBy>("all");
   const [picked, setPicked] = useState<string[]>([]);
+  const [filters, setFilters] = useState<Partial<Record<FilterKind, string>>>({});
   useEffect(() => {
     pickerProductsAction().then((r) => (r.ok ? setList(r.data) : setErr(r.error)));
   }, []);
-  const shown = useMemo(() => (list ?? []).filter((p) => matches(p, q, by)), [list, q, by]);
+  const shown = useMemo(
+    () =>
+      (list ?? []).filter(
+        (p) => matches(p, q, by) && (Object.entries(filters) as [FilterKind, string][]).every(([k, v]) => !v || filterValues(p, k).includes(v)),
+      ),
+    [list, q, by, filters],
+  );
   const count = taken.length + picked.length;
   const single = max === 1;
   const toggle = (id: string) =>
@@ -140,6 +230,7 @@ export function ProductPicker({
           </select>
         </label>
       </div>
+      {list && <PickerFilters ar={ar} list={list} value={filters} onChange={setFilters} />}
       <div className="min-h-[12rem] flex-1 overflow-y-auto">
         {err ? (
           <p className="p-6 text-center text-sm text-rose-600">{err}</p>

@@ -28,7 +28,7 @@ const plain = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g,
 async function loadProducts(names?: string[]): Promise<PickerProduct[]> {
   let q = getServerSupabase()
     .from("inventory_items")
-    .select("id,product_name,variant_title,sku,barcode,price,compare_at_price,status,tracked,image_url,description,product_type,created_at,position,products(handle),inventory_levels(on_hand,committed)");
+    .select("id,product_name,variant_title,sku,barcode,price,compare_at_price,status,tracked,image_url,description,product_type,category,vendor,tags,created_at,position,products(handle),inventory_levels(on_hand,committed)");
   if (names) q = q.in("product_name", names);
   const { data, error } = await q.order("created_at", { ascending: true }).order("position", { ascending: true });
   if (error) throw new Error(error.message);
@@ -70,6 +70,9 @@ async function loadProducts(names?: string[]): Promise<PickerProduct[]> {
       compareAt: was != null && price != null && was > price ? was : null,
       description: plain(String(rows.find((r) => r.description)?.description ?? "")),
       productType: String(first.product_type ?? ""),
+      category: String(rows.find((r) => r.category)?.category ?? ""),
+      vendor: String(rows.find((r) => r.vendor)?.vendor ?? ""),
+      tags: [...new Set(rows.flatMap((r) => (Array.isArray(r.tags) ? (r.tags as unknown[]).map(String) : [])))],
       variants,
       availability: status !== "active" || sellable === 0 ? "unavailable" : sellable < variants.length ? "partial" : "available",
       href: handle ? `${base}${STORE_MOUNT}/products/${encodeURIComponent(String(handle))}` : `${base}/store/product/${first.id}`,
@@ -79,7 +82,16 @@ async function loadProducts(names?: string[]): Promise<PickerProduct[]> {
 }
 
 export async function pickerProducts(): Promise<PickerProduct[]> {
-  return loadProducts();
+  const [list, cat] = await Promise.all([loadProducts(), getCatalog(STORE_MOUNT).catch(() => null)]);
+  if (!cat) return list;
+  // Which collections each product is in (by title, the way products are grouped).
+  const inCol = new Map<string, string[]>();
+  for (const c of cat.collectionByHandle.values())
+    for (const p of c.products ?? []) {
+      const k = p.title.trim().toLowerCase();
+      inCol.set(k, [...(inCol.get(k) ?? []), c.title]);
+    }
+  return list.map((p) => ({ ...p, collections: [...new Set(inCol.get(p.title.trim().toLowerCase()) ?? [])] }));
 }
 
 /** Gift card products: their type (or name) says "gift card". */
