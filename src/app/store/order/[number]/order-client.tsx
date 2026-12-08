@@ -7,6 +7,7 @@ import { getOrderByNumber, setOrderExperience } from "../../actions";
 import { DELIVERY_SLOTS } from "@/lib/offers";
 import { STOREFRONT_HOME } from "@/lib/storefront";
 import { metaTrack } from "@/lib/meta-client";
+import { metaContentId } from "@/lib/meta-ids";
 
 type OrderRow = Record<string, unknown>;
 function ymd(d: Date) {
@@ -235,7 +236,7 @@ function reportPurchase(order: Record<string, unknown> | null) {
     if (localStorage.getItem(key)) return;
     localStorage.setItem(key, "1");
     const lines = ((order.store_order_items as Record<string, unknown>[]) ?? []).map((i) => ({
-      id: String(i.sku || i.item_id || i.product_name || ""),
+      id: metaContentId(i.sku as string | null, String(i.item_id || i.product_name || "")),
       quantity: Number(i.quantity) || 1,
       item_price: Number(i.price) || 0,
     }));

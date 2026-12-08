@@ -58,9 +58,12 @@ export async function getMetaConfig(): Promise<MetaConfig> {
   const env = process.env;
   const systemToken = s(r.system_token) || s(r.access_token);
   const cfg: MetaConfig = {
+    // The app's id, secret and login configuration belong together: once an app
+    // is entered in the dashboard, the server file's secret and configuration
+    // (another app's) must never be paired with it.
     appId: s(r.app_id) || s(env.META_APP_ID),
-    appSecret: s(r.app_secret) || s(env.META_APP_SECRET),
-    loginConfigId: s(r.login_config_id) || s(env.META_CONFIG_ID),
+    appSecret: s(r.app_id) ? s(r.app_secret) : s(r.app_secret) || s(env.META_APP_SECRET),
+    loginConfigId: s(r.app_id) ? s(r.login_config_id) : s(r.login_config_id) || s(env.META_CONFIG_ID),
     graphVersion: s(env.META_GRAPH_VERSION) || "v25.0",
     pixelId: s(r.pixel_id),
     pixelEnabled: r.pixel_enabled !== false && Boolean(s(r.pixel_id)),

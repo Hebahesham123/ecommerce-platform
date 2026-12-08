@@ -41,6 +41,8 @@ export type MetaSetupView = {
   appId: string;
   appIdFromServerFile: boolean;
   appSecretSet: boolean;
+  appSecretFromServerFile: boolean;
+  loginConfigFromServerFile: boolean;
   loginConfigId: string;
   adAccountId: string;
   adAccountFromServerFile: boolean;
@@ -83,6 +85,8 @@ export async function getMetaSetup(): Promise<R<MetaSetupView>> {
         appId: cfg.appId,
         appIdFromServerFile: !str(r.app_id) && Boolean(cfg.appId),
         appSecretSet: Boolean(cfg.appSecret),
+        appSecretFromServerFile: !str(r.app_secret) && Boolean(cfg.appSecret),
+        loginConfigFromServerFile: !str(r.login_config_id) && Boolean(cfg.loginConfigId),
         loginConfigId: cfg.loginConfigId,
         adAccountId: cfg.adAccountId,
         adAccountFromServerFile: !str(r.ad_account_id) && Boolean(cfg.adAccountId),
@@ -159,6 +163,13 @@ export async function saveMetaSetup(input: MetaSetupInput): Promise<R> {
     if ("pixel_id" in update) {
       update.pixel_enabled = Boolean(update.pixel_id);
       update.pixel_name = update.pixel_id ? str(cur.pixel_name) || "Pixel" : null;
+      // A Conversions API token and a test code are made for one pixel. Kept
+      // after the pixel changes, the old pixel's token would be used first and
+      // every server event would be refused ("object does not exist").
+      if (update.pixel_id !== str(cur.pixel_id)) {
+        update.capi_token = null;
+        update.test_event_code = null;
+      }
     }
     if ("catalog_id" in update && update.catalog_id !== str(cur.catalog_id)) update.catalog_name = null;
 
@@ -347,6 +358,18 @@ export async function checkMetaSetup(): Promise<R<HealthItem[]>> {
       title: { ar: "البكسل", en: "Pixel (dataset)" },
       detail: "no pixel id",
       fix: { ar: "Events Manager ← Data sources ← اختاري البكسل ← انسخي رقم الـ ID.", en: "Events Manager → Data sources → pick the pixel → copy its ID." },
+    });
+  } else if (cfg.appId && cfg.pixelId === cfg.appId) {
+    // Meta lists an app as a data source too, with the app's id: an easy mix-up.
+    push({
+      key: "pixel",
+      status: "fail",
+      title: { ar: "البكسل", en: "Pixel (dataset)" },
+      detail: `${cfg.pixelId} is the App ID, not a website pixel`,
+      fix: {
+        ar: "استخدمي رقم بكسل الموقع: Events Manager ← Data sources ← البكسل من نوع Web (ليس التطبيق).",
+        en: "Use the website pixel's ID: Events Manager → Data sources → the Web pixel (not the app).",
+      },
     });
   } else if (token) {
     const p = await graph(cfg, cfg.pixelId, { fields: "name,last_fired_time,is_unavailable", access_token: token });
