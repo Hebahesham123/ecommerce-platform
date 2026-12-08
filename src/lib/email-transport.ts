@@ -13,7 +13,7 @@ import {
   SESv2Client,
   SendEmailCommand,
 } from "@aws-sdk/client-sesv2";
-import { readSmtp } from "@/lib/mailer";
+import type { SmtpConfig } from "@/lib/mailer";
 import { sesMock } from "@/lib/email-ses-mock";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { DEFAULT_TIMEZONE, epochToWall, wallTimeToEpoch } from "@/lib/email";
@@ -301,9 +301,48 @@ function formatFrom(name: string, address: string): string {
   return `"${n.replace(/(["\\])/g, "\\$1")}" <${address}>`;
 }
 
+/**
+ * The store's own mailbox (Marketing → Email → Sender, store_settings.data.smtp),
+ * used as a whole: marketing email never borrows a deployment's env mailbox or
+ * mixes fields from it. Null until host, user and password are all set.
+ * (lib/mailer's readSmtp, which the order invoice uses, is left as it is.)
+ */
+export async function readStoreSmtp(): Promise<SmtpConfig | null> {
+  if (!isSupabaseConfigured()) return null;
+  let cfg: Record<string, unknown> = {};
+  try {
+    const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
+    cfg = ((data?.data as Record<string, unknown>)?.smtp as Record<string, unknown>) ?? {};
+  } catch {
+    return null;
+  }
+  const t = (v: unknown) => (v == null ? "" : String(v).trim());
+  const host = t(cfg.host), user = t(cfg.user);
+  // The pass is kept as typed (spaces can be part of it).
+  const pass = cfg.pass == null ? "" : String(cfg.pass);
+  if (!host || !user || !pass) return null;
+  const port = Number(cfg.port) || 587;
+  return { host, port, secure: port === 465, user, pass, fromEmail: t(cfg.fromEmail) || user, fromName: t(cfg.fromName) };
+}
+
+/** One email from the store's own mailbox (the Sender tab's "Send test"). */
+export async function sendStoreMail(m: { to: string; subject: string; html: string; text?: string }): Promise<{ ok: boolean; error?: string }> {
+  const cfg = await readStoreSmtp();
+  if (!cfg) return { ok: false, error: "smtp_not_configured" };
+  const transport = nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.secure, auth: { user: cfg.user, pass: cfg.pass } });
+  try {
+    await transport.sendMail({ from: fromHeader(cfg.fromName, cfg.fromEmail), to: m.to, subject: m.subject, html: m.html, text: m.text });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  } finally {
+    transport.close();
+  }
+}
+
 /** The store's mailbox, one pooled connection. Null when no mailbox is set. */
 export async function smtpTransport(): Promise<Transport | null> {
-  const cfg = await readSmtp("store");
+  const cfg = await readStoreSmtp();
   if (!cfg) return null;
   const transport = nodemailer.createTransport({ pool: true, maxConnections: 2, host: cfg.host, port: cfg.port, secure: cfg.secure, auth: { user: cfg.user, pass: cfg.pass } });
   const from = cfg.fromName ? `${cfg.fromName} <${cfg.fromEmail}>` : cfg.fromEmail;

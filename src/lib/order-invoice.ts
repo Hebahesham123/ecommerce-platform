@@ -24,8 +24,7 @@ const egp = (v: number) =>
 const esc = (str: string) =>
   str.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-/** `shop` is the store's own name (Settings → General), empty when not set: never another store's. */
-function invoiceHtml(order: Row, items: Row[], label: string, shop: string): string {
+function invoiceHtml(order: Row, items: Row[], label: string): string {
   const rows = items
     .map((li) => {
       const name = esc(s(li.product_name));
@@ -56,7 +55,7 @@ function invoiceHtml(order: Row, items: Row[], label: string, shop: string): str
     <tr><td align="center">
       <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border-radius:14px;overflow:hidden">
         <tr><td style="background:#111;padding:22px 28px;color:#fff">
-          ${shop ? `<div style="font-size:20px;font-weight:700;letter-spacing:.04em">${esc(shop.toUpperCase())}</div>` : ""}
+          <div style="font-size:20px;font-weight:700;letter-spacing:.04em">BEAUTY BAR</div>
           <div style="opacity:.75;font-size:13px;margin-top:2px">Invoice · Order ${esc(label)}</div>
         </td></tr>
         <tr><td style="padding:24px 28px">
@@ -83,7 +82,7 @@ function invoiceHtml(order: Row, items: Row[], label: string, shop: string): str
 
           ${addr ? `<div style="margin-top:20px;padding-top:16px;border-top:1px solid #eee;color:#666;font-size:13px"><div style="color:#888;text-transform:uppercase;letter-spacing:.06em;font-size:11px;margin-bottom:4px">Shipping to</div>${esc(s(order.customer_name))}<br>${esc(addr)}</div>` : ""}
         </td></tr>
-        <tr><td style="padding:16px 28px;background:#fafafa;color:#999;font-size:12px;text-align:center">${shop ? `Thank you for shopping with ${esc(shop)} · شكرًا لتسوقك من ${esc(shop)}` : "Thank you for your order · شكرًا لطلبك"}</td></tr>
+        <tr><td style="padding:16px 28px;background:#fafafa;color:#999;font-size:12px;text-align:center">Thank you for shopping with Beauty Bar · بيوتي بار</td></tr>
       </table>
     </td></tr>
   </table></body></html>`;
@@ -120,15 +119,12 @@ export async function sendOrderInvoiceEmail(
     const items = (Array.isArray(order.store_order_items) ? order.store_order_items : []) as Row[];
     // The merchant's own prefix/suffix from Settings -> General; "#1234"
     // when they have set none.
-    const general = await getSettingsSection("general");
-    const label = orderNumberLabel(order.order_number, general);
-    const shop = String((general as Record<string, unknown>)?.store_name ?? "").trim();
-    const html = invoiceHtml(order as Row, items, label, shop);
+    const label = orderNumberLabel(order.order_number, await getSettingsSection("general"));
+    const html = invoiceHtml(order as Row, items, label);
     const res = await sendMail({
       to,
-      subject: `Invoice for order #${orderNumber}${shop ? ` · ${shop}` : ""}`,
+      subject: `Invoice for order #${orderNumber} · Beauty Bar`,
       html,
-      source: "store_or_env",
     });
     if (!res.ok) return { ok: false, error: res.error || "send_failed" };
     return { ok: true, to };

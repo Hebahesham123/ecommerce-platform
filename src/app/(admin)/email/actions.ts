@@ -24,7 +24,6 @@ import { readEmailBrand, readUtmDefaults } from "@/lib/email-campaigns";
 import { safeEmailHtml } from "@/lib/email-sanitize";
 import { shieldLiquid } from "@/lib/email-liquid";
 import { presetSegments, type Segment } from "@/lib/segments";
-import { readSmtp, sendMail } from "@/lib/mailer";
 import { sendBlocker } from "@/lib/email-links";
 import {
   ATTRIBUTION_DAYS,
@@ -44,12 +43,14 @@ import {
   domainVerified,
   isSesAvailable,
   onDomain,
+  readStoreSmtp,
   readTransportSettings,
   saveTransportSettings,
   senderChecklist,
   sesAccount,
   sesAllowance,
   sesReady,
+  sendStoreMail,
   setupSesDomain,
   openTransport,
   type ChecklistItem,
@@ -683,7 +684,7 @@ export async function getSenderAction(): Promise<R<SenderView>> {
   if (!isSupabaseConfigured()) return notReady;
   // The store's own mailbox only: what marketing email sends with.
   const { smtp } = await smtpRow();
-  const cfg = await readSmtp("store");
+  const cfg = await readStoreSmtp();
   const t = await readTransportSettings();
   const ses = isSesAvailable() && sesReady(t);
   return {
@@ -733,12 +734,11 @@ export async function testSenderAction(to: string): Promise<R> {
   if (!isEmail(to)) return { ok: false, error: "bad_email" };
   const name = await shopName();
   const shop = name.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const r = await sendMail({
+  const r = await sendStoreMail({
     to: to.trim(),
     subject: name ? `${name}: test email` : "Test email",
     html: `<p style="font-family:sans-serif">This is a test${shop ? ` from ${shop}` : ""}. Your sending mailbox works.</p><p dir="rtl" style="font-family:sans-serif">هذه رسالة تجريبية${shop ? ` من ${shop}` : ""}. بريد الإرسال يعمل.</p>`,
     text: `This is a test${name ? ` from ${name}` : ""}. Your sending mailbox works.`,
-    source: "store",
   });
   return r.ok ? { ok: true, data: undefined } : { ok: false, error: r.error ?? "send_failed" };
 }
