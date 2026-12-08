@@ -1813,6 +1813,18 @@ function CodeEditor({ value, onChange, label }: { value: string; onChange: (v: s
 function HtmlPanel({ b, set, ar }: P3<HtmlBlock>) {
   return (
     <Group title={L(ar, "Code", "الكود")}>
+      {b.engine !== "liquid" && (
+        <div className="rounded-lg bg-surface-page px-3 py-2.5 text-xs text-ink-muted">
+          {L(
+            ar,
+            "This section was made before Liquid, so it keeps working the old way: only {{variable}} tags are filled in. Switch it to use Liquid tags and filters ({% if %}, | money…).",
+            "السكشن ده اتعمل قبل Liquid، فبيفضل شغال بالطريقة القديمة: بيتملا فيه بس الـ {{variable}}. حوّليه علشان تستخدمي أوامر وفلاتر Liquid ({% if %}، | money…).",
+          )}
+          <button type="button" onClick={() => set({ engine: "liquid" })} className="mt-2 block rounded-full bg-black px-3 py-1.5 text-xs font-semibold text-white">
+            {L(ar, "Switch to Liquid", "حوّليه لـ Liquid")}
+          </button>
+        </div>
+      )}
       <CodeEditor value={b.html} onChange={(html) => set({ html })} label="Liquid" />
       <p className="text-xs text-ink-soft">
         {L(ar, "Add a custom section with HTML and Liquid.", "ضيفي سكشن مخصص بـ HTML وLiquid.")}{" "}

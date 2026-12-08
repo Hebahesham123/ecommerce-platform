@@ -9,6 +9,7 @@
 
 import { SOCIAL_NETWORKS, type SocialNetwork } from "./social-icons";
 import { liquidError, renderLiquid } from "./email-liquid";
+import { safeEmailHtml } from "./email-sanitize";
 
 export type Align = "left" | "center" | "right";
 export type ButtonShape = "square" | "rounded" | "pill";
@@ -431,7 +432,16 @@ export type EmailBlock =
         spacing?: boolean;
       } & TextButtonStyle
     >
-  | S<{ type: "html"; html: string }>;
+  | S<{
+      type: "html";
+      html: string;
+      /**
+       * "liquid": rendered with liquidjs. Missing on sections saved before
+       * Custom Liquid: those keep the old rendering (plain {{tag}} replacement,
+       * unknown tags left as typed) until the merchant switches them.
+       */
+      engine?: "liquid";
+    }>;
 
 export type EmailBlockType = EmailBlock["type"];
 
@@ -865,14 +875,6 @@ function tbStyle(b: TextButtonStyle, theme: EmailTheme, f: string) {
   };
 }
 
-/** The canvas preview of Custom HTML: no scripts, frames, event handlers or javascript: links. */
-function previewSafe(html: string): string {
-  return html
-    .replace(/<(script|iframe|object|embed|form|style)\b[\s\S]*?(<\/\1\s*>|$)/gi, "")
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/(href|src)\s*=\s*(["']?)\s*javascript:[^"'>\s]*\2/gi, '$1="#"');
-}
-
 /** Default padding of each section type, [top/bottom, left/right]. */
 function defaultPad(t: EmailBlockType): [number, number] {
   switch (t) {
@@ -1150,14 +1152,15 @@ ${it.showButton !== false && label ? `<div style="margin-top:12px">${btnHtml(edi
           ? `<div style="background:#f3f4f6;padding:46px 0;text-align:center;color:#9ca3af;font:600 13px sans-serif"><div style="font:700 30px monospace;line-height:1">{/}</div><div style="margin-top:8px">Custom Liquid</div></div>`
           : "";
       // Liquid (lib/email-liquid): output escaped unless | raw, no includes, time/size limits.
-      // The source is cleaned when the template is saved; what it renders to loses scripts,
-      // frames, handlers and javascript: links too — on the canvas and in the email.
+      // The source is cleaned when the template is saved, and what it renders to goes
+      // through the same sanitizer (lib/email-sanitize) — on the canvas and in the email.
+      if (b.engine !== "liquid") return safeEmailHtml(applyMergeTags(html, ctx, (v) => esc(v).replace(/'/g, "&#39;")));
       const out = renderLiquid(html, ctx);
       if (out.error)
         return editing
           ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 14px;color:#b91c1c;font:13px/1.5 sans-serif"><b>Liquid error:</b> ${esc(out.error)}</div>`
           : "";
-      return previewSafe(out.html);
+      return safeEmailHtml(out.html);
     }
     default:
       return "";
@@ -1241,7 +1244,7 @@ export function validateEmail(t: EmailTemplate, o: { segmentId: string | null; s
       }
     }
     if (b.type === "giftcard" && !b.productId && noLink(b.href)) errors.push({ code: "choose_gift_card", level: "error", blockId: b.id });
-    if (b.type === "html" && b.html.trim() && liquidError(b.html)) errors.push({ code: "liquid_error", level: "error", blockId: b.id });
+    if (b.type === "html" && b.engine === "liquid" && b.html.trim() && liquidError(b.html)) errors.push({ code: "liquid_error", level: "error", blockId: b.id });
     if (b.type === "button" && noLink(b.href)) (o.strict ? errors : warnings).push({ code: o.strict ? "button_link_required" : "link_empty", level: o.strict ? "error" : "warning", blockId: b.id });
   }
   return { errors, warnings };
@@ -1504,7 +1507,7 @@ export function newBlock(type: SectionKind, dir: "ltr" | "rtl" = "ltr", tz: stri
         items: [0, 1].map(() => ({ image: "", title: "", text: "This is a text field. Add and edit content here.", href: "", buttonText: "Learn more" })),
       };
     case "html":
-      return { id, type, html: "" };
+      return { id, type, html: "", engine: "liquid" };
   }
 }
 
