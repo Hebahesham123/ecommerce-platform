@@ -1547,7 +1547,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
 
   // Read the body as either JSON or form data.
   let body: Record<string, any> = {};
-  let updatesList: string[] = [];
+  const updatesList: string[] = [];
   try {
     if (contentType.includes("application/json")) {
       body = (await req.json()) as Record<string, any>;

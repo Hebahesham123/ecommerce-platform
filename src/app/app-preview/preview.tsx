@@ -808,7 +808,7 @@ export function Cart({
    * signatures, and that spend happens on her tap and nowhere else - the cart
    * never decides to spend her points for her.
    */
-  async function useGift(g: CheckoutReward) {
+  async function applyGift(g: CheckoutReward) {
     if (giftBusy) return;
     setGiftBusy(g.id);
     setCouponErr(null);
@@ -960,7 +960,7 @@ export function Cart({
                   <li key={g.id}>
                     <button
                       type="button"
-                      onClick={() => useGift(g)}
+                      onClick={() => applyGift(g)}
                       disabled={!!giftBusy}
                       className="flex w-full items-center gap-2 rounded-xl border bg-white px-3 py-2 text-start transition active:scale-[0.99] disabled:opacity-60"
                       style={{ borderColor: accent + "40" }}

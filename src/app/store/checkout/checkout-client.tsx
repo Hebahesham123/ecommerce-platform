@@ -533,7 +533,7 @@ export default function CheckoutClient({
    * decided for her. Either way she never sees the code: it lands in the
    * discount field applied, which is what choosing a gift should mean.
    */
-  async function useGift(g: CheckoutReward) {
+  async function applyGift(g: CheckoutReward) {
     if (giftBusy) return;
     setGiftErr(null);
     setCouponErr(null);
@@ -792,7 +792,7 @@ export default function CheckoutClient({
                 <li key={g.id}>
                   <button
                     type="button"
-                    onClick={() => useGift(g)}
+                    onClick={() => applyGift(g)}
                     disabled={!!giftBusy}
                     className="flex w-full items-center gap-3 rounded-[10px] border border-[var(--co-line)] bg-white px-3 py-2.5 text-start transition hover:border-[var(--co-accent)] hover:bg-[var(--co-accent-soft)] disabled:opacity-60"
                   >
