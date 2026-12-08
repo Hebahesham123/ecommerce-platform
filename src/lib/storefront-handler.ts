@@ -811,33 +811,40 @@ export const NO_STORE = "no-store";
 // fresh one is fetched in the background.
 export const PUBLIC_SHARED = "public, s-maxage=30, stale-while-revalidate=300";
 
-function html(body: string, status = 200, cookie?: string, cache = NO_STORE): Response {
+type Cookies = string | (string | null | undefined)[] | undefined;
+
+/** Set-Cookie for one cookie or several (each its own header line). */
+function withCookies(headers: Record<string, string>, cookie: Cookies): Headers {
+  const h = new Headers(headers);
+  for (const c of (Array.isArray(cookie) ? cookie : [cookie])) if (c) h.append("Set-Cookie", c);
+  return h;
+}
+const hasCookie = (cookie: Cookies) => (Array.isArray(cookie) ? cookie.some(Boolean) : Boolean(cookie));
+
+function html(body: string, status = 200, cookie?: Cookies, cache = NO_STORE): Response {
   // Never let a response that sets a cookie be shared-cached.
-  const cc = cookie ? NO_STORE : cache;
+  const cc = hasCookie(cookie) ? NO_STORE : cache;
   const headers: Record<string, string> = {
     "Content-Type": HTML,
     "Cache-Control": cc,
   };
   if (cc !== NO_STORE) headers["Vary"] = "Cookie";
-  if (cookie) headers["Set-Cookie"] = cookie;
-  return new Response(body, { status, headers });
+  return new Response(body, { status, headers: withCookies(headers, cookie) });
 }
 
-function json(data: unknown, status = 200, cookie?: string, cache = NO_STORE): Response {
-  const cc = cookie ? NO_STORE : cache;
+function json(data: unknown, status = 200, cookie?: Cookies, cache = NO_STORE): Response {
+  const cc = hasCookie(cookie) ? NO_STORE : cache;
   const headers: Record<string, string> = {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": cc,
   };
   if (cc !== NO_STORE) headers["Vary"] = "Cookie";
-  if (cookie) headers["Set-Cookie"] = cookie;
-  return new Response(JSON.stringify(data), { status, headers });
+  return new Response(JSON.stringify(data), { status, headers: withCookies(headers, cookie) });
 }
 
-function redirect(to: string, cookie?: string): Response {
+function redirect(to: string, cookie?: Cookies): Response {
   const headers: Record<string, string> = { Location: to, "Cache-Control": "no-store" };
-  if (cookie) headers["Set-Cookie"] = cookie;
-  return new Response(null, { status: 303, headers });
+  return new Response(null, { status: 303, headers: withCookies(headers, cookie) });
 }
 
 /**
@@ -1138,32 +1145,41 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
  * cookie (the id the shop's tracking script already uses). Never awaited and
  * never allowed to fail the add itself.
  */
-function recordAdds(req: Request, catalog: Catalog, adds: { id: string; quantity: number }[]): void {
+function recordAdds(req: Request, catalog: Catalog, adds: { id: string; quantity: number }[]): string {
   const m = (req.headers.get("cookie") ?? "").match(/(?:^|;\s*)bb_vid=([^;]+)/);
   const visitorId = m ? decodeURIComponent(m[1]).slice(0, 80) : "";
   // Meta: AddToCart, by SKU, sent from here because this is the one place that
-  // sees every add on the theme shop (forms and AJAX alike).
+  // sees every add on the theme shop (forms and AJAX alike). The same events,
+  // with the same ids, go back to the browser in the bb_meta_atc cookie so the
+  // pixel fires them too and Meta keeps one of each.
+  const forBrowser: { id: string; d: Record<string, unknown> }[] = [];
   for (const a of adds) {
     const hit = catalog.variantById.get(a.id);
     if (!hit) continue;
     const sku = metaContentId(hit.variant.sku, String(hit.variant.id ?? a.id));
     const price = Number(hit.variant.price) / 100;
+    const eventId = `atc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const customData = {
+      content_type: "product",
+      content_ids: [sku],
+      content_name: String(hit.product.title ?? "").slice(0, 80),
+      contents: [{ id: sku, quantity: a.quantity, item_price: price }],
+      value: Math.round(price * a.quantity * 100) / 100,
+      currency: "EGP",
+    };
+    if (forBrowser.length < 5) forBrowser.push({ id: eventId, d: customData });
     void sendServerEvent({
       name: "AddToCart",
-      eventId: `atc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      eventId,
       headers: req.headers,
       sourceUrl: req.headers.get("referer") || `${publicSiteUrl()}/shop${String(hit.product.url ?? "")}`,
-      customData: {
-        content_type: "product",
-        content_ids: [sku],
-        content_name: String(hit.product.title ?? ""),
-        contents: [{ id: sku, quantity: a.quantity, item_price: price }],
-        value: Math.round(price * a.quantity * 100) / 100,
-        currency: "EGP",
-      },
+      customData,
     });
   }
-  if (!visitorId) return;
+  const metaCookie = forBrowser.length
+    ? `bb_meta_atc=${encodeURIComponent(JSON.stringify(forBrowser))}; Path=/; Max-Age=120; SameSite=Lax`
+    : "";
+  if (!visitorId) return metaCookie;
   for (const a of adds) {
     const hit = catalog.variantById.get(a.id);
     if (!hit) continue;
@@ -1186,6 +1202,7 @@ function recordAdds(req: Request, catalog: Catalog, adds: { id: string; quantity
       },
     }).catch(() => {});
   }
+  return metaCookie;
 }
 
 export async function handleStorefrontGet(
@@ -1241,9 +1258,9 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // checkout, so the shopper sees what actually happened.
     const added = next.find((l) => l.id === id)?.quantity ?? 0;
     if (id && added === 0) return redirect(`${mount}/cart`, cookie);
-    if (id) recordAdds(req, catalog, [{ id, quantity: qty }]);
+    const metaCookie = id ? recordAdds(req, catalog, [{ id, quantity: qty }]) : "";
     const dest = safeReturnTo(String(query.return_to ?? ""), mount);
-    return redirect(dest ?? `${mount}/cart`, cookie);
+    return redirect(dest ?? `${mount}/cart`, [cookie, metaCookie]);
   }
 
   // --- Shopify AJAX / JSON endpoints ---------------------------------------
@@ -1591,7 +1608,12 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     const id = requested[0]?.id ?? "";
 
     for (const it of requested) next = addLine(next, it.id, it.quantity);
-    void catalogFor().then((c) => recordAdds(req, c, requested)).catch(() => {});
+    let metaCookie = "";
+    try {
+      metaCookie = recordAdds(req, await catalogFor(), requested);
+    } catch {
+      /* tracking never fails an add */
+    }
 
     // Only an AJAX reply needs the catalog, because it answers with cart JSON.
     if (ajax) {
@@ -1622,7 +1644,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       }
       // Shopify replies with the added line for a single add, and {items:[…]}
       // for a multi-line one.
-      return json(multi ? { items: added } : (added[0] ?? cart), 200, cookie);
+      return json(multi ? { items: added } : (added[0] ?? cart), 200, [cookie, metaCookie]);
     }
 
     // A plain form post just redirects, so it clamps against a targeted stock
@@ -1639,9 +1661,9 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       // Straight to checkout rather than via {mount}/checkout, which only
       // exists to bounce here — that hop cost a full round trip on the path a
       // shopper is most impatient about.
-      return redirect("/store/checkout", cookie);
+      return redirect("/store/checkout", [cookie, metaCookie]);
     }
-    return redirect(`${mount}/cart`, cookie);
+    return redirect(`${mount}/cart`, [cookie, metaCookie]);
   }
 
   if (base === "/cart/change") {
