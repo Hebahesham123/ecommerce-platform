@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { IcChevron, IcCopy, IcDesktop, IcEye, IcEyeOff, IcMobile, IcRedo, IcSearch, IcTrash, IcUndo, IcX } from "@/components/icons";
 import {
@@ -664,6 +664,11 @@ function CanvasBlock({ html, editable, rich, onCommit, ar }: { html: string; edi
   const commit = useRef(onCommit);
   commit.current = onCommit;
   const [focused, setFocused] = useState(false);
+  // The HTML is written here, not with dangerouslySetInnerHTML: React re-applied that on
+  // unrelated renders, which threw away the contenteditable text being typed.
+  useLayoutEffect(() => {
+    if (ref.current) ref.current.innerHTML = html;
+  }, [html]);
   useEffect(() => {
     const root = ref.current;
     if (!root || !editable) return;
@@ -719,7 +724,7 @@ function CanvasBlock({ html, editable, rich, onCommit, ar }: { html: string; edi
       )}
       {/* no-grid: keep the dashboard's table striping and cell borders out of the email. */}
       <table className="no-grid" width="100%" cellPadding={0} cellSpacing={0} style={{ borderCollapse: "collapse" }}>
-        <tbody ref={ref} dangerouslySetInnerHTML={{ __html: html }} />
+        <tbody ref={ref} />
       </table>
     </>
   );
