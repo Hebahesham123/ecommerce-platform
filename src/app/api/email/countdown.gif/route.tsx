@@ -1,5 +1,5 @@
 import { ImageResponse } from "next/og";
-import { decodePng, encodeGif, type GifFrame } from "@/lib/gif";
+import { decodePng, encodeGif, type GifFrame } from "@/lib/email-gif";
 import { DEFAULT_TIMEZONE, wallTimeToEpoch } from "@/lib/email";
 import { gifFont } from "@/lib/email-fonts";
 
