@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "next lint",
     "loadtest": "node scripts/live-load-test.mjs",
     "check:shipping": "node scripts/check-shipping.mjs",
     "check:charges": "node scripts/check-order-charges.mjs",
