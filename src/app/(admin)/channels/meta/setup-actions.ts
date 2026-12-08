@@ -163,6 +163,13 @@ export async function saveMetaSetup(input: MetaSetupInput): Promise<R> {
     if ("pixel_id" in update) {
       update.pixel_enabled = Boolean(update.pixel_id);
       update.pixel_name = update.pixel_id ? str(cur.pixel_name) || "Pixel" : null;
+      // A Conversions API token and a test code are made for one pixel. Kept
+      // after the pixel changes, the old pixel's token would be used first and
+      // every server event would be refused ("object does not exist").
+      if (update.pixel_id !== str(cur.pixel_id)) {
+        update.capi_token = null;
+        update.test_event_code = null;
+      }
     }
     if ("catalog_id" in update && update.catalog_id !== str(cur.catalog_id)) update.catalog_name = null;
 
