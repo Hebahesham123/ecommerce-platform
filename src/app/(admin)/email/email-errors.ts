@@ -15,6 +15,13 @@ export const ERRORS: Record<string, { ar: string; en: string }> = {
   choose_segment: { ar: "اختاري هيبعت لمين (To).", en: "Select who receives this email." },
   link_empty: { ar: "الزرار ده مالوش رابط.", en: "This button has no link." },
   test_too_many: { ar: "أقصى حاجة 5 إيميلات للتجربة.", en: "Send a test to 5 addresses at most." },
+  choose_express_product: { ar: "اختاري المنتج اللي هيتشري من الإيميل (Express checkout).", en: "Select a product for express checkout." },
+  product_unavailable: { ar: "فيه منتج في الإيميل مش متاح (مسودة، مؤرشف أو خلص من المخزون) — شيليه أو غيّريه.", en: "A product in this section is unavailable (draft, archived or sold out). Remove or replace it." },
+  product_partly_unavailable: { ar: "بعض مقاسات/ألوان المنتج خلصت من المخزون.", en: "Some variants of a product in this section are sold out." },
+  choose_discount: { ar: "اختاري الخصم اللي هيظهر في السكشن ده.", en: "Select a discount for this section." },
+  discount_unavailable: { ar: "الخصم ده مبقاش شغال (انتهى، اتحذف أو لسه مبدأش).", en: "This discount isn't active any more (expired, deleted or not started)." },
+  discount_changed: { ar: "الخصم اتعدّل بعد ما اتحط في الإيميل — راجعي النص أو دوسي «تحديث».", en: "The discount changed after it was added. Check the text or press Refresh." },
+  choose_gift_card: { ar: "اختاري كارت الهدية اللي هيتباع من السكشن ده.", en: "Select a gift card for this section." },
   not_configured: { ar: "قاعدة البيانات مش متوصلة.", en: "The database isn't connected." },
 };
 export const errText = (e: string, ar: boolean) => (ERRORS[e] ? ERRORS[e][ar ? "ar" : "en"] : e);

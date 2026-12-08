@@ -9,11 +9,17 @@ import {
   DEFAULT_THEME,
   SAMPLE_CONTEXT,
   SEEDED_STARTERS,
+  DEFAULT_BRAND,
+  catalogRefs,
+  dynamicKeys,
+  type CatalogStatus,
+  type EmailBrand,
   type EmailProduct,
   type EmailTemplate,
 } from "@/lib/email";
+import { catalogStatus, dynamicLists, giftCardProducts, pickerCollections, pickerProducts, type PickerProduct } from "@/lib/email-catalog";
+import { readEmailBrand } from "@/lib/email-campaigns";
 import { safeEmailHtml } from "@/lib/safe-html";
-import { listStoreProducts, type StoreProduct } from "@/app/store/actions";
 import { presetSegments, type Segment } from "@/lib/segments";
 import { readSmtp, sendMail } from "@/lib/mailer";
 import {
@@ -116,6 +122,18 @@ export async function saveTemplateAction(t: EmailTemplate): Promise<R<EmailTempl
   const { data, error } = await getServerSupabase().from("email_templates").upsert(row, { onConflict: "id" }).select("*").single();
   if (error) return { ok: false, error: error.message };
   return { ok: true, data: toTemplate(data as Row) };
+}
+
+/** A new email from a starter: its footer gets the brand's social links when it has none. */
+export async function createTemplateAction(t: EmailTemplate): Promise<R<EmailTemplate>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const brand = await readEmailBrand();
+  const socials = Object.fromEntries(Object.entries(brand.socials).filter(([, v]) => v));
+  const blocks = (t.blocks ?? []).map((b) =>
+    b.type === "footer" && !Object.keys(b.socials ?? {}).length && !b.facebook && !b.instagram && !b.tiktok ? { ...b, socials } : b,
+  );
+  return saveTemplateAction({ ...t, blocks });
 }
 
 export async function deleteTemplateAction(id: string): Promise<R> {
@@ -259,26 +277,6 @@ async function upsertCampaign(input: CampaignInput, extra: Record<string, unknow
   return error ? { ok: false, error: error.message } : { ok: true, data: String(data.id) };
 }
 
-/** The cheapest variant's "was" price, when it is above what it sells for. */
-function compareAtOf(p: StoreProduct): string {
-  const v = p.variants.find((x) => x.price === p.priceMin && x.compareAt != null && x.compareAt > (x.price ?? 0));
-  return v ? `${v.compareAt} EGP` : "";
-}
-
-/** The newest products in the store, as email product cards (for "Dynamic" product sections). */
-async function newestEmailProducts(): Promise<EmailProduct[]> {
-  const r = await listStoreProducts();
-  if (!r.ok) return [];
-  const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, "");
-  return [...r.data].reverse().slice(0, 12).map((p) => ({
-    title: p.name,
-    price: p.priceMin != null ? `${p.priceMin} EGP` : "",
-    compareAt: compareAtOf(p),
-    image: p.image ?? "",
-    href: `${site}/store/product/${p.id}`,
-  }));
-}
-
 /** For the editor's preview: the shop details a footer shows. */
 export async function shopInfoAction(): Promise<R<Record<string, string>>> {
   await requireAdmin();
@@ -286,11 +284,105 @@ export async function shopInfoAction(): Promise<R<Record<string, string>>> {
   return { ok: true, data: await shopInfo() };
 }
 
-/** For the editor: what a "Dynamic" product section will show right now. */
-export async function dynamicProductsAction(): Promise<R<EmailProduct[]>> {
+/** For the editor: what "Dynamic" product sections will show right now, by dynamicKey. */
+export async function dynamicProductsAction(keys: string[] = ["newest"]): Promise<R<Record<string, EmailProduct[]>>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
-  return { ok: true, data: await newestEmailProducts() };
+  try {
+    return { ok: true, data: await dynamicLists(keys.slice(0, 20).map(String)) };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+/** Every product, drafts included, for the product pickers. */
+export async function pickerProductsAction(): Promise<R<PickerProduct[]>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    return { ok: true, data: await pickerProducts() };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+export async function giftCardProductsAction(): Promise<R<PickerProduct[]>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    return { ok: true, data: await giftCardProducts() };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+export async function pickerCollectionsAction(): Promise<R<Awaited<ReturnType<typeof pickerCollections>>>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    return { ok: true, data: await pickerCollections() };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+/** Whether the products and discounts an email uses can still be bought / applied. */
+export async function catalogStatusAction(refs: { products: string[]; discounts: string[] }): Promise<R<CatalogStatus>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    return { ok: true, data: await catalogStatus((refs.products ?? []).slice(0, 200).map(String), (refs.discounts ?? []).slice(0, 50).map(String)) };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+/* ---------------------------------------------------------------- */
+/* Brand settings                                                    */
+/* ---------------------------------------------------------------- */
+
+export async function getBrandAction(): Promise<R<EmailBrand>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  return { ok: true, data: await readEmailBrand() };
+}
+
+const hex = (v: unknown, d: string) => (typeof v === "string" && /^#[0-9a-f]{3,8}$/i.test(v.trim()) ? v.trim() : d);
+const txt = (v: unknown, max = 300) => String(v ?? "").trim().slice(0, max);
+
+export async function saveBrandAction(input: EmailBrand): Promise<R<EmailBrand>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const socials: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.socials ?? {})) {
+    const url = txt(v, 500);
+    if (/^[a-z0-9_]{1,30}$/.test(k) && /^https?:\/\/\S+$/i.test(url)) socials[k] = url;
+  }
+  const brand: EmailBrand = {
+    logo: /^(https?:\/\/|\/)\S*$/i.test(txt(input.logo, 1000)) ? txt(input.logo, 1000) : "",
+    logoWidth: Math.min(400, Math.max(40, Math.round(Number(input.logoWidth) || DEFAULT_BRAND.logoWidth))),
+    storeName: txt(input.storeName, 120),
+    primary: hex(input.primary, DEFAULT_BRAND.primary),
+    onPrimary: hex(input.onPrimary, DEFAULT_BRAND.onPrimary),
+    text: hex(input.text, DEFAULT_BRAND.text),
+    background: hex(input.background, DEFAULT_BRAND.background),
+    headingFont: txt(input.headingFont, 30),
+    bodyFont: txt(input.bodyFont, 30),
+    address: txt(input.address),
+    phone: txt(input.phone, 60),
+    email: txt(input.email, 200),
+    socials,
+  };
+  try {
+    const sb = getServerSupabase();
+    const { data } = await sb.from("store_settings").select("data").eq("id", "default").maybeSingle();
+    const all = (data?.data ?? {}) as Record<string, unknown>;
+    const { error } = await sb.from("store_settings").upsert({ id: "default", data: { ...all, email_brand: brand } }, { onConflict: "id" });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true, data: brand };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
 }
 
 /** The template frozen into the campaign when it is scheduled or sent, dynamic products filled in. */
@@ -299,13 +391,15 @@ async function snapshot(templateId: string | null): Promise<EmailTemplate | null
   const { data } = await getServerSupabase().from("email_templates").select("*").eq("id", templateId).maybeSingle();
   if (!data) return null;
   const t = toTemplate(data as Row);
-  return fillDynamicProducts(t, await newestEmailProducts());
+  return fillDynamicProducts(t, await dynamicLists(dynamicKeys(t)));
 }
 
-/** The same rules the editor shows (validateEmail), plus the discount code typed at review. */
-function checkReady(input: CampaignInput, tpl: EmailTemplate | null): string | null {
+/** The same rules the editor shows (validateEmail, with the catalog as it is now), plus the discount code typed at review. */
+async function checkReady(input: CampaignInput, tpl: EmailTemplate | null): Promise<string | null> {
   if (!tpl) return "choose_template";
-  const { errors } = validateEmail(tpl, { segmentId: input.segmentId, subject: input.subject || tpl.subject });
+  const refs = catalogRefs(tpl);
+  const catalog = await catalogStatus(refs.products, refs.discounts);
+  const { errors } = validateEmail(tpl, { segmentId: input.segmentId, subject: input.subject || tpl.subject, catalog });
   if (errors.length) return errors[0].code;
   const usesCode = JSON.stringify(tpl.blocks).includes("{{discount_code}}") || (input.subject || tpl.subject).includes("{{discount_code}}");
   if (usesCode && !input.discountCode.trim()) return "discount_code_required";
@@ -385,7 +479,7 @@ export async function sendCampaignAction(input: CampaignInput, at: string | null
   try {
     if (!(await readSmtp())) return { ok: false, error: "smtp_not_configured" };
     const tpl = await snapshot(input.templateId);
-    const problem = checkReady(input, tpl);
+    const problem = await checkReady(input, tpl);
     if (problem) return { ok: false, error: problem };
     const r = await recipientsFor(input.segmentId || null);
     if (!r.ok) return r;

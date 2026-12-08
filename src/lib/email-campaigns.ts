@@ -1,6 +1,6 @@
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { renderEmailHtml, type EmailTemplate, type MergeContext } from "@/lib/email";
+import { DEFAULT_BRAND, renderEmailHtml, type EmailBrand, type EmailTemplate, type MergeContext } from "@/lib/email";
 import { filterAudience, type Segment } from "@/lib/segments";
 import { loadEmailAudience } from "@/lib/email-audience";
 import { bulkSender } from "@/lib/mailer";
@@ -44,18 +44,34 @@ export async function shopName(): Promise<string> {
   }
 }
 
-/** The shop's details an email footer can show ({{shop_name}}, {{shop_address}}, {{shop_phone}}, {{shop_email}}), from Settings → General. */
+/** Marketing → Email → Brand settings (store_settings.data.email_brand), defaults filled in. */
+export async function readEmailBrand(): Promise<EmailBrand> {
+  try {
+    const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
+    const b = ((data?.data ?? {}) as Record<string, unknown>).email_brand as Partial<EmailBrand> | undefined;
+    return { ...DEFAULT_BRAND, ...(b ?? {}), socials: { ...(b?.socials ?? {}) } };
+  } catch {
+    return { ...DEFAULT_BRAND, socials: {} };
+  }
+}
+
+/**
+ * The shop's details an email footer can show ({{shop_name}}, {{shop_address}},
+ * {{shop_phone}}, {{shop_email}}): the email brand settings first, then Settings → General.
+ */
 export async function shopInfo(): Promise<Record<string, string>> {
   try {
     const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
     const all = (data?.data ?? {}) as Record<string, unknown>;
     const g = (all.general ?? {}) as Record<string, unknown>;
+    const brand = (all.email_brand ?? {}) as Partial<EmailBrand>;
     const v = (k: string) => String(g[k] ?? all[k] ?? "").trim();
+    const own = (x: unknown) => String(x ?? "").trim();
     return {
-      shop_name: v("store_name") || "BeautyBar",
-      shop_address: [v("address1"), v("city"), v("governorate"), v("zip"), v("country")].filter(Boolean).join(", "),
-      shop_phone: v("store_phone"),
-      shop_email: v("store_email"),
+      shop_name: own(brand.storeName) || v("store_name") || "BeautyBar",
+      shop_address: own(brand.address) || [v("address1"), v("city"), v("governorate"), v("zip"), v("country")].filter(Boolean).join(", "),
+      shop_phone: own(brand.phone) || v("store_phone"),
+      shop_email: own(brand.email) || v("store_email"),
     };
   } catch {
     return { shop_name: "BeautyBar", shop_address: "", shop_phone: "", shop_email: "" };
