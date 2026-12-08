@@ -352,6 +352,18 @@ export async function checkMetaSetup(): Promise<R<HealthItem[]>> {
       detail: "no pixel id",
       fix: { ar: "Events Manager ← Data sources ← اختاري البكسل ← انسخي رقم الـ ID.", en: "Events Manager → Data sources → pick the pixel → copy its ID." },
     });
+  } else if (cfg.appId && cfg.pixelId === cfg.appId) {
+    // Meta lists an app as a data source too, with the app's id: an easy mix-up.
+    push({
+      key: "pixel",
+      status: "fail",
+      title: { ar: "البكسل", en: "Pixel (dataset)" },
+      detail: `${cfg.pixelId} is the App ID, not a website pixel`,
+      fix: {
+        ar: "استخدمي رقم بكسل الموقع: Events Manager ← Data sources ← البكسل من نوع Web (ليس التطبيق).",
+        en: "Use the website pixel's ID: Events Manager → Data sources → the Web pixel (not the app).",
+      },
+    });
   } else if (token) {
     const p = await graph(cfg, cfg.pixelId, { fields: "name,last_fired_time,is_unavailable", access_token: token });
     push(
