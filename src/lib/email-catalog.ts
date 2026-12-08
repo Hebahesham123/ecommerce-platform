@@ -1,6 +1,6 @@
 import "server-only";
 import { getServerSupabase } from "@/lib/supabase/server";
-import { getCatalog, type ProductDrop } from "@/lib/storefront-data";
+import { getCatalog, loadSoldByTitle, type ProductDrop } from "@/lib/storefront-data";
 import { siteBase } from "@/lib/email-links";
 import { discountLive } from "@/lib/email-discount";
 import type { CatalogStatus, DynamicRule, EmailProduct } from "@/lib/email";
@@ -21,13 +21,16 @@ const STORE_MOUNT = "/shop";
 const num = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 const plain = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
 
-/** Variants are grouped into products by name, the way the storefront does. */
-async function loadProducts(): Promise<PickerProduct[]> {
-  const { data, error } = await getServerSupabase()
+/**
+ * Variants are grouped into products by name, the way the storefront does.
+ * `names` limits it to those products (all of their variants).
+ */
+async function loadProducts(names?: string[]): Promise<PickerProduct[]> {
+  let q = getServerSupabase()
     .from("inventory_items")
-    .select("id,product_name,variant_title,sku,barcode,price,compare_at_price,status,tracked,image_url,description,product_type,created_at,position,products(handle),inventory_levels(on_hand,committed)")
-    .order("created_at", { ascending: true })
-    .order("position", { ascending: true });
+    .select("id,product_name,variant_title,sku,barcode,price,compare_at_price,status,tracked,image_url,description,product_type,created_at,position,products(handle),inventory_levels(on_hand,committed)");
+  if (names) q = q.in("product_name", names);
+  const { data, error } = await q.order("created_at", { ascending: true }).order("position", { ascending: true });
   if (error) throw new Error(error.message);
   const groups = new Map<string, Row[]>();
   for (const r of (data ?? []) as Row[]) {
@@ -90,8 +93,15 @@ export async function catalogStatus(productIds: string[], discountIds: string[])
   const products: CatalogStatus["products"] = {};
   const discounts: CatalogStatus["discounts"] = {};
   if (productIds.length) {
-    const want = new Set(productIds);
-    for (const p of await loadProducts()) if (want.has(p.id)) products[p.id] = p.availability;
+    // Only the products asked about: their names first, then all of those products' variants.
+    const { data: hits, error } = await getServerSupabase().from("inventory_items").select("id,product_name").in("id", productIds);
+    if (error) throw new Error(error.message);
+    const names = [...new Set(((hits ?? []) as Row[]).map((r) => String(r.product_name ?? "")).filter(Boolean))];
+    const found = names.length ? await loadProducts(names) : [];
+    for (const id of productIds) {
+      const p = found.find((x) => x.id === id || x.variants.some((v) => v.id === id));
+      if (p) products[id] = p.availability; // missing = deleted, which validateEmail reads as unavailable
+    }
   }
   if (discountIds.length) {
     const { data } = await getServerSupabase().from("discounts").select("id,status,starts_at,ends_at,updated_at").in("id", discountIds);
@@ -124,14 +134,6 @@ function dropToEmail(p: ProductDrop): EmailProduct {
   };
 }
 
-/** Units sold per product name, from order lines. */
-async function soldByName(): Promise<Map<string, number>> {
-  const { data } = await getServerSupabase().from("store_order_items").select("product_name,quantity").limit(5000);
-  const m = new Map<string, number>();
-  for (const r of (data ?? []) as Row[]) m.set(String(r.product_name ?? ""), (m.get(String(r.product_name ?? "")) ?? 0) + Number(r.quantity ?? 0));
-  return m;
-}
-
 /** The products a "Dynamic" section shows, by dynamicKey ("newest", "bestsellers", "collection:<handle>"). */
 export async function dynamicLists(keys: string[]): Promise<Record<string, EmailProduct[]>> {
   const out: Record<string, EmailProduct[]> = {};
@@ -142,8 +144,10 @@ export async function dynamicLists(keys: string[]): Promise<Record<string, Email
     const [rule, handle] = key.split(":") as [DynamicRule, string | undefined];
     let list: ProductDrop[] = [];
     if (rule === "bestsellers") {
-      const sold = await soldByName();
-      list = [...live].sort((a, b) => (sold.get(b.title) ?? 0) - (sold.get(a.title) ?? 0));
+      // The storefront's own "Best selling" count: the last 5,000 orders that were not cancelled.
+      const sold = await loadSoldByTitle();
+      const n = (p: ProductDrop) => sold.get(p.title.trim().toLowerCase()) ?? 0;
+      list = [...live].sort((a, b) => n(b) - n(a));
     } else if (rule === "collection") {
       list = (cat.collectionByHandle.get(handle ?? "")?.products ?? []).filter((p) => p.available);
     } else {
