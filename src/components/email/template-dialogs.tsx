@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IcX } from "@/components/icons";
 import { STARTER_META, UTM_MAX, resolveUtm, starterTemplates, uid, type EmailBlock, type EmailTemplate, type UtmDefaults, type UtmParams } from "@/lib/email";
 import { getUtmDefaultsAction, listTemplatesAction, staffEmailAction } from "@/app/(admin)/email/actions";
@@ -15,11 +15,17 @@ const L = (ar: boolean, en: string, a: string) => (ar ? a : en);
 const inputCls = "h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-brand-600";
 
 function Modal({ title, onClose, children, footer, wide, ar }: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode; wide?: boolean; ar: boolean }) {
+  // One listener for the dialog's life, reading the latest onClose. Re-adding it
+  // whenever onClose changes loses the key: Escape also deselects the section,
+  // which re-renders the editor in the middle of that same keydown, and a
+  // listener swapped during dispatch is never called.
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label={title} dir={ar ? "rtl" : "ltr"}>
       <div className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl bg-surface shadow-2xl ${wide ? "max-w-5xl" : "max-w-md"}`} onClick={(e) => e.stopPropagation()}>

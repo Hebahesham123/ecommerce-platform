@@ -1215,11 +1215,15 @@ function ReviewDialog({
   useEffect(() => {
     audienceCountAction(segmentId).then((r) => r.ok && setCount(r.data.recipients));
   }, [segmentId]);
+  // Registered once (see the dialogs' Modal): Escape also deselects, and a
+  // listener re-added during that keydown would miss it.
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => e.key === "Escape" && close.current();
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  }, []);
 
   const atMs = wallTimeToEpoch(`${day.date}T${day.time}`, tz);
   const past = when === "later" && (!Number.isFinite(atMs) || atMs < Date.now() + 60_000);

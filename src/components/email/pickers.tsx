@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IcSearch, IcX, IcChevron } from "@/components/icons";
 import { giftCardProductsAction, pickerCollectionsAction, pickerProductsAction } from "@/app/(admin)/email/actions";
@@ -21,6 +21,17 @@ const inputCls = "h-9 w-full rounded-lg border border-line bg-surface px-3 text-
 export type PickerCollection = { id: string; handle: string; title: string; image: string; href: string; count: number; published: boolean };
 
 function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  // One listener for the dialog's life, reading the latest onClose. Re-adding it
+  // whenever onClose changes loses the key: Escape also deselects the section,
+  // which re-renders the editor in the middle of that same keydown, and a
+  // listener swapped during dispatch is never called.
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
       <div role="dialog" aria-label={title} className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-surface shadow-2xl" onClick={(e) => e.stopPropagation()}>

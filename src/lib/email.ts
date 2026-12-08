@@ -935,7 +935,7 @@ function blockInner(b: EmailBlock, theme: EmailTheme, ctx: MergeContext): string
       if (b.express && !b.items.length) {
         // Nothing picked yet: a product icon, "Product title", a zero price, a hint and the button.
         const btn = btnHtml(b.buttonText || "Check out now", "#", col(b.buttonBg, "#000000"), col(b.buttonColor, "#ffffff"), fontCss(b.buttonFont, f), { shape: b.buttonShape ?? "square", width: buttonWidthOf(b.buttonWidth, b.buttonFull ?? true), outline: b.buttonOutline, size: b.buttonSize });
-        return `<div style="text-align:${align};font-family:${f};color:${color}"><div style="background:#f3f4f6;padding:56px 0;text-align:center;color:#9ca3af"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="1.5" aria-hidden="true"><path d="M6 7h12l-1 13H7L6 7Z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg></div>
+        return `<div style="text-align:${align};font-family:${f};color:${color}"><div style="background:#f3f4f6;padding:56px 0;text-align:center;color:#9ca3af"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="1.5" aria-hidden="true" style="display:inline-block;vertical-align:middle"><path d="M6 7h12l-1 13H7L6 7Z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg></div>
 <div style="font-size:18px;margin-top:12px">Product title</div><div style="font-size:16px;margin-top:4px">E£0.00</div><div style="font-size:14px;color:#6b7280;margin-top:6px">Select a product to feature.</div><div style="margin-top:12px">${btn}</div></div>`;
       }
       const list: (EmailProduct | null)[] = b.items.length ? b.items : Array.from({ length: cols }, () => null);
