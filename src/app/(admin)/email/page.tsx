@@ -16,9 +16,7 @@ import {
   renderEmailHtml,
   SAMPLE_CONTEXT,
   type EmailTemplate,
-  needsEmailSanitizer,
 } from "@/lib/email";
-import { useEmailSanitizer } from "@/components/email/use-email-sanitizer";
 import {
   filterAudience,
   FIELD_LABELS,
@@ -29,7 +27,6 @@ import {
 } from "@/lib/segments";
 import { useTemplates, useSegments } from "@/lib/email-store";
 import { TemplatesGallery } from "./templates-gallery";
-import { SendingDomainCard } from "./sending-domain";
 import { errText } from "./email-errors";
 import { listEmailAudience } from "./audience-actions";
 import {
@@ -41,8 +38,6 @@ import {
   resubscribeAction,
   saveCampaignDraftAction,
   saveSenderAction,
-  getUtmDefaultsAction,
-  saveUtmDefaultsAction,
   sendCampaignAction,
   sendTestAction,
   suppressionsAction,
@@ -109,7 +104,6 @@ function EmailInner() {
       <PageHeader
         title={ar ? "التسويق بالبريد" : "Email marketing"}
         subtitle={ar ? "قوالب وشرائح وحملات بريدية" : "Templates, segments & email campaigns"}
-        actions={<a href="/email/brand" className="btn-outline">{ar ? "إعدادات البراند" : "Brand settings"}</a>}
       />
 
       <div className="mb-4">
@@ -119,8 +113,8 @@ function EmailInner() {
           <StatTile
             icon={IcSend}
             label={ar ? "بريد الإرسال" : "Sending from"}
-            value={sender?.sesFrom ? sender.sesFrom : sender?.configured ? sender.fromEmail || sender.user : ar ? "غير متصل" : "Not connected"}
-            accent={sender?.sesFrom || sender?.configured ? "emerald" : "amber"}
+            value={sender?.configured ? sender.fromEmail || sender.user : ar ? "غير متصل" : "Not connected"}
+            accent={sender?.configured ? "emerald" : "amber"}
           />
         </KpiRow>
       </div>
@@ -146,14 +140,8 @@ function EmailInner() {
           <UnsubscribedCard ar={ar} />
         </>
       )}
-      {tab === "campaigns" && <CampaignsTab ar={ar} senderReady={Boolean(sender?.configured || sender?.sesFrom)} />}
-      {tab === "sender" && (
-        <>
-          <SenderTab ar={ar} sender={sender} onSaved={loadSender} />
-          <SendingDomainCard ar={ar} onChanged={loadSender} />
-          <UtmDefaultsCard ar={ar} />
-        </>
-      )}
+      {tab === "campaigns" && <CampaignsTab ar={ar} senderReady={Boolean(sender?.configured)} />}
+      {tab === "sender" && <SenderTab ar={ar} sender={sender} onSaved={loadSender} />}
     </>
   );
 }
@@ -396,7 +384,6 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [preview, setPreview] = useState<EmailTemplate | null>(null);
-  useEmailSanitizer(needsEmailSanitizer(preview));
 
   const reload = useCallback(async () => {
     const r = await listCampaignsAction();
@@ -446,11 +433,7 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
     try {
       if (kind === "test") {
         const r = await sendTestAction(input, testTo);
-        setNote(
-          r.ok
-            ? { ok: true, text: `${ar ? `أُرسلت رسالة تجريبية إلى ${testTo}` : `Test sent to ${testTo}`}${r.data.viaMailbox ? ` ${errText("test_via_mailbox", ar)}` : ""}` }
-            : { ok: false, text: errText(r.error, ar) },
-        );
+        setNote(r.ok ? { ok: true, text: ar ? `أُرسلت رسالة تجريبية إلى ${testTo}` : `Test sent to ${testTo}` } : { ok: false, text: errText(r.error, ar) });
         return;
       }
       if (kind === "draft") {
@@ -517,7 +500,7 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
               <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "القالب" : "Template"}</span>
               <select value={form.templateId ?? ""} onChange={(e) => patch({ templateId: e.target.value || null })} className={input}>
                 <option value="">{ar ? "اختاري قالباً" : "Choose a template"}</option>
-                {templates.filter((t) => !t.theme.savedTemplate).map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
+                {templates.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
               </select>
             </label>
             <label className="block">
@@ -638,34 +621,14 @@ function CampaignsTab({ ar, senderReady }: { ar: boolean; senderReady: boolean }
                                 ? new Date(c.sentAt).toLocaleDateString(ar ? "ar-EG" : "en-GB", { dateStyle: "medium" })
                                 : ""}
                         </div>
-                        {c.status === "sending" && c.pausedUntil && Date.parse(c.pausedUntil) > Date.now() && c.lastError && c.lastError !== "daily_limit_reached" ? (
-                          // The provider refuses to send: retried with a growing pause, failed after 24 hours.
-                          <div className="max-w-[14rem] text-[11px] text-rose-600" title={c.lastError}>
-                            <div className="truncate">{errText(c.lastError, ar)}</div>
-                            <div className="text-amber-700">
-                              {ar ? "محاولة تانية " : "Retrying "}
-                              {new Date(c.pausedUntil).toLocaleString(ar ? "ar-EG" : "en-GB", { hour: "2-digit", minute: "2-digit" })}
-                            </div>
-                          </div>
-                        ) : c.status === "sending" && c.pausedUntil && Date.parse(c.pausedUntil) > Date.now() ? (
-                          <div className="max-w-[14rem] text-[11px] text-amber-700" title={errText("daily_limit_reached", ar)}>
-                            {ar ? "بيكمّل " : "Continues "}
-                            {new Date(c.pausedUntil).toLocaleString(ar ? "ar-EG" : "en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}
-                            {ar ? " (التسخين)" : " (warm-up)"}
-                          </div>
-                        ) : c.lastError && (c.status === "failed" || c.status === "sending") && (
-                          <div className="line-clamp-2 max-w-[14rem] text-[11px] text-rose-600" title={c.lastError}>{errText(c.lastError, ar)}</div>
+                        {c.lastError && (c.status === "failed" || c.status === "sending") && (
+                          <div className="max-w-[14rem] truncate text-[11px] text-rose-600" title={c.lastError}>{errText(c.lastError, ar)}</div>
                         )}
                       </td>
                       <td className="td text-ink-muted">{segName(c.segmentId)}</td>
                       <td className="td text-end text-ink">
                         {num(s.delivered, lang)}
                         {s.failed > 0 && <span className="ms-1 text-[11px] text-rose-600">({num(s.failed, lang)} {ar ? "فشل" : "failed"})</span>}
-                        {(s.bounced > 0 || s.complained > 0) && (
-                          <div className="text-[11px] text-ink-soft">
-                            {num(s.bounced, lang)} {ar ? "ارتد" : "bounced"} · {num(s.complained, lang)} {ar ? "شكوى" : s.complained === 1 ? "complaint" : "complaints"}
-                          </div>
-                        )}
                       </td>
                       <td className="td text-end">{pct(s.opened, s.delivered)}</td>
                       <td className="td text-end">{pct(s.clicked, s.delivered)}</td>
@@ -833,7 +796,7 @@ function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | 
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "اسم المُرسِل" : "Sender name"}</span>
-          <input value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder={ar ? "اسم متجرك" : "Your store's name"} className={input} />
+          <input value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="BeautyBar" className={input} />
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "بريد المُرسِل (إن كان مختلفاً)" : "From address (if different)"}</span>
@@ -854,61 +817,6 @@ function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | 
           : "Every marketing email carries an unsubscribe link and the one-click Unsubscribe that Gmail and Outlook show. Anyone who unsubscribes, or whose address bounces, gets no further campaigns. Sending runs at 30 emails a minute to protect the mailbox's reputation."}
       </div>
     </Card>
-  );
-}
-
-/** Default UTMs: utm_source and utm_medium for every email without its own (⋯ → Edit UTM parameters). */
-function UtmDefaultsCard({ ar }: { ar: boolean }) {
-  const [saved, setSaved] = useState<{ source: string; medium: string } | null>(null);
-  const [v, setV] = useState({ source: "", medium: "" });
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    getUtmDefaultsAction().then((r) => {
-      const d = { source: (r.ok && r.data.source) || "email", medium: (r.ok && r.data.medium) || "email" };
-      setSaved(d);
-      setV(d);
-    });
-  }, []);
-  const input = "h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-brand-600";
-  const changed = saved && (v.source !== saved.source || v.medium !== saved.medium);
-  const field = (k: "source" | "medium") => (
-    <label className="block">
-      <span className="mb-1 flex text-xs font-medium text-ink-muted">
-        <span className="flex-1">utm_{k}</span>
-        <span className="tabular-nums text-ink-soft">{v[k].length}/200</span>
-      </span>
-      <input value={v[k]} maxLength={200} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/\s+/g, "-").slice(0, 200) })} className={input} dir="ltr" />
-    </label>
-  );
-  return (
-    <div id="utm" className="scroll-mt-4">
-    <Card className="mt-4 p-4">
-      <h3 className="text-[15px] font-semibold text-ink">{ar ? "قيم UTM الافتراضية" : "Default UTMs"}</h3>
-      <p className="mt-1 text-sm text-ink-muted">
-        {ar
-          ? "بتتضاف لروابط كل الإيميلات، علشان الزيارات تظهر في التحليلات. utm_campaign بيبقى اسم الإيميل ورقم الحملة. وتقدري تغيّريها لإيميل واحد من ⋯ ← تعديل UTM."
-          : "Added to the links of every email so visits show up in Analytics. utm_campaign is the email's name and campaign ID. Change them for one email from ⋯ → Edit UTM parameters."}
-      </p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        {field("source")}
-        {field("medium")}
-      </div>
-      <div className="mt-3 flex items-center gap-3">
-        <button
-          disabled={!changed}
-          onClick={async () => {
-            const r = await saveUtmDefaultsAction({ source: v.source.trim(), medium: v.medium.trim() });
-            if (r.ok) setSaved({ ...v });
-            setNote(r.ok ? { ok: true, text: ar ? "اتحفظ." : "Saved." } : { ok: false, text: r.error });
-          }}
-          className="btn-primary h-9 px-4 text-sm disabled:opacity-40"
-        >
-          {ar ? "حفظ" : "Save"}
-        </button>
-        {note && <span className={`text-sm ${note.ok ? "text-emerald-700" : "text-rose-600"}`}>{note.text}</span>}
-      </div>
-    </Card>
-    </div>
   );
 }
 

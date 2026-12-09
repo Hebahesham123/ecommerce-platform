@@ -14,14 +14,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
   const url = new URL(req.url);
   const dest = decodeDest(url.searchParams.get("u") ?? "");
   const sig = url.searchParams.get("s") ?? "";
-  let ok = false;
-  try {
-    ok = Boolean(dest) && /^https?:\/\//i.test(dest) && verifyLink(token, dest, sig);
-  } catch {
-    /* no signing key on this deployment: nothing can be verified */
-  }
-  if (!ok) {
-    return Response.redirect(`${siteBase() || url.origin}/shop`, 302);
+  if (!dest || !/^https?:\/\//i.test(dest) || !verifyLink(token, dest, sig)) {
+    return Response.redirect(`${siteBase()}/shop`, 302);
   }
   if (isSupabaseConfigured()) {
     try {
