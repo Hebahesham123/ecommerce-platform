@@ -5,16 +5,26 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import {
   starterTemplates,
   fillDynamicProducts,
+  validateEmail,
   DEFAULT_THEME,
   SAMPLE_CONTEXT,
   SEEDED_STARTERS,
+  DEFAULT_BRAND,
+  catalogRefs,
+  dynamicKeys,
+  type CatalogStatus,
+  type EmailBrand,
   type EmailProduct,
   type EmailTemplate,
+  UTM_MAX,
+  type UtmDefaults,
 } from "@/lib/email";
-import { safeEmailHtml } from "@/lib/safe-html";
-import { listStoreProducts, type StoreProduct } from "@/app/store/actions";
+import { catalogStatus, dynamicLists, giftCardProducts, pickerCollections, pickerProducts, type PickerProduct } from "@/lib/email-catalog";
+import { readEmailBrand, readUtmDefaults } from "@/lib/email-campaigns";
+import { safeEmailHtml } from "@/lib/email-sanitize";
+import { shieldLiquid } from "@/lib/email-liquid";
 import { presetSegments, type Segment } from "@/lib/segments";
-import { readSmtp, sendMail } from "@/lib/mailer";
+import { sendBlocker } from "@/lib/email-links";
 import {
   ATTRIBUTION_DAYS,
   campaignStats,
@@ -27,6 +37,28 @@ import {
   type CampaignStats,
 } from "@/lib/email-campaigns";
 import { writeAudit } from "@/lib/audit";
+import {
+  checkSesDomain,
+  cleanDomain,
+  domainVerified,
+  isSesAvailable,
+  onDomain,
+  readStoreSmtp,
+  readTransportSettings,
+  saveTransportSettings,
+  senderChecklist,
+  sesAccount,
+  sesAllowance,
+  sesReady,
+  sendStoreMail,
+  setupSesDomain,
+  campaignTransport,
+  testTransport,
+  type ChecklistItem,
+  type DomainStatus,
+  type SesAccount,
+  type TransportSettings,
+} from "@/lib/email-transport";
 
 /**
  * The Email page's server side: templates, saved audiences and campaigns in
@@ -109,12 +141,24 @@ export async function saveTemplateAction(t: EmailTemplate): Promise<R<EmailTempl
     subject: String(t.subject ?? "").slice(0, 300),
     preheader: String(t.preheader ?? "").slice(0, 300),
     theme: t.theme ?? DEFAULT_THEME,
-    blocks: Array.isArray(t.blocks) ? t.blocks.map((b) => (b?.type === "html" ? { ...b, html: safeEmailHtml(b.html) } : b)) : [],
+    blocks: Array.isArray(t.blocks) ? t.blocks.map((b) => (b?.type === "html" ? { ...b, html: shieldLiquid(b.html, safeEmailHtml) } : b)) : [],
     updated_at: new Date().toISOString(),
   };
   const { data, error } = await getServerSupabase().from("email_templates").upsert(row, { onConflict: "id" }).select("*").single();
   if (error) return { ok: false, error: error.message };
   return { ok: true, data: toTemplate(data as Row) };
+}
+
+/** A new email from a starter: its footer gets the brand's social links when it has none. */
+export async function createTemplateAction(t: EmailTemplate): Promise<R<EmailTemplate>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const brand = await readEmailBrand();
+  const socials = Object.fromEntries(Object.entries(brand.socials).filter(([, v]) => v));
+  const blocks = (t.blocks ?? []).map((b) =>
+    b.type === "footer" && !Object.keys(b.socials ?? {}).length && !b.facebook && !b.instagram && !b.tiktok ? { ...b, socials } : b,
+  );
+  return saveTemplateAction({ ...t, blocks });
 }
 
 export async function deleteTemplateAction(id: string): Promise<R> {
@@ -188,6 +232,8 @@ export type CampaignView = {
   sentAt: string | null;
   createdAt: string;
   lastError: string | null;
+  /** A new domain's daily warm-up limit was reached: sending carries on at this time. */
+  pausedUntil: string | null;
   stats: CampaignStats;
 };
 
@@ -226,6 +272,7 @@ export async function listCampaignsAction(): Promise<R<{ campaigns: CampaignView
           sentAt: (r.sent_at as string) ?? null,
           createdAt: String(r.created_at),
           lastError: (r.last_error as string) ?? null,
+          pausedUntil: (r.paused_until as string) ?? null,
           stats: stats[String(r.id)],
         })),
       },
@@ -258,26 +305,6 @@ async function upsertCampaign(input: CampaignInput, extra: Record<string, unknow
   return error ? { ok: false, error: error.message } : { ok: true, data: String(data.id) };
 }
 
-/** The cheapest variant's "was" price, when it is above what it sells for. */
-function compareAtOf(p: StoreProduct): string {
-  const v = p.variants.find((x) => x.price === p.priceMin && x.compareAt != null && x.compareAt > (x.price ?? 0));
-  return v ? `${v.compareAt} EGP` : "";
-}
-
-/** The newest products in the store, as email product cards (for "Dynamic" product sections). */
-async function newestEmailProducts(): Promise<EmailProduct[]> {
-  const r = await listStoreProducts();
-  if (!r.ok) return [];
-  const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, "");
-  return [...r.data].reverse().slice(0, 12).map((p) => ({
-    title: p.name,
-    price: p.priceMin != null ? `${p.priceMin} EGP` : "",
-    compareAt: compareAtOf(p),
-    image: p.image ?? "",
-    href: `${site}/store/product/${p.id}`,
-  }));
-}
-
 /** For the editor's preview: the shop details a footer shows. */
 export async function shopInfoAction(): Promise<R<Record<string, string>>> {
   await requireAdmin();
@@ -285,11 +312,105 @@ export async function shopInfoAction(): Promise<R<Record<string, string>>> {
   return { ok: true, data: await shopInfo() };
 }
 
-/** For the editor: what a "Dynamic" product section will show right now. */
-export async function dynamicProductsAction(): Promise<R<EmailProduct[]>> {
+/** For the editor: what "Dynamic" product sections will show right now, by dynamicKey. */
+export async function dynamicProductsAction(keys: string[] = ["newest"]): Promise<R<Record<string, EmailProduct[]>>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
-  return { ok: true, data: await newestEmailProducts() };
+  try {
+    return { ok: true, data: await dynamicLists(keys.slice(0, 20).map(String)) };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+/** Every product, drafts included, for the product pickers. */
+export async function pickerProductsAction(): Promise<R<PickerProduct[]>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    return { ok: true, data: await pickerProducts() };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+export async function giftCardProductsAction(): Promise<R<PickerProduct[]>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    return { ok: true, data: await giftCardProducts() };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+export async function pickerCollectionsAction(): Promise<R<Awaited<ReturnType<typeof pickerCollections>>>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    return { ok: true, data: await pickerCollections() };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+/** Whether the products and discounts an email uses can still be bought / applied. */
+export async function catalogStatusAction(refs: { products: string[]; discounts: string[] }): Promise<R<CatalogStatus>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    return { ok: true, data: await catalogStatus((refs.products ?? []).slice(0, 200).map(String), (refs.discounts ?? []).slice(0, 50).map(String)) };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+/* ---------------------------------------------------------------- */
+/* Brand settings                                                    */
+/* ---------------------------------------------------------------- */
+
+export async function getBrandAction(): Promise<R<EmailBrand>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  return { ok: true, data: await readEmailBrand() };
+}
+
+const hex = (v: unknown, d: string) => (typeof v === "string" && /^#[0-9a-f]{3,8}$/i.test(v.trim()) ? v.trim() : d);
+const txt = (v: unknown, max = 300) => String(v ?? "").trim().slice(0, max);
+
+export async function saveBrandAction(input: EmailBrand): Promise<R<EmailBrand>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const socials: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.socials ?? {})) {
+    const url = txt(v, 500);
+    if (/^[a-z0-9_]{1,30}$/.test(k) && /^https?:\/\/\S+$/i.test(url)) socials[k] = url;
+  }
+  const brand: EmailBrand = {
+    logo: /^(https?:\/\/|\/)\S*$/i.test(txt(input.logo, 1000)) ? txt(input.logo, 1000) : "",
+    logoWidth: Math.min(400, Math.max(40, Math.round(Number(input.logoWidth) || DEFAULT_BRAND.logoWidth))),
+    storeName: txt(input.storeName, 120),
+    primary: hex(input.primary, DEFAULT_BRAND.primary),
+    onPrimary: hex(input.onPrimary, DEFAULT_BRAND.onPrimary),
+    text: hex(input.text, DEFAULT_BRAND.text),
+    background: hex(input.background, DEFAULT_BRAND.background),
+    headingFont: txt(input.headingFont, 30),
+    bodyFont: txt(input.bodyFont, 30),
+    address: txt(input.address),
+    phone: txt(input.phone, 60),
+    email: txt(input.email, 200),
+    socials,
+  };
+  try {
+    const sb = getServerSupabase();
+    const { data } = await sb.from("store_settings").select("data").eq("id", "default").maybeSingle();
+    const all = (data?.data ?? {}) as Record<string, unknown>;
+    const { error } = await sb.from("store_settings").upsert({ id: "default", data: { ...all, email_brand: brand } }, { onConflict: "id" });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true, data: brand };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
 }
 
 /** The template frozen into the campaign when it is scheduled or sent, dynamic products filled in. */
@@ -298,18 +419,18 @@ async function snapshot(templateId: string | null): Promise<EmailTemplate | null
   const { data } = await getServerSupabase().from("email_templates").select("*").eq("id", templateId).maybeSingle();
   if (!data) return null;
   const t = toTemplate(data as Row);
-  return fillDynamicProducts(t, await newestEmailProducts());
+  return fillDynamicProducts(t, await dynamicLists(dynamicKeys(t)));
 }
 
-function checkReady(input: CampaignInput, tpl: EmailTemplate | null): string | null {
+/** The same rules the editor shows (validateEmail, with the catalog as it is now), plus the discount code typed at review. */
+async function checkReady(input: CampaignInput, tpl: EmailTemplate | null): Promise<string | null> {
   if (!tpl) return "choose_template";
-  if (!(input.subject || tpl.subject).trim()) return "subject_required";
+  const refs = catalogRefs(tpl);
+  const catalog = await catalogStatus(refs.products, refs.discounts);
+  const { errors } = validateEmail(tpl, { segmentId: input.segmentId, subject: input.subject || tpl.subject, catalog, strict: true });
+  if (errors.length) return errors[0].code;
   const usesCode = JSON.stringify(tpl.blocks).includes("{{discount_code}}") || (input.subject || tpl.subject).includes("{{discount_code}}");
   if (usesCode && !input.discountCode.trim()) return "discount_code_required";
-  const hasUnsub = tpl.blocks.some((b) => b.type === "footer") || JSON.stringify(tpl.blocks).includes("{{unsubscribe_url}}");
-  if (!hasUnsub) return "unsubscribe_link_required";
-  if (tpl.blocks.some((b) => b.type === "products" && !b.hidden && b.items.length === 0)) return "add_products";
-  if (tpl.blocks.some((b) => b.type === "collection" && !b.hidden && !b.handle && !/^https?:\/\/[^/]+\/./.test(b.href))) return "choose_collection";
   return null;
 }
 
@@ -364,12 +485,22 @@ export async function openDraftAction(templateId: string): Promise<R<DraftView>>
   }
 }
 
-/** Autosave of the email's details (name, subject, audience…) into its campaign; its status is left alone. */
+/**
+ * Autosave of the email's details (name, subject, audience…) into its campaign; its status is left alone.
+ *
+ * A scheduled campaign is frozen whole: its content was snapshotted when it
+ * was scheduled, so its name (the default utm_campaign), subject, preview
+ * text, audience and discount code stay as they were too, and what goes out
+ * is exactly what was reviewed. The edits stay in the email (the template)
+ * and go into the campaign with Review → Update schedule.
+ */
 export async function syncCampaignAction(input: CampaignInput): Promise<R> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
   if (!input.id) return { ok: true, data: undefined };
   try {
+    const { data: cur } = await getServerSupabase().from("email_campaigns").select("status").eq("id", input.id).maybeSingle();
+    if (cur && ["scheduled", "sending"].includes(String(cur.status))) return { ok: true, data: undefined };
     const r = await upsertCampaign(input);
     // Already sent: nothing of it can change any more, and that is not an error here.
     if (!r.ok && r.error !== "campaign_already_sent") return r;
@@ -384,9 +515,14 @@ export async function sendCampaignAction(input: CampaignInput, at: string | null
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
   try {
-    if (!(await readSmtp())) return { ok: false, error: "smtp_not_configured" };
+    const blocked = sendBlocker();
+    if (blocked) return { ok: false, error: blocked };
+    // SES chosen but unusable right now: refuse rather than send through the mailbox.
+    const { transport, error } = await campaignTransport();
+    if (!transport) return { ok: false, error: error ?? "smtp_not_configured" };
+    transport.close();
     const tpl = await snapshot(input.templateId);
-    const problem = checkReady(input, tpl);
+    const problem = await checkReady(input, tpl);
     if (problem) return { ok: false, error: problem };
     const r = await recipientsFor(input.segmentId || null);
     if (!r.ok) return r;
@@ -445,21 +581,47 @@ export async function audienceCountAction(segmentId: string | null): Promise<R<{
 }
 
 /** A real email of the campaign (or a template) to one address, with sample customer values. */
-export async function sendTestAction(input: CampaignInput, to: string): Promise<R> {
+/** `to` may hold up to 5 addresses, separated by commas, spaces or new lines. */
+/** The signed-in staff member's address for the Send test dialog, when the login is one. */
+export async function staffEmailAction(): Promise<string> {
+  const who = await requireAdmin();
+  return isEmail(who) ? who.toLowerCase() : "";
+}
+
+export async function sendTestAction(input: CampaignInput, to: string): Promise<R<{ sent: number; viaMailbox: boolean }>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
-  if (!isEmail(to)) return { ok: false, error: "bad_email" };
+  const list = [...new Set(String(to ?? "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+  if (!list.length || list.some((x) => !isEmail(x))) return { ok: false, error: "bad_email" };
+  if (list.length > 5) return { ok: false, error: "test_too_many" };
+  // Only the store's own mailbox (Sender tab), only to the addresses typed.
+  const blocked = sendBlocker();
+  if (blocked) return { ok: false, error: blocked };
+  // The same way out as the campaign itself; a test (only) may use the mailbox while SES can't.
+  const { transport, error, viaMailbox } = await testTransport();
+  if (!transport) return { ok: false, error: error ?? "smtp_not_configured" };
   const tpl = await snapshot(input.templateId);
-  if (!tpl) return { ok: false, error: "choose_template" };
-  const shop = await shopInfo();
+  if (!tpl) {
+    transport.close();
+    return { ok: false, error: "choose_template" };
+  }
+  const [shop, utmDefaults] = await Promise.all([shopInfo(), readUtmDefaults()]);
   const m = renderForRecipient(
     tpl,
-    { name: input.name, subject: input.subject, preheader: input.preheader, discount_code: input.discountCode || SAMPLE_CONTEXT.discount_code },
-    { token: "test", merge: { first_name: SAMPLE_CONTEXT.first_name, name: SAMPLE_CONTEXT.name, order_count: SAMPLE_CONTEXT.order_count, total_spent: SAMPLE_CONTEXT.total_spent } },
+    { id: input.id, name: input.name, subject: input.subject, preheader: input.preheader, discount_code: input.discountCode || SAMPLE_CONTEXT.discount_code },
+    { token: "test", merge: { first_name: SAMPLE_CONTEXT.first_name, last_name: SAMPLE_CONTEXT.last_name, name: SAMPLE_CONTEXT.name, email: SAMPLE_CONTEXT.email, city: SAMPLE_CONTEXT.city, governorate: SAMPLE_CONTEXT.governorate, order_count: SAMPLE_CONTEXT.order_count, total_spent: SAMPLE_CONTEXT.total_spent } },
     shop,
+    utmDefaults,
   );
-  const r = await sendMail({ to: to.trim(), subject: `[Test] ${m.subject}`, html: m.html, text: m.text });
-  return r.ok ? { ok: true, data: undefined } : { ok: false, error: r.error ?? "send_failed" };
+  try {
+    for (const addr of list) {
+      const r = await transport.send({ to: addr, subject: `[Test] ${m.subject}`, html: m.html, text: m.text, fromName: tpl.theme.fromName });
+      if (!r.ok) return { ok: false, error: r.error ?? "send_failed" };
+    }
+  } finally {
+    transport.close();
+  }
+  return { ok: true, data: { sent: list.length, viaMailbox } };
 }
 
 export async function suppressionsAction(): Promise<R<{ email: string; reason: string; at: string }[]>> {
@@ -489,6 +651,8 @@ export type SenderView = {
   fromEmail: string;
   fromName: string;
   hasPassword: boolean;
+  /** Campaigns go out through Amazon SES (verified domain), from this address. */
+  sesFrom: string | null;
 };
 
 async function smtpRow(): Promise<{ all: Record<string, unknown>; smtp: Record<string, unknown> }> {
@@ -497,23 +661,45 @@ async function smtpRow(): Promise<{ all: Record<string, unknown>; smtp: Record<s
   return { all, smtp: ((all.smtp ?? {}) as Record<string, unknown>) };
 }
 
+/** The store's default UTMs (Email → Sender → Default UTMs), for every email that has no values of its own. */
+export async function getUtmDefaultsAction(): Promise<R<UtmDefaults>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  return { ok: true, data: await readUtmDefaults() };
+}
+
+export async function saveUtmDefaultsAction(input: UtmDefaults): Promise<R> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const clean = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, "-").slice(0, UTM_MAX);
+  const { all } = await smtpRow();
+  const email_utm = { source: clean(input.source), medium: clean(input.medium) };
+  const { error } = await getServerSupabase().from("store_settings").upsert({ id: "default", data: { ...all, email_utm } }, { onConflict: "id" });
+  if (error) return { ok: false, error: error.message };
+  await writeAudit({ action: "email.utm_defaults", subject: "email_utm", summary: `Default UTMs set to ${email_utm.source || "email"} / ${email_utm.medium || "email"}` }).catch(() => {});
+  return { ok: true, data: undefined };
+}
+
 /** The mailbox, without its password: the page only learns whether one is saved. */
 export async function getSenderAction(): Promise<R<SenderView>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return notReady;
+  // The store's own mailbox only: what marketing email sends with.
   const { smtp } = await smtpRow();
-  const env = process.env;
-  const cfg = await readSmtp();
+  const cfg = await readStoreSmtp();
+  const t = await readTransportSettings();
+  const ses = isSesAvailable() && sesReady(t);
   return {
     ok: true,
     data: {
       configured: Boolean(cfg),
-      host: String(smtp.host ?? env.SMTP_HOST ?? "smtp.office365.com"),
-      port: Number(smtp.port ?? env.SMTP_PORT ?? 587) || 587,
-      user: String(smtp.user ?? env.SMTP_USER ?? ""),
-      fromEmail: String(smtp.fromEmail ?? env.SMTP_FROM ?? ""),
-      fromName: String(smtp.fromName ?? env.SMTP_FROM_NAME ?? ""),
-      hasPassword: Boolean(smtp.pass || env.SMTP_PASS),
+      sesFrom: ses ? t.fromEmail : null,
+      host: String(smtp.host ?? ""),
+      port: Number(smtp.port ?? 587) || 587,
+      user: String(smtp.user ?? ""),
+      fromEmail: String(smtp.fromEmail ?? ""),
+      fromName: String(smtp.fromName ?? ""),
+      hasPassword: Boolean(smtp.pass),
     },
   };
 }
@@ -548,12 +734,86 @@ export async function saveSenderAction(input: { host: string; port: number; user
 export async function testSenderAction(to: string): Promise<R> {
   await requireAdmin();
   if (!isEmail(to)) return { ok: false, error: "bad_email" };
-  const shop = await shopName();
-  const r = await sendMail({
+  const name = await shopName();
+  const shop = name.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const r = await sendStoreMail({
     to: to.trim(),
-    subject: `${shop}: test email`,
-    html: `<p style="font-family:sans-serif">This is a test from ${shop}. Your sending mailbox works.</p><p dir="rtl" style="font-family:sans-serif">هذه رسالة تجريبية من ${shop}. بريد الإرسال يعمل.</p>`,
-    text: `This is a test from ${shop}. Your sending mailbox works.`,
+    subject: name ? `${name}: test email` : "Test email",
+    html: `<p style="font-family:sans-serif">This is a test${shop ? ` from ${shop}` : ""}. Your sending mailbox works.</p><p dir="rtl" style="font-family:sans-serif">هذه رسالة تجريبية${shop ? ` من ${shop}` : ""}. بريد الإرسال يعمل.</p>`,
+    text: `This is a test${name ? ` from ${name}` : ""}. Your sending mailbox works.`,
   });
   return r.ok ? { ok: true, data: undefined } : { ok: false, error: r.error ?? "send_failed" };
+}
+
+// ---- Sending provider (Sender tab) --------------------------------------------------
+
+export type TransportView = {
+  /** The platform's SES keys are set on this server. */
+  sesAvailable: boolean;
+  settings: TransportSettings;
+  account: SesAccount | null;
+  domain: DomainStatus | null;
+  checklist: ChecklistItem[];
+  /** What campaigns go out through right now. */
+  active: "smtp" | "ses";
+  warmup: { day: number; cap: number | null; sentToday: number } | null;
+};
+
+async function transportView(domain: DomainStatus | null): Promise<TransportView> {
+  const settings = await readTransportSettings();
+  const sesAvailable = isSesAvailable();
+  const [account, checklist, shop] = await Promise.all([sesAvailable ? sesAccount() : null, senderChecklist(domain), shopInfo()]);
+  const live = sesAvailable && sesReady(settings);
+  const w = live ? await sesAllowance(settings, shop.shop_timezone || "UTC") : null;
+  return { sesAvailable, settings, account, domain, checklist, active: live ? "ses" : "smtp", warmup: w ? { day: w.day, cap: w.cap, sentToday: w.sentToday } : null };
+}
+
+export async function getTransportAction(): Promise<R<TransportView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  try {
+    const t = await readTransportSettings();
+    const status = t.domain && isSesAvailable() ? await checkSesDomain() : null;
+    return { ok: true, data: await transportView(status?.ok ? status.status : null) };
+  } catch (e) {
+    return { ok: false, error: msg(e) };
+  }
+}
+
+/** The store's sending domain: create the identity in SES and return the DNS records. */
+export async function setupDomainAction(domain: string): Promise<R<TransportView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  if (!cleanDomain(domain)) return { ok: false, error: "bad_domain" };
+  const r = await setupSesDomain(domain);
+  if (!r.ok) return r;
+  await writeAudit({ action: "email.domain_setup", subject: r.settings.domain, summary: `Sending domain ${r.settings.domain} added to Amazon SES` }).catch(() => {});
+  return { ok: true, data: await transportView(r.status) };
+}
+
+/** "Check": ask SES again whether the records are in place. */
+export async function checkDomainAction(): Promise<R<TransportView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const r = await checkSesDomain();
+  if (!r.ok) return r;
+  return { ok: true, data: await transportView(r.status) };
+}
+
+/** Which provider campaigns use, and the From address on the domain. */
+export async function saveTransportAction(input: { driver: "smtp" | "ses"; fromEmail: string }): Promise<R<TransportView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const t = await readTransportSettings();
+  const fromEmail = String(input.fromEmail ?? "").trim().toLowerCase();
+  if (input.driver === "ses") {
+    if (!isSesAvailable()) return { ok: false, error: "ses_not_configured" };
+    if (!t.domain) return { ok: false, error: "no_domain" };
+    if (!domainVerified(t)) return { ok: false, error: "domain_not_verified" };
+    if (!isEmail(fromEmail) || !onDomain(fromEmail, t.domain)) return { ok: false, error: "from_not_on_domain" };
+  }
+  await saveTransportSettings({ driver: input.driver === "ses" ? "ses" : "smtp", fromEmail: fromEmail || t.fromEmail });
+  await writeAudit({ action: "email.transport", subject: input.driver, summary: input.driver === "ses" ? `Campaigns send through Amazon SES from ${fromEmail}` : "Campaigns send through the store mailbox" }).catch(() => {});
+  const st = isSesAvailable() && t.domain ? await checkSesDomain() : null;
+  return { ok: true, data: await transportView(st?.ok ? st.status : null) };
 }

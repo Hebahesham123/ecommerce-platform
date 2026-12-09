@@ -14,9 +14,11 @@ import {
   DEFAULT_THEME,
   type EmailTemplate,
   type StarterCategory,
+  needsEmailSanitizer,
 } from "@/lib/email";
+import { useEmailSanitizer } from "@/components/email/use-email-sanitizer";
 import { useTemplates } from "@/lib/email-store";
-import { listCampaignsAction, saveTemplateAction, type CampaignView } from "./actions";
+import { createTemplateAction, listCampaignsAction, type CampaignView } from "./actions";
 
 /**
  * Email → Templates, laid out like Shopify Messaging's template library:
@@ -61,9 +63,10 @@ export function TemplatesGallery({ ar }: { ar: boolean }) {
     setBusy(true);
     setError(null);
     const id = uuid();
-    const t: EmailTemplate = { ...structuredClone(from), id, name, updatedAt: Date.now() };
+    // A copy of a saved template is an email, not another saved template.
+    const t: EmailTemplate = { ...structuredClone(from), id, name, theme: { ...from.theme, savedTemplate: undefined }, updatedAt: Date.now() };
     // Saved before the editor opens it, so the editor finds it.
-    const r = await saveTemplateAction(t);
+    const r = await createTemplateAction(t);
     setBusy(false);
     if (!r.ok) return setError(r.error);
     setTemplates((prev) => [r.data, ...prev]);
@@ -88,14 +91,16 @@ export function TemplatesGallery({ ar }: { ar: boolean }) {
       [...list].sort((a, b) => (sort === "az" ? name(a).localeCompare(name(b)) : sort === "za" ? name(b).localeCompare(name(a)) : featured(a) - featured(b)));
 
     if (view === "saved") {
-      return sortBy(templates, (t) => t.name, (t) => -t.updatedAt).map((t) => ({
+      // Templates saved from the editor (⋯ → Save as template). Choosing one starts a new email from it.
+      const saved = templates.filter((t) => t.theme.savedTemplate);
+      return sortBy(saved, (t) => t.name, (t) => -t.updatedAt).map((t) => ({
         key: t.id,
         template: t,
         name: t.name || L(ar, "Untitled", "بدون اسم"),
-        meta: L(ar, "Edited ", "آخر تعديل ") + fmt(t.updatedAt),
-        onOpen: () => router.push(`/email/editor/${t.id}`),
+        meta: L(ar, "Saved ", "اتحفظ ") + fmt(t.updatedAt),
+        onOpen: () => setPreview({ template: t, name: t.name }),
         menu: [
-          { label: L(ar, "Edit", "تعديل"), onClick: () => router.push(`/email/editor/${t.id}`) },
+          { label: L(ar, "Use template", "استخدام القالب"), onClick: () => void create(t, t.name) },
           { label: L(ar, "Preview", "معاينة"), onClick: () => setPreview({ template: t, name: t.name }) },
           { label: L(ar, "Duplicate", "نسخ"), onClick: () => duplicate(t) },
           { label: L(ar, "Delete", "حذف"), onClick: () => remove(t), danger: true },
@@ -107,7 +112,7 @@ export function TemplatesGallery({ ar }: { ar: boolean }) {
       const list = (campaigns ?? []).filter((c) => want.includes(c.status));
       return sortBy(list, (c) => c.name, (c) => -new Date(c.sentAt ?? c.createdAt).getTime()).flatMap((c) => {
         const t = c.templateId ? byId.get(c.templateId) : undefined;
-        if (!t) return [];
+        if (!t || t.theme.savedTemplate) return [];
         const meta =
           c.status === "scheduled" && c.scheduledAt
             ? L(ar, "Scheduled ", "مجدول ") + fmt(c.scheduledAt)
@@ -143,7 +148,7 @@ export function TemplatesGallery({ ar }: { ar: boolean }) {
     </button>
   );
   const heading = (t: string) => <div className="mb-1 mt-5 px-2 text-sm text-ink-muted first:mt-0">{t}</div>;
-  const noun = view === "saved" || view === "sent" || view === "drafts" ? L(ar, "emails", "إيميل") : L(ar, "templates", "قالب");
+  const noun = view === "sent" || view === "drafts" ? L(ar, "emails", "إيميل") : L(ar, "templates", "قالب");
 
   return (
     <div className="flex flex-col gap-6 rounded-2xl border border-line bg-surface p-4 md:flex-row md:p-6">
@@ -191,7 +196,11 @@ export function TemplatesGallery({ ar }: { ar: boolean }) {
             <div className="text-[15px] font-semibold text-ink">
               {view === "sent" ? L(ar, "Nothing sent yet", "مفيش حاجة اتبعتت لسه") : view === "drafts" ? L(ar, "No drafts", "مفيش مسودات") : L(ar, "No saved templates yet", "مفيش قوالب محفوظة لسه")}
             </div>
-            <p className="max-w-xs text-sm text-ink-soft">{L(ar, "Pick a template, make it yours, and it shows up here.", "اختاري قالب وعدّليه، وهيظهر هنا.")}</p>
+            <p className="max-w-xs text-sm text-ink-soft">
+              {view === "saved"
+                ? L(ar, "In the email editor, use ⋯ → Save as template and it shows up here.", "في محرر الإيميل، استخدمي ⋯ ← حفظ كقالب، وهيظهر هنا.")
+                : L(ar, "Pick a template, make it yours, and it shows up here.", "اختاري قالب وعدّليه، وهيظهر هنا.")}
+            </p>
             <button onClick={() => setView("all")} className="mt-2 h-9 rounded-full bg-black px-4 text-sm font-semibold text-white">{L(ar, "Browse templates", "تصفح القوالب")}</button>
           </div>
         ) : (
@@ -285,10 +294,11 @@ function MenuPop({ children, onClose }: { children: ReactNode; onClose: () => vo
 }
 
 /** The top of the email, scaled to the card's width (like Shopify's tall previews). */
-function EmailThumb({ template }: { template: EmailTemplate }) {
+export function EmailThumb({ template }: { template: EmailTemplate }) {
   const box = useRef<HTMLSpanElement>(null);
   const [scale, setScale] = useState(0.6);
   const width = template.theme.width || 600;
+  const sanitizer = useEmailSanitizer(needsEmailSanitizer(template));
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -303,7 +313,8 @@ function EmailThumb({ template }: { template: EmailTemplate }) {
         'style="padding:24px 12px"',
         'style="padding:0"',
       ),
-    [template],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `sanitizer` changes once the Custom Liquid cleaner has loaded
+    [template, sanitizer],
   );
   return (
     <span ref={box} dir="ltr" className="relative block aspect-[1/1.02] overflow-hidden" style={{ background: template.theme.cardBg }}>
@@ -321,7 +332,9 @@ function EmailThumb({ template }: { template: EmailTemplate }) {
 }
 
 function PreviewDialog({ ar, template, name, busy, onClose, onSelect }: { ar: boolean; template: EmailTemplate; name: string; busy: boolean; onClose: () => void; onSelect: () => void }) {
-  const html = useMemo(() => renderEmailHtml({ ...template, theme: { ...template.theme, pageBg: "#ffffff" } }, SAMPLE_CONTEXT), [template]);
+  const sanitizer = useEmailSanitizer(needsEmailSanitizer(template));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `sanitizer` changes once the Custom Liquid cleaner has loaded
+  const html = useMemo(() => renderEmailHtml({ ...template, theme: { ...template.theme, pageBg: "#ffffff" } }, SAMPLE_CONTEXT), [template, sanitizer]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);

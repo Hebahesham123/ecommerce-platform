@@ -2,6 +2,9 @@ import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { AudienceCustomer } from "@/lib/segments";
 
+/** A customer for email: the segments' AudienceCustomer plus the city (for {{city}}). */
+export type EmailAudienceCustomer = AudienceCustomer & { city?: string | null };
+
 export type ActionResult<T = void> = { ok: true; data: T } | { ok: false; error: string };
 type Row = Record<string, unknown>;
 
@@ -14,13 +17,13 @@ type Row = Record<string, unknown>;
  * Shared by the dashboard (audience-actions) and the campaign sender, which
  * runs outside any request and so cannot go through requireAdmin.
  */
-export async function loadEmailAudience(): Promise<ActionResult<AudienceCustomer[]>> {
+export async function loadEmailAudience(): Promise<ActionResult<EmailAudienceCustomer[]>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
 
     const [{ data: custRows, error: cErr }, { data: orderRows, error: oErr }] = await Promise.all([
-      supabase.from("store_customers").select("phone,name,email,governorate,birthday"),
+      supabase.from("store_customers").select("phone,name,email,governorate,city,birthday"),
       supabase.from("store_orders").select("phone,total,created_at"),
     ]);
     if (cErr) return { ok: false, error: cErr.message };
@@ -45,7 +48,7 @@ export async function loadEmailAudience(): Promise<ActionResult<AudienceCustomer
       }
     }
 
-    const out: AudienceCustomer[] = ((custRows ?? []) as Row[]).map((c) => {
+    const out: EmailAudienceCustomer[] = ((custRows ?? []) as Row[]).map((c) => {
       const phone = String(c.phone ?? "");
       const r = roll.get(phone);
       return {
@@ -53,6 +56,7 @@ export async function loadEmailAudience(): Promise<ActionResult<AudienceCustomer
         name: String(c.name ?? "").trim() || "—",
         email: (c.email as string) ? String(c.email).trim() : null,
         governorate: (c.governorate as string) ?? null,
+        city: (c.city as string) ?? null,
         birthday: c.birthday ? String(c.birthday) : null,
         ordersCount: r?.count ?? 0,
         totalSpent: r?.spent ?? 0,
