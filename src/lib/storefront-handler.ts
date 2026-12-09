@@ -36,6 +36,8 @@ import { analyticsScript } from "@/lib/analytics-script";
 import { readSeoSettings, type SeoSettings } from "@/lib/seo-settings";
 import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
+import { latinArabicStrings } from "@/lib/catalog-locale";
+import { localeOf, type Locale } from "@/lib/content-translations";
 
 const escHtml = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
@@ -87,12 +89,23 @@ async function translateBatch(texts: string[], tl: string): Promise<string[]> {
   return out;
 }
 
+/** The shopper's language, from the sf_locale cookie the toggle below sets. English when unset. */
+function shopperLocale(req: Request): Locale {
+  const m = (req.headers.get("cookie") ?? "").match(/(?:^|;\s*)sf_locale=([^;]*)/);
+  return m && localeOf(decodeURIComponent(m[1])) === "ar" ? "ar" : "en";
+}
+
 /** Injected on every storefront page: a guaranteed always-on-top language toggle
- *  plus, when Arabic is selected, RTL + client-side machine translation of all
- *  visible text via our same-origin /translate proxy. */
-function localizationScript(mount: string): string {
+ *  plus, when Arabic is selected, RTL + client-side machine translation of the
+ *  visible text that has no stored translation, via our same-origin /translate
+ *  proxy. Products and collections with stored Arabic arrive in Arabic from the
+ *  server and are skipped: anything with Arabic letters is left alone, and
+ *  `keep` names the stored Arabic strings that have none. */
+function localizationScript(mount: string, keep: string[] = []): string {
+  const keepMap = JSON.stringify(Object.fromEntries(keep.map((s) => [s, 1]))).replace(/</g, "\\u003c");
   return `<script>(function(){
 var M=${JSON.stringify(mount)};
+var KEEP=${keepMap};
 function ck(n){var m=document.cookie.match('(?:^|; )'+n+'=([^;]*)');return m?decodeURIComponent(m[1]):''}
 function setLoc(l){document.cookie='sf_locale='+l+';path=/;max-age=31536000;samesite=lax';location.reload()}
 var L=ck('sf_locale');if(L!=='ar'&&L!=='en'){L='en';document.cookie='sf_locale='+L+';path=/;max-age=31536000;samesite=lax'}
@@ -102,7 +115,7 @@ if(L!=='ar')return;
 var de=document.documentElement;de.setAttribute('dir','rtl');de.setAttribute('lang','ar');
 var CK='sf_tr_ar',cache={};try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}
 var AR=/[\\u0600-\\u06FF]/,LAT=/[A-Za-z]/;
-function collect(root){var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n,a=[];while(n=w.nextNode()){var s=n.nodeValue;if(!s||!s.trim())continue;var p=n.parentNode,t=p&&p.nodeName;if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA')continue;if(AR.test(s)||!LAT.test(s))continue;a.push(n)}return a}
+function collect(root){var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n,a=[];while(n=w.nextNode()){var s=n.nodeValue;if(!s||!s.trim())continue;var p=n.parentNode,t=p&&p.nodeName;if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA')continue;if(AR.test(s)||!LAT.test(s)||KEEP[s.trim()])continue;a.push(n)}return a}
 function apply(nodes){nodes.forEach(function(n){var s=n.nodeValue,k=s.trim(),v=cache[k];if(v)n.nodeValue=s.replace(k,v)})}
 function run(nodes){var need=[],seen={};nodes.forEach(function(n){var k=n.nodeValue.trim();if(!cache[k]&&!seen[k]){seen[k]=1;need.push(k)}});if(!need.length){apply(nodes);return}var i=0;(function nx(){if(i>=need.length){try{sessionStorage.setItem(CK,JSON.stringify(cache))}catch(e){}apply(nodes);return}var c=need.slice(i,i+40);i+=40;fetch(M+'/translate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({q:c})}).then(function(r){return r.json()}).then(function(j){var t=(j&&j.t)||[];c.forEach(function(s,x){if(t[x])cache[s]=t[x]});nx()}).catch(function(){nx()})})()}
 document.addEventListener('DOMContentLoaded',function(){run(collect(document.body));var mo=new MutationObserver(function(ms){var ns=[];ms.forEach(function(m){[].forEach.call(m.addedNodes,function(x){if(x.nodeType===3){if(x.nodeValue&&x.nodeValue.trim())ns.push(x)}else if(x.nodeType===1){ns=ns.concat(collect(x))}})});if(ns.length)run(ns)});mo.observe(document.body,{childList:true,subtree:true})});
@@ -1219,6 +1232,11 @@ export async function handleStorefrontGet(
 async function storefrontGet(req: Request, config: MountConfig): Promise<Response> {
   const { mount, themeId, shopName } = config;
   const { path, query } = pathAndQuery(req, mount);
+  // The shopper's language. Products and collections with stored text render
+  // in it; what to display reads `shown()`, while stock and cart arithmetic
+  // keep reading the plain catalogue.
+  const locale = shopperLocale(req);
+  const shown = () => getStorefrontCatalog(mount, locale);
 
   // A product's address follows its title, so renaming one would break every
   // link already shared on WhatsApp, printed in an advert or indexed by
@@ -1266,7 +1284,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // --- Shopify AJAX / JSON endpoints ---------------------------------------
   if (path === "/cart.js" || path === "/cart.json") {
     // Personalized (this shopper's cart) — never share-cache.
-    const catalog = await getStorefrontCatalog(mount);
+    const catalog = await shown();
     return json(cartJson(await buildPricedCart(lines, catalog, mount)));
   }
 
@@ -1276,7 +1294,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // carries stock and must be as fresh as the page itself — a shared-cached
     // copy would let the picker offer more units than are actually left.
     await refreshProductStock(mount, handle);
-    const catalog = await getStorefrontCatalog(mount);
+    const catalog = await shown();
     const product = catalog.productByHandle.get(handle);
     if (!product) return json({ error: "not_found" }, 404);
     return json(product, 200, undefined, NO_STORE);
@@ -1287,7 +1305,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   if (path === "/search/suggest") {
     const terms = String(query.q ?? "").trim();
     if (!terms) return html('<div class="predictive-search"></div>', 200, undefined, shared);
-    const catalog = await getStorefrontCatalog(mount);
+    const catalog = await shown();
     // AI-rank the matches when a key is set; a slow/failed call (or no key)
     // transparently falls back to the keyword order inside aiRankSearch.
     const results = (await aiRankSearch(catalog, terms)).slice(0, 8);
@@ -1296,7 +1314,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // Product recommendations (Shopify's API): power "you may also like" and the
   // bundle widget with real, random products so no collection is required.
   if (path.startsWith("/recommendations/products")) {
-    const catalog = await getStorefrontCatalog(mount);
+    const catalog = await shown();
     // Shopify asks by product_id; the "You may also like" row asks by handle.
     const byHandle = query.handle ? catalog.productByHandle.get(String(query.handle)) : null;
     const excludeId = String(query.product_id ?? (byHandle ? byHandle.id : ""));
@@ -1405,6 +1423,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     shopName,
     inspect,
     customPage,
+    locale,
   });
   // Inject the language toggle + Arabic translation, plus a stock guard that
   // caps every quantity stepper to live stock, on every page.
@@ -1429,7 +1448,21 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // browser once the page is open.
   const nudge = previewing ? "" : offerScript(mount);
   const counter = previewing ? "" : analyticsScript(mount);
-  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount)}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
+  // Text this page already shows from a stored Arabic translation is not sent
+  // to machine translation. The translator skips anything with Arabic letters
+  // on its own; this names the stored Arabic that has none (a title that is
+  // only a brand name), and only the entries that are actually on the page.
+  let keepAsIs: string[] = [];
+  if (locale === "ar") {
+    try {
+      keepAsIs = latinArabicStrings(await shown()).filter(
+        (s) => res.html.includes(s) || res.html.includes(escHtml(s)),
+      );
+    } catch {
+      keepAsIs = [];
+    }
+  }
+  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount, keepAsIs)}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
   const withLoc = res.html.includes("</body>")
     ? res.html.replace(/<\/body>/i, `${inject}</body>`)
     : res.html + inject;
@@ -1451,7 +1484,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   if (res.status === 200 && !/^\/(cart|checkout|account)(?:[/?#]|$)/i.test(path)) {
     try {
       const seo = await readSeoSettings();
-      const seoCatalog = await getStorefrontCatalog(mount);
+      const seoCatalog = await shown();
       finalHtml = injectSeoHead(clean, {
         origin: originOf(req),
         mount,
@@ -1481,6 +1514,11 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
         cacheable && !stockSensitive
           ? "public, max-age=15, s-maxage=15, stale-while-revalidate=86400"
           : "private, no-store",
+      // The page now differs by the sf_locale cookie (Arabic text is rendered
+      // here, not only swapped in the browser), so a shared cache must not
+      // hand one language's copy to the other. Varnish already never shares a
+      // request that carries cookies; this says so to any other cache too.
+      ...(cacheable && !stockSensitive ? { Vary: "Cookie" } : {}),
     },
   });
 }
