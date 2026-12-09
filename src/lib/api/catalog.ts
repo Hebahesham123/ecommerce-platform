@@ -5,6 +5,8 @@ import {
   type ProductDrop,
   type VariantDrop,
 } from "@/lib/storefront-data";
+import { localizeCatalog } from "@/lib/catalog-locale";
+import { localeFromAcceptLanguage, localeOf, type Locale } from "@/lib/content-translations";
 
 /**
  * The website's own catalogue, in a shape an app can use.
@@ -188,8 +190,24 @@ export function toCollection(c: CollectionDrop): AppCollection {
  */
 export const SYNTHETIC = "all";
 
-export async function appCatalog() {
-  return getCatalog("");
+/**
+ * The catalogue, with product and collection text in `lang` when given (the
+ * stored translation, falling back as the website does). Without a language
+ * it is the original text, exactly as before.
+ */
+export async function appCatalog(lang?: Locale) {
+  const catalog = await getCatalog("");
+  return lang ? localizeCatalog(catalog, lang) : catalog;
+}
+
+/**
+ * The language a request asks for: `?lang=ar|en` first, then the
+ * Accept-Language header, then English. An app sets one or the other once and
+ * every product and collection route answers in it.
+ */
+export function requestLang(request: Request): Locale {
+  const asked = localeOf(new URL(request.url).searchParams.get("lang"));
+  return asked ?? localeFromAcceptLanguage(request.headers.get("accept-language")) ?? "en";
 }
 
 // ---- Navigation -------------------------------------------------------------
