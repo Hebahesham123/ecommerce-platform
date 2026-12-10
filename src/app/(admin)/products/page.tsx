@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n, egp, num } from "@/lib/i18n";
 import { collectionHandle } from "@/lib/collections";
@@ -152,6 +152,20 @@ export default function ProductsPage() {
     () => groupProducts(items),
     [items],
   );
+
+  // /products?edit=<product id> opens that product's editor straight away
+  // (Products → Translations links here), as /collections?edit= does.
+  const openedFromQuery = useRef(false);
+  useEffect(() => {
+    if (openedFromQuery.current || loading || allProducts.length === 0) return;
+    const wanted = new URLSearchParams(window.location.search).get("edit");
+    if (!wanted) return;
+    openedFromQuery.current = true;
+    const hit = allProducts.find((p) => p.items.some((i) => i.productId === wanted || i.id === wanted));
+    if (hit) openProduct(hit);
+    // openProduct only sets state; running again on its identity would reopen a closed editor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, allProducts]);
 
   const categories = useMemo(() => {
     const s = new Set<string>();

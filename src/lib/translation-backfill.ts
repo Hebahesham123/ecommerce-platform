@@ -1,0 +1,299 @@
+/**
+ * Filling products.translations / collections.translations (0088) for what has
+ * none yet - shared by scripts/translate-products.mjs and the dashboard's
+ * Products → Translations page, so both decide the same way.
+ *
+ * - A product's own columns are its ORIGINAL text; its language is decided as
+ *   the product editor decides it (originalLangOf), and the OTHER language is
+ *   what gets filled.
+ * - Nothing that already has a translation in that language is touched, and
+ *   every write re-reads the row first, so text typed in the editor meanwhile
+ *   wins.
+ * - A product whose own text has template leftovers (sourceProblems) is
+ *   reported and skipped unless includeFlagged, so a mistake is not copied
+ *   into the other language.
+ * - A translation made before SEO was written gets its empty SEO fields
+ *   filled from it, without the AI.
+ *
+ * No server-only imports: the database client and the translate function are
+ * passed in, so the script can compile and run this file on its own.
+ */
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { LocalizedProductCopy, TranslateCopyInput } from "@/lib/ai-content";
+import { fillSeo, sourceProblems } from "@/lib/ai-copy-rules";
+import { cleanCollectionTranslations, cleanProductTranslations, originalLangOf } from "@/lib/content-translations";
+
+type Lang = "ar" | "en";
+type Translate = (input: TranslateCopyInput) => Promise<LocalizedProductCopy | null>;
+
+export type PlanOptions = { onlyLang?: Lang | null; handle?: string | null; includeFlagged?: boolean };
+
+/** One item the plan lists: enough to show it and link to its editor. */
+export type PlanItem = { id: string; handle: string; name: string; from: Lang; to: Lang; problems: string[] };
+
+export type Plan = {
+  checked: number;
+  /** Already has text in the other language. */
+  translated: number;
+  /** No title and no description to translate from. */
+  empty: number;
+  /** Left out by onlyLang. */
+  otherLang: number;
+  /** Still to translate, in order; flagged ones only when includeFlagged. */
+  todo: PlanItem[];
+  /** Source problems, whether or not includeFlagged. */
+  flagged: PlanItem[];
+  /** Translated earlier, but seo_title or seo_description is empty. */
+  seoMissing: PlanItem[];
+};
+
+export type ItemResult = {
+  id: string;
+  handle: string;
+  name: string;
+  to: Lang;
+  status: "ok" | "failed" | "skipped";
+  /** Why it failed or was skipped. */
+  reason?: string;
+  /** The title it got, in `to`. */
+  title?: string;
+};
+
+const str = (v: unknown) => (v == null ? "" : String(v));
+
+/** Every row of a query, a thousand at a time. */
+async function allRows<T>(build: () => { range: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }> }): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
+/** Thrown when 0088 is not applied, so callers can say so plainly. */
+export const MIGRATION_MISSING = "migration_missing";
+const missingColumn = (e: unknown) => /translations/i.test(e instanceof Error ? e.message : String(e));
+
+// ---- products ----------------------------------------------------------------
+type ProductRow = { id: string; handle: string | null; title: string | null; seo_title: string | null; seo_description: string | null; translations: unknown };
+type Source = { description: string; vendor: string | null };
+
+/** The original description lives on the variants: the first one that has one. */
+async function productSources(sb: SupabaseClient, ids: string[]): Promise<Map<string, Source>> {
+  const out = new Map<string, Source>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await sb.from("inventory_items").select("product_id,description,vendor").in("product_id", ids.slice(i, i + 200));
+    if (error) throw new Error(error.message);
+    for (const r of (data ?? []) as { product_id: string; description: string | null; vendor: string | null }[]) {
+      const d = str(r.description).trim();
+      const had = out.get(r.product_id);
+      if (!had) out.set(r.product_id, { description: d, vendor: r.vendor ?? null });
+      else {
+        if (!had.description && d) had.description = d;
+        if (!had.vendor && r.vendor) had.vendor = r.vendor;
+      }
+    }
+  }
+  return out;
+}
+
+const PRODUCT_COLS = "id,handle,title,seo_title,seo_description,translations";
+
+function productProblems(p: ProductRow, s: Source): string[] {
+  return sourceProblems([p.title, s.description, p.seo_title, p.seo_description].filter(Boolean).join("\n"));
+}
+
+/** What the backfill would do for products: counts and lists, no AI, no writes. */
+export async function planProducts(sb: SupabaseClient, opts: PlanOptions = {}): Promise<Plan> {
+  let products: ProductRow[];
+  try {
+    products = await allRows<ProductRow>(() => {
+      let q = sb.from("products").select(PRODUCT_COLS).order("created_at");
+      if (opts.handle) q = q.eq("handle", opts.handle);
+      return q;
+    });
+  } catch (e) {
+    if (missingColumn(e)) throw new Error(MIGRATION_MISSING);
+    throw e;
+  }
+  const sources = await productSources(sb, products.map((p) => p.id));
+  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [] };
+  for (const p of products) {
+    plan.checked++;
+    const s = sources.get(p.id) ?? { description: "", vendor: null };
+    const from = originalLangOf(p.title ?? "", s.description) as Lang;
+    const to: Lang = from === "ar" ? "en" : "ar";
+    const item: PlanItem = { id: p.id, handle: str(p.handle), name: str(p.title).trim() || str(p.handle), from, to, problems: [] };
+    if (opts.onlyLang && to !== opts.onlyLang) {
+      plan.otherLang++;
+      continue;
+    }
+    const tr = cleanProductTranslations(p.translations)[to];
+    if (tr?.title || tr?.description) {
+      plan.translated++;
+      if (!tr.seo_title || !tr.seo_description) plan.seoMissing.push(item);
+      continue;
+    }
+    if (!str(p.title).trim() && !s.description) {
+      plan.empty++;
+      continue;
+    }
+    item.problems = productProblems(p, s);
+    if (item.problems.length) {
+      plan.flagged.push(item);
+      if (!opts.includeFlagged) continue;
+    }
+    plan.todo.push(item);
+  }
+  return plan;
+}
+
+/**
+ * Translate one product and save it. Reads the product fresh, so it is safe to
+ * call with an id from an older plan: an existing translation is never
+ * overwritten, and a flagged product is skipped unless includeFlagged.
+ */
+export async function translateProduct(
+  sb: SupabaseClient,
+  id: string,
+  translate: Translate,
+  opts: { includeFlagged?: boolean; timeoutMs?: number } = {},
+): Promise<ItemResult> {
+  const { data: p, error } = await sb.from("products").select(PRODUCT_COLS).eq("id", id).maybeSingle<ProductRow>();
+  if (error) return { id, handle: "", name: "", to: "ar", status: "failed", reason: missingColumn(error.message) ? MIGRATION_MISSING : error.message };
+  if (!p) return { id, handle: "", name: "", to: "ar", status: "skipped", reason: "not_found" };
+  const s = (await productSources(sb, [id])).get(id) ?? { description: "", vendor: null };
+  const from = originalLangOf(p.title ?? "", s.description) as Lang;
+  const to: Lang = from === "ar" ? "en" : "ar";
+  const base = { id, handle: str(p.handle), name: str(p.title).trim() || str(p.handle), to };
+  if (cleanProductTranslations(p.translations)[to]?.title || cleanProductTranslations(p.translations)[to]?.description)
+    return { ...base, status: "skipped", reason: "already_translated" };
+  if (!str(p.title).trim() && !s.description) return { ...base, status: "skipped", reason: "nothing_to_translate" };
+  const problems = productProblems(p, s);
+  if (problems.length && !opts.includeFlagged) return { ...base, status: "skipped", reason: problems.join("; ") };
+
+  const out = await translate({
+    from,
+    to,
+    title: str(p.title),
+    description: s.description,
+    seoTitle: str(p.seo_title),
+    seoDescription: str(p.seo_description),
+    vendor: s.vendor,
+    timeoutMs: opts.timeoutMs,
+  });
+  if (!out || (!out.title && !out.description)) return { ...base, status: "failed", reason: "no_answer" };
+
+  // Re-read just before writing, so text typed in the editor meanwhile wins.
+  const { data: now } = await sb.from("products").select("translations").eq("id", id).maybeSingle<{ translations: unknown }>();
+  const current = cleanProductTranslations(now?.translations ?? p.translations);
+  if (current[to]?.title || current[to]?.description) return { ...base, status: "skipped", reason: "translated_meanwhile" };
+  const next = {
+    ...current,
+    [to]: { title: out.title, description: out.description, seo_title: out.seoTitle, seo_description: out.seoDescription },
+  };
+  const { error: werr } = await sb.from("products").update({ translations: cleanProductTranslations(next) }).eq("id", id);
+  if (werr) return { ...base, status: "failed", reason: werr.message };
+  return { ...base, status: "ok", title: out.title };
+}
+
+/**
+ * Fill the empty SEO fields of earlier translations, from the translation
+ * itself (no AI). At most `limit` per call; an SEO field someone typed stays.
+ */
+export async function fillMissingSeo(sb: SupabaseClient, items: PlanItem[], limit = items.length): Promise<ItemResult[]> {
+  const results: ItemResult[] = [];
+  for (const it of items.slice(0, limit)) {
+    const base = { id: it.id, handle: it.handle, name: it.name, to: it.to };
+    const { data: now, error } = await sb.from("products").select("translations").eq("id", it.id).maybeSingle<{ translations: unknown }>();
+    if (error) {
+      results.push({ ...base, status: "failed", reason: error.message });
+      continue;
+    }
+    const current = cleanProductTranslations(now?.translations);
+    const cur = current[it.to];
+    if (!cur || (cur.seo_title && cur.seo_description)) {
+      results.push({ ...base, status: "skipped", reason: "nothing_missing" });
+      continue;
+    }
+    const seo = fillSeo({ title: cur.title ?? "", description: cur.description ?? "", seoTitle: cur.seo_title ?? "", seoDescription: cur.seo_description ?? "" });
+    const next = { ...current, [it.to]: { ...cur, seo_title: cur.seo_title || seo.seoTitle, seo_description: cur.seo_description || seo.seoDescription } };
+    const { error: werr } = await sb.from("products").update({ translations: cleanProductTranslations(next) }).eq("id", it.id);
+    results.push(werr ? { ...base, status: "failed", reason: werr.message } : { ...base, status: "ok", title: seo.seoTitle });
+  }
+  return results;
+}
+
+// ---- collections -------------------------------------------------------------
+type CollectionRow = { id: string; handle: string | null; title: string | null; description: string | null; translations: unknown };
+const COLLECTION_COLS = "id,handle,title,description,translations";
+
+/** The same plan for collections (title and description; they have no SEO here). */
+export async function planCollections(sb: SupabaseClient, opts: PlanOptions = {}): Promise<Plan> {
+  let rows: CollectionRow[];
+  try {
+    rows = await allRows<CollectionRow>(() => sb.from("collections").select(COLLECTION_COLS).order("sort_order"));
+  } catch (e) {
+    if (missingColumn(e)) throw new Error(MIGRATION_MISSING);
+    throw e;
+  }
+  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [] };
+  for (const c of rows) {
+    plan.checked++;
+    const from = originalLangOf(c.title ?? "", c.description ?? "") as Lang;
+    const to: Lang = from === "ar" ? "en" : "ar";
+    const item: PlanItem = { id: c.id, handle: str(c.handle), name: str(c.title).trim() || str(c.handle), from, to, problems: [] };
+    if (opts.onlyLang && to !== opts.onlyLang) {
+      plan.otherLang++;
+      continue;
+    }
+    const tr = cleanCollectionTranslations(c.translations)[to];
+    if (tr?.title || tr?.description) {
+      plan.translated++;
+      continue;
+    }
+    if (!str(c.title).trim()) {
+      plan.empty++;
+      continue;
+    }
+    item.problems = sourceProblems([c.title, c.description].filter(Boolean).join("\n"));
+    if (item.problems.length) {
+      plan.flagged.push(item);
+      if (!opts.includeFlagged) continue;
+    }
+    plan.todo.push(item);
+  }
+  return plan;
+}
+
+/** Translate one collection and save it; the same guarantees as translateProduct. */
+export async function translateCollection(
+  sb: SupabaseClient,
+  id: string,
+  translate: Translate,
+  opts: { includeFlagged?: boolean; timeoutMs?: number } = {},
+): Promise<ItemResult> {
+  const { data: c, error } = await sb.from("collections").select(COLLECTION_COLS).eq("id", id).maybeSingle<CollectionRow>();
+  if (error) return { id, handle: "", name: "", to: "ar", status: "failed", reason: missingColumn(error.message) ? MIGRATION_MISSING : error.message };
+  if (!c) return { id, handle: "", name: "", to: "ar", status: "skipped", reason: "not_found" };
+  const from = originalLangOf(c.title ?? "", c.description ?? "") as Lang;
+  const to: Lang = from === "ar" ? "en" : "ar";
+  const base = { id, handle: str(c.handle), name: str(c.title).trim() || str(c.handle), to };
+  const had = cleanCollectionTranslations(c.translations)[to];
+  if (had?.title || had?.description) return { ...base, status: "skipped", reason: "already_translated" };
+  if (!str(c.title).trim()) return { ...base, status: "skipped", reason: "nothing_to_translate" };
+  const problems = sourceProblems([c.title, c.description].filter(Boolean).join("\n"));
+  if (problems.length && !opts.includeFlagged) return { ...base, status: "skipped", reason: problems.join("; ") };
+
+  const out = await translate({ from, to, title: str(c.title), description: str(c.description), fillSeo: false, timeoutMs: opts.timeoutMs });
+  if (!out || !out.title) return { ...base, status: "failed", reason: "no_answer" };
+  const { data: now } = await sb.from("collections").select("translations").eq("id", id).maybeSingle<{ translations: unknown }>();
+  const current = cleanCollectionTranslations(now?.translations ?? c.translations);
+  if (current[to]?.title || current[to]?.description) return { ...base, status: "skipped", reason: "translated_meanwhile" };
+  const next = { ...current, [to]: { title: out.title, description: out.description } };
+  const { error: werr } = await sb.from("collections").update({ translations: cleanCollectionTranslations(next) }).eq("id", id);
+  if (werr) return { ...base, status: "failed", reason: werr.message };
+  return { ...base, status: "ok", title: out.title };
+}

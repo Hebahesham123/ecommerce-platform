@@ -425,6 +425,7 @@ const dict = {
   group_inventory: { ar: "المخزون", en: "Inventory" },
   nav_inventory: { ar: "المخزون", en: "Inventory" },
   nav_locations: { ar: "المواقع", en: "Locations" },
+  nav_translations: { ar: "الترجمات", en: "Translations" },
   inventory_subtitle: { ar: "تتبّع الكميات لكل منتج عبر مواقعك", en: "Track quantities for each product across your locations" },
   locations_subtitle: { ar: "مخازنك وفروعك التي تحتفظ بالمخزون", en: "The warehouses & branches that hold your stock" },
 

@@ -85,6 +85,7 @@ const NAV: Command[] = [
   { id: "nav-couriers", href: "/couriers", titleKey: "nav_couriers", icon: IcCourier, section: "nav", keywords: "shipping couriers شحن مندوبين" },
   { id: "nav-inventory", href: "/inventory", titleKey: "nav_inventory", icon: IcInventory, section: "nav", keywords: "stock inventory مخزون" },
   { id: "nav-locations", href: "/inventory/locations", titleKey: "nav_locations", icon: IcLocation, section: "nav", keywords: "locations warehouse مواقع مخازن" },
+  { id: "nav-translations", href: "/products/translations", titleKey: "nav_translations", icon: IcGlobe, section: "nav", keywords: "translations translate arabic english ترجمة ترجمات عربي انجليزي" },
   { id: "nav-accounting", href: "/accounting", titleKey: "nav_accounting", icon: IcAccounting, section: "nav", keywords: "accounting finance محاسبة" },
   { id: "nav-courier-system", href: "/courier-system", titleKey: "nav_courier_system", icon: IcCourier, section: "nav", keywords: "courier system delivery نظام الشحن" },
   { id: "nav-files", href: "/content/files", titleKey: "nav_files", icon: IcFile, section: "nav", keywords: "files media content ملفات محتوى" },

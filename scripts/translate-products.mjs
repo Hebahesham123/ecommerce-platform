@@ -1,4 +1,6 @@
 // Backfill stored translations (0088) for products that have none yet.
+// The same work as the dashboard's Products → Translations page, from a
+// terminal: both run src/lib/translation-backfill.ts.
 //
 //   node scripts/translate-products.mjs --dry              # list what would be translated; no AI, no writes
 //   node scripts/translate-products.mjs                    # translate and save
@@ -94,7 +96,7 @@ const compile = (rel) =>
       .replace(/from\s+"@\/lib\/([a-z0-9-]+)"/g, (_m, n) => `from "./${n}.mjs"`),
     { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
   ).outputText;
-for (const n of ["ai-types", "ai", "ai-copy-rules", "ai-content", "content-translations"])
+for (const n of ["ai-types", "ai", "ai-copy-rules", "ai-content", "content-translations", "translation-backfill"])
   fs.writeFileSync(path.join(tmp, `${n}.mjs`), compile(`src/lib/${n}.ts`));
 fs.writeFileSync(
   path.join(tmp, "supabase-server.mjs"),
@@ -118,8 +120,9 @@ export function getServerSupabase() {
 const imp = (n) => import(pathToFileURL(path.join(tmp, `${n}.mjs`)).href);
 const { translateProductCopy } = await imp("ai-content");
 const { aiEnabled } = await imp("ai");
-const { cleanProductTranslations, cleanCollectionTranslations, originalLangOf } = await imp("content-translations");
-const { sourceProblems, fillSeo } = await imp("ai-copy-rules");
+// The plan and the writes are the dashboard's own (Products → Translations).
+const { planProducts, planCollections, translateProduct, translateCollection, fillMissingSeo, MIGRATION_MISSING } =
+  await imp("translation-backfill");
 const { getServerSupabase } = await import(pathToFileURL(path.join(tmp, "supabase-server.mjs")).href);
 const sb = getServerSupabase();
 
@@ -131,15 +134,6 @@ if (!DRY && !(await aiEnabled())) {
 }
 
 // ---- helpers -----------------------------------------------------------------
-async function allRows(build) {
-  const out = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await build().range(from, from + 999);
-    if (error) throw new Error(error.message);
-    out.push(...(data ?? []));
-    if (!data || data.length < 1000) return out;
-  }
-}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const short = (s, n = 48) => {
   const v = String(s ?? "").replace(/\s+/g, " ").trim();
@@ -154,216 +148,100 @@ async function inBatches(items, work) {
   }
 }
 
-const stats = { checked: 0, todo: 0, done: 0, failed: 0, skippedHas: 0, skippedEmpty: 0, skippedLang: 0, flagged: 0, seoTodo: 0, seoDone: 0 };
+async function plan(fn, opts) {
+  try {
+    return await fn(sb, opts);
+  } catch (e) {
+    if (e instanceof Error && e.message === MIGRATION_MISSING) {
+      console.error("The translations column does not exist: apply supabase/migrations/0088_content_translations.sql first.");
+      process.exit(1);
+    }
+    throw e;
+  }
+}
+
+/** One result line, for products and collections alike. */
+function report(r, stats) {
+  const label = `${r.to === "ar" ? "en→ar" : "ar→en"}  ${short(r.handle, 40).padEnd(40)}  ${short(r.name)}`;
+  if (r.status === "ok") {
+    stats.done++;
+    console.log(`  ok     ${label}  →  ${short(r.title)}`);
+  } else if (r.status === "skipped") {
+    console.log(`  skip   ${label}  (${r.reason})`);
+  } else {
+    stats.failed++;
+    console.log(`  FAIL   ${label}  (${r.reason === "no_answer" ? "no answer from the AI" : r.reason})`);
+  }
+}
+
+const opts = { onlyLang: ONLY_LANG, handle: HANDLE, includeFlagged: INCLUDE_FLAGGED };
+const stats = { done: 0, failed: 0, seoDone: 0 };
 
 // ---- products ----------------------------------------------------------------
-let products;
-try {
-  products = await allRows(() => {
-    let q = sb.from("products").select("id,handle,title,seo_title,seo_description,translations").order("created_at");
-    if (HANDLE) q = q.eq("handle", HANDLE);
-    return q;
-  });
-} catch (e) {
-  if (/translations/i.test(e.message)) {
-    console.error("products.translations does not exist: apply supabase/migrations/0088_content_translations.sql first.");
-    process.exit(1);
-  }
-  throw e;
-}
+const p = await plan(planProducts, opts);
+const todo = p.todo.slice(0, LIMIT);
 
-// The original description lives on the variants; the first one that has one.
-const descriptions = new Map();
-for (let i = 0; i < products.length; i += 200) {
-  const ids = products.slice(i, i + 200).map((p) => p.id);
-  const { data, error } = await sb.from("inventory_items").select("product_id,description,vendor").in("product_id", ids);
-  if (error) throw new Error(error.message);
-  for (const r of data ?? []) {
-    const d = String(r.description ?? "").trim();
-    const had = descriptions.get(r.product_id);
-    if (!had) descriptions.set(r.product_id, { description: d, vendor: r.vendor ?? null });
-    else {
-      if (!had.description && d) had.description = d;
-      if (!had.vendor && r.vendor) had.vendor = r.vendor;
-    }
-  }
-}
-
-const todo = [];
-const flagged = [];
-const seoTodo = [];
-for (const p of products) {
-  if (todo.length >= LIMIT) break;
-  stats.checked++;
-  const extra = descriptions.get(p.id) ?? { description: "", vendor: null };
-  const from = originalLangOf(p.title, extra.description);
-  const to = from === "ar" ? "en" : "ar";
-  if (ONLY_LANG && to !== ONLY_LANG) {
-    stats.skippedLang++;
-    continue;
-  }
-  const tr = cleanProductTranslations(p.translations);
-  if (tr[to]?.title || tr[to]?.description) {
-    stats.skippedHas++;
-    // Translated earlier but without SEO: fill only the empty SEO fields, from the translation.
-    if (!tr[to].seo_title || !tr[to].seo_description) seoTodo.push({ p, to, tr });
-    continue;
-  }
-  if (!String(p.title ?? "").trim() && !extra.description) {
-    stats.skippedEmpty++;
-    continue;
-  }
-  const problems = sourceProblems([p.title, extra.description, p.seo_title, p.seo_description].filter(Boolean).join("\n"));
-  if (problems.length) {
-    flagged.push({ p, problems });
-    if (!INCLUDE_FLAGGED) continue;
-  }
-  todo.push({ p, from, to, tr, description: extra.description, vendor: extra.vendor });
-}
-stats.todo = todo.length;
-stats.flagged = flagged.length;
-stats.seoTodo = seoTodo.length;
-
-if (flagged.length) {
-  console.log(`Source problems: ${flagged.length} product(s)` +
+if (p.flagged.length) {
+  console.log(`Source problems: ${p.flagged.length} product(s)` +
     (INCLUDE_FLAGGED ? " (translated anyway: --include-flagged)" : " - skipped; fix the text, or pass --include-flagged") + "\n");
-  for (const { p, problems } of flagged) console.log(`  flag   ${short(p.handle, 40).padEnd(40)}  ${problems.join("; ")}`);
+  for (const f of p.flagged) console.log(`  flag   ${short(f.handle, 40).padEnd(40)}  ${f.problems.join("; ")}`);
   console.log("");
 }
 
-console.log(`Products: ${stats.checked} checked, ${todo.length} to translate` +
-  ` (already translated ${stats.skippedHas}, nothing to translate ${stats.skippedEmpty}` +
-  (flagged.length && !INCLUDE_FLAGGED ? `, source problems ${flagged.length}` : "") +
-  (ONLY_LANG ? `, other language ${stats.skippedLang}` : "") + ")" +
-  (seoTodo.length ? `; ${seoTodo.length} earlier translation(s) missing SEO` : "") + "\n");
+console.log(`Products: ${p.checked} checked, ${todo.length} to translate` +
+  ` (already translated ${p.translated}, nothing to translate ${p.empty}` +
+  (p.flagged.length && !INCLUDE_FLAGGED ? `, source problems ${p.flagged.length}` : "") +
+  (ONLY_LANG ? `, other language ${p.otherLang}` : "") + ")" +
+  (p.seoMissing.length ? `; ${p.seoMissing.length} earlier translation(s) missing SEO` : "") + "\n");
 
-// ---- SEO for translations made before it was written (no AI) -----------------
-for (const { p, to, tr } of seoTodo) {
-  const t = tr[to];
-  const seo = fillSeo({ title: t.title ?? "", description: t.description ?? "", seoTitle: t.seo_title ?? "", seoDescription: t.seo_description ?? "" });
-  const label = `seo ${to}  ${short(p.handle, 40).padEnd(40)}`;
-  if (DRY) {
-    console.log(`  would  ${label}  ${short(seo.seoTitle)}`);
-    continue;
+// SEO for translations made before it was written (no AI).
+if (p.seoMissing.length) {
+  if (DRY) for (const s of p.seoMissing) console.log(`  would  seo ${s.to}  ${short(s.handle, 40).padEnd(40)}  ${short(s.name)}`);
+  else for (const r of await fillMissingSeo(sb, p.seoMissing)) {
+    if (r.status === "ok") stats.seoDone++;
+    else if (r.status === "failed") stats.failed++;
+    console.log(`  ${r.status === "ok" ? "ok    " : r.status === "failed" ? "FAIL  " : "skip  "} seo ${r.to}  ${short(r.handle, 40).padEnd(40)}  ${short(r.title ?? r.reason)}`);
   }
-  const { data: now } = await sb.from("products").select("translations").eq("id", p.id).maybeSingle();
-  const current = cleanProductTranslations(now?.translations ?? p.translations);
-  const cur = current[to];
-  if (!cur || (cur.seo_title && cur.seo_description)) continue;
-  // Only the empty fields: an SEO title someone typed stays.
-  const next = { ...current, [to]: { ...cur, seo_title: cur.seo_title || seo.seoTitle, seo_description: cur.seo_description || seo.seoDescription } };
-  const { error } = await sb.from("products").update({ translations: cleanProductTranslations(next) }).eq("id", p.id);
-  if (error) {
-    stats.failed++;
-    console.log(`  FAIL   ${label}  (${error.message})`);
-    continue;
-  }
-  stats.seoDone++;
-  console.log(`  ok     ${label}  ${short(seo.seoTitle)}`);
+  console.log("");
 }
-if (seoTodo.length) console.log("");
 
-await inBatches(todo, async ({ p, from, to, tr, description, vendor }) => {
-  const label = `${from}→${to}  ${short(p.handle, 40).padEnd(40)}  ${short(p.title)}`;
+await inBatches(todo, async (it) => {
   if (DRY) {
-    console.log(`  would  ${label}  (${description.length} chars of description)${flagged.some((f) => f.p.id === p.id) ? "  [flagged]" : ""}`);
+    console.log(`  would  ${it.from}→${it.to}  ${short(it.handle, 40).padEnd(40)}  ${short(it.name)}${it.problems.length ? "  [flagged]" : ""}`);
     return;
   }
-  const out = await translateProductCopy({
-    from,
-    to,
-    title: p.title ?? "",
-    description,
-    seoTitle: p.seo_title ?? "",
-    seoDescription: p.seo_description ?? "",
-    vendor,
-  });
-  if (!out || (!out.title && !out.description)) {
-    stats.failed++;
-    console.log(`  FAIL   ${label}  (no answer from the AI)`);
-    return;
-  }
-  // Re-read just before writing, so text typed in the editor meanwhile wins.
-  const { data: now } = await sb.from("products").select("translations").eq("id", p.id).maybeSingle();
-  const current = cleanProductTranslations(now?.translations ?? tr);
-  if (current[to]?.title || current[to]?.description) {
-    stats.skippedHas++;
-    console.log(`  skip   ${label}  (translated meanwhile)`);
-    return;
-  }
-  const next = {
-    ...current,
-    [to]: {
-      title: out.title,
-      description: out.description,
-      seo_title: out.seoTitle,
-      seo_description: out.seoDescription,
-    },
-  };
-  const { error } = await sb.from("products").update({ translations: cleanProductTranslations(next) }).eq("id", p.id);
-  if (error) {
-    stats.failed++;
-    console.log(`  FAIL   ${label}  (${error.message})`);
-    return;
-  }
-  stats.done++;
-  console.log(`  ok     ${label}  →  ${short(out.title)}`);
+  report(await translateProduct(sb, it.id, translateProductCopy, { includeFlagged: INCLUDE_FLAGGED }), stats);
 });
 
 // ---- collections -------------------------------------------------------------
-const cstats = { checked: 0, todo: 0, done: 0, failed: 0 };
+const cstats = { done: 0, failed: 0 };
+let ctodo = [];
 if (COLLECTIONS && !HANDLE) {
-  const collections = await allRows(() =>
-    sb.from("collections").select("id,handle,title,description,translations").order("sort_order"),
-  );
-  const ctodo = [];
-  for (const c of collections) {
-    cstats.checked++;
-    const from = originalLangOf(c.title, c.description);
-    const to = from === "ar" ? "en" : "ar";
-    if (ONLY_LANG && to !== ONLY_LANG) continue;
-    const tr = cleanCollectionTranslations(c.translations);
-    if (tr[to]?.title || tr[to]?.description || !String(c.title ?? "").trim()) continue;
-    ctodo.push({ c, from, to });
+  const c = await plan(planCollections, opts);
+  ctodo = c.todo;
+  if (c.flagged.length) {
+    console.log(`\nCollections with source problems: ${c.flagged.length}` + (INCLUDE_FLAGGED ? " (translated anyway)" : " - skipped"));
+    for (const f of c.flagged) console.log(`  flag   ${short(f.handle, 40).padEnd(40)}  ${f.problems.join("; ")}`);
   }
-  cstats.todo = ctodo.length;
-  console.log(`\nCollections: ${cstats.checked} checked, ${ctodo.length} to translate\n`);
-  await inBatches(ctodo, async ({ c, from, to }) => {
-    const label = `${from}→${to}  ${short(c.handle, 40).padEnd(40)}  ${short(c.title)}`;
+  console.log(`\nCollections: ${c.checked} checked, ${ctodo.length} to translate\n`);
+  await inBatches(ctodo, async (it) => {
     if (DRY) {
-      console.log(`  would  ${label}`);
+      console.log(`  would  ${it.from}→${it.to}  ${short(it.handle, 40).padEnd(40)}  ${short(it.name)}`);
       return;
     }
-    const out = await translateProductCopy({ from, to, title: c.title ?? "", description: c.description ?? "", fillSeo: false });
-    if (!out || !out.title) {
-      cstats.failed++;
-      console.log(`  FAIL   ${label}  (no answer from the AI)`);
-      return;
-    }
-    const { data: now } = await sb.from("collections").select("translations").eq("id", c.id).maybeSingle();
-    const current = cleanCollectionTranslations(now?.translations);
-    if (current[to]?.title || current[to]?.description) return;
-    const next = { ...current, [to]: { title: out.title, description: out.description } };
-    const { error } = await sb.from("collections").update({ translations: cleanCollectionTranslations(next) }).eq("id", c.id);
-    if (error) {
-      cstats.failed++;
-      console.log(`  FAIL   ${label}  (${error.message})`);
-      return;
-    }
-    cstats.done++;
-    console.log(`  ok     ${label}  →  ${short(out.title)}`);
+    report(await translateCollection(sb, it.id, translateProductCopy, { includeFlagged: INCLUDE_FLAGGED }), cstats);
   });
 }
 
 // ---- summary -----------------------------------------------------------------
 console.log("");
 if (DRY) {
-  console.log(`Dry run: ${stats.todo} product(s)${COLLECTIONS ? ` and ${cstats.todo} collection(s)` : ""} would be translated` +
-    (stats.seoTodo ? `, ${stats.seoTodo} would get their missing SEO` : "") +
-    (stats.flagged ? `; ${stats.flagged} with source problems ${INCLUDE_FLAGGED ? "included" : "skipped"}` : "") + ". Nothing was written.");
+  console.log(`Dry run: ${todo.length} product(s)${COLLECTIONS ? ` and ${ctodo.length} collection(s)` : ""} would be translated` +
+    (p.seoMissing.length ? `, ${p.seoMissing.length} would get their missing SEO` : "") +
+    (p.flagged.length ? `; ${p.flagged.length} with source problems ${INCLUDE_FLAGGED ? "included" : "skipped"}` : "") + ". Nothing was written.");
 } else {
   console.log(`Products: ${stats.done} translated, ${stats.seoDone} SEO filled, ${stats.failed} failed` +
-    (stats.flagged && !INCLUDE_FLAGGED ? `, ${stats.flagged} skipped for source problems` : "") + "." +
+    (p.flagged.length && !INCLUDE_FLAGGED ? `, ${p.flagged.length} skipped for source problems` : "") + "." +
     (COLLECTIONS ? `  Collections: ${cstats.done} translated, ${cstats.failed} failed.` : ""));
   console.log("The shop picks these up within two minutes (the catalogue cache).");
 }
