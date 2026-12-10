@@ -79,7 +79,7 @@ const compile = (rel) =>
       .replace(/from\s+"@\/lib\/([a-z0-9-]+)"/g, (_m, n) => `from "./${n}.mjs"`),
     { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
   ).outputText;
-for (const n of ["ai-types", "ai", "ai-content", "content-translations"])
+for (const n of ["ai-types", "ai", "ai-copy-rules", "ai-content", "content-translations"])
   fs.writeFileSync(path.join(tmp, `${n}.mjs`), compile(`src/lib/${n}.ts`));
 fs.writeFileSync(
   path.join(tmp, "supabase-server.mjs"),
