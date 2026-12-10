@@ -72,6 +72,60 @@ async function allRows<T>(build: () => { range: (a: number, b: number) => Promis
   }
 }
 
+// ---- writing to a products row without rewriting its variants ----------------
+// Until 0089, ANY update of a products row - translations included - made the
+// products_sync_columns trigger (0073) copy title, description, vendor, type,
+// status and tags onto every variant. Where the product row was empty or older
+// than its variants, saving a translation erased or rewound the description
+// the shop shows. 0089 scopes the trigger to real changes of those columns and
+// adds products_sync_is_scoped(); until it answers, a products row is written
+// only when the copy would change nothing.
+
+/** Refused when 0089 is missing and the write would rewrite this product's variants. */
+export const VARIANTS_DIFFER = "variants_differ";
+
+const scoped = new WeakMap<object, { yes: boolean; at: number }>();
+/** Is 0089 applied? Per client: remembered once true, asked again at most once a minute while false. */
+async function syncIsScoped(sb: SupabaseClient): Promise<boolean> {
+  const seen = scoped.get(sb);
+  if (seen && (seen.yes || Date.now() - seen.at < 60_000)) return seen.yes;
+  let yes = false;
+  try {
+    const { data, error } = await sb.rpc("products_sync_is_scoped");
+    yes = !error && data === true;
+  } catch {
+    yes = false;
+  }
+  scoped.set(sb, { yes, at: Date.now() });
+  return yes;
+}
+
+const SYNCED: [product: string, variant: string][] = [
+  ["title", "product_name"],
+  ["description", "description"],
+  ["vendor", "vendor"],
+  ["product_type", "product_type"],
+  ["status", "status"],
+  ["tags", "tags"],
+];
+/** Postgres `is distinct from` for these columns: null equals only null; tags compared as JSON. */
+const same = (a: unknown, b: unknown) => (a == null || b == null ? a == null && b == null : JSON.stringify(a) === JSON.stringify(b));
+
+/**
+ * May this product's row be updated without touching its variants? True when
+ * 0089 is applied, or when every variant already matches the product row on
+ * the columns the old trigger copies.
+ */
+export async function productRowWriteIsSafe(sb: SupabaseClient, productId: string): Promise<boolean> {
+  if (await syncIsScoped(sb)) return true;
+  const [{ data: p, error: pe }, { data: vs, error: ve }] = await Promise.all([
+    sb.from("products").select(SYNCED.map((c) => c[0]).join(",")).eq("id", productId).maybeSingle<Record<string, unknown>>(),
+    sb.from("inventory_items").select(SYNCED.map((c) => c[1]).join(",")).eq("product_id", productId),
+  ]);
+  if (pe || ve || !p) return false;
+  return ((vs ?? []) as unknown as Record<string, unknown>[]).every((v) => SYNCED.every(([pc, vc]) => same(p[pc], v[vc])));
+}
+
 /** Thrown when 0088 is not applied, so callers can say so plainly. */
 export const MIGRATION_MISSING = "migration_missing";
 const missingColumn = (e: unknown) => /translations/i.test(e instanceof Error ? e.message : String(e));
@@ -173,6 +227,8 @@ export async function translateProduct(
   if (!str(p.title).trim() && !s.description) return { ...base, status: "skipped", reason: "nothing_to_translate" };
   const problems = productProblems(p, s);
   if (problems.length && !opts.includeFlagged) return { ...base, status: "skipped", reason: problems.join("; ") };
+  // Before the AI call, so a product that cannot be saved costs nothing.
+  if (!(await productRowWriteIsSafe(sb, id))) return { ...base, status: "skipped", reason: VARIANTS_DIFFER };
 
   const out = await translate({
     from,
@@ -190,6 +246,8 @@ export async function translateProduct(
   const { data: now } = await sb.from("products").select("translations").eq("id", id).maybeSingle<{ translations: unknown }>();
   const current = cleanProductTranslations(now?.translations ?? p.translations);
   if (current[to]?.title || current[to]?.description) return { ...base, status: "skipped", reason: "translated_meanwhile" };
+  // Again: the variants may have been edited while the AI worked.
+  if (!(await productRowWriteIsSafe(sb, id))) return { ...base, status: "skipped", reason: VARIANTS_DIFFER };
   const next = {
     ...current,
     [to]: { title: out.title, description: out.description, seo_title: out.seoTitle, seo_description: out.seoDescription },
@@ -216,6 +274,10 @@ export async function fillMissingSeo(sb: SupabaseClient, items: PlanItem[], limi
     const cur = current[it.to];
     if (!cur || (cur.seo_title && cur.seo_description)) {
       results.push({ ...base, status: "skipped", reason: "nothing_missing" });
+      continue;
+    }
+    if (!(await productRowWriteIsSafe(sb, it.id))) {
+      results.push({ ...base, status: "skipped", reason: VARIANTS_DIFFER });
       continue;
     }
     const seo = fillSeo({ title: cur.title ?? "", description: cur.description ?? "", seoTitle: cur.seo_title ?? "", seoDescription: cur.seo_description ?? "" });

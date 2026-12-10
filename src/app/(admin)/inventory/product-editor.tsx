@@ -1167,6 +1167,10 @@ export function ProductEditor({
                 ? ar
                   ? "اسم المنتج مطلوب"
                   : "Product name is required"
+                : err === "variants_differ"
+                  ? ar
+                    ? "حُفظ المنتج، لكن لم تُحفظ الترجمة: تنويعات هذا المنتج تختلف عن بياناته، وحفظ الترجمة كان سيستبدل وصفها. يحتاج تطبيق migration 0089 على الخادم."
+                    : "The product was saved, but not its translation: its variants differ from the product, and saving the translation would have replaced their description. Migration 0089 needs applying on the server."
                 : err === "name_has_no_letters"
                   ? ar
                     ? "الاسم لا يحتوي على حروف أو أرقام يمكن استخدامها في العنوان"
