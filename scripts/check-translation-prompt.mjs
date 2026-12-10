@@ -138,8 +138,11 @@ for (const [src, want] of problems) {
 // ---- 9. the shared backfill (src/lib/translation-backfill.ts) ---------------------
 // The script and the dashboard page both run it, so it is tested by what it
 // does, against an in-memory database.
-const db = (tables) => {
+const db = (tables, { scoped = true } = {}) => {
   const writes = [];
+  // products_sync_is_scoped() (0089): answers true when applied, an error when not.
+  const rpc = async (fn) =>
+    fn === "products_sync_is_scoped" && scoped ? { data: true, error: null } : { data: null, error: { message: "function not found" } };
   const from = (name) => {
     const filters = [];
     let patch = null;
@@ -162,7 +165,7 @@ const db = (tables) => {
     };
     return q;
   };
-  return { from, writes };
+  return { from, rpc, writes };
 };
 const P = (id, title, extra = {}) => ({ id, handle: `h-${id.slice(0, 4)}`, title, seo_title: "", seo_description: "", translations: {}, ...extra });
 const ID = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
@@ -255,6 +258,33 @@ const fakeTranslate = (calls, onCall) => async (input) => {
   const r2 = await B.translateCollection(sb, ID(6), fakeTranslate(calls));
   ok("collections: an existing translation is never overwritten", r2.status === "skipped" && t.collections[1].translations.ar.title === "أحذية");
 }
+
+{
+  // Before 0089, a products update rewrote the variants from the product row.
+  const t = store();
+  t.products[0].description = null;
+  t.inventory_items[0] = { ...t.inventory_items[0], product_name: "Black Tote Bag", status: null, tags: null, product_type: null };
+  const calls = [];
+  const sb = db(t, { scoped: false });
+  const r = await B.translateProduct(sb, ID(1), fakeTranslate(calls));
+  ok("0089 missing + variants differ from the product row: skipped, no AI call, nothing written",
+     r.status === "skipped" && r.reason === B.VARIANTS_DIFFER && !calls.length && sb.writes.length === 0, JSON.stringify(r));
+  ok("productRowWriteIsSafe: false there", (await B.productRowWriteIsSafe(sb, ID(1))) === false);
+  // The same product once its row matches its variant: safe even without 0089.
+  Object.assign(t.products[0], { description: t.inventory_items[0].description, vendor: "Brand", product_type: null, status: null, tags: null });
+  ok("productRowWriteIsSafe: true when every variant matches the product row", (await B.productRowWriteIsSafe(db(t, { scoped: false }), ID(1))) === true);
+  ok("productRowWriteIsSafe: true whenever 0089 is applied", (await B.productRowWriteIsSafe(db(store()), ID(1))) === true);
+  const seoT = store();
+  seoT.inventory_items.push({ product_id: ID(2), description: "Silk scarf, hand-rolled edges", vendor: null });
+  const seoDb = db(seoT, { scoped: false });
+  const seoRes = await B.fillMissingSeo(seoDb, (await B.planProducts(seoDb)).seoMissing);
+  ok("fillMissingSeo: also refuses when the write would rewrite variants", seoRes[0]?.status === "skipped" && seoRes[0]?.reason === B.VARIANTS_DIFFER && seoDb.writes.length === 0);
+}
+const seoActions = fs.readFileSync(path.join(ROOT, "src/app/(admin)/inventory/seo-actions.ts"), "utf8");
+ok("the editor's language tabs use the same guard", /productRowWriteIsSafe\(getServerSupabase\(\), pid\)/.test(seoActions));
+const m0089 = fs.readFileSync(path.join(ROOT, "supabase/migrations/0089_products_sync_on_change.sql"), "utf8");
+ok("0089 scopes the trigger to the six copied columns", /after update of title, description, vendor, product_type, status, tags on public\.products/.test(m0089));
+ok("0089 adds the function the guard asks", /function public\.products_sync_is_scoped\(\)/.test(m0089));
 
 // The script and the page run this module rather than copies of it.
 const backfill = fs.readFileSync(path.join(ROOT, "scripts/translate-products.mjs"), "utf8");

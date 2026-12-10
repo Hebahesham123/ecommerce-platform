@@ -41,6 +41,10 @@ function reasonText(r: string | undefined, ar: boolean): string {
     nothing_to_translate: ["لا يوجد نص للترجمة", "nothing to translate"],
     not_found: ["غير موجود", "not found"],
     nothing_missing: ["لا ينقصه شيء", "nothing missing"],
+    variants_differ: [
+      "لم يُحفظ: تنويعاته تختلف عن بيانات المنتج، والحفظ كان سيستبدل وصفها. يحتاج migration 0089.",
+      "Not saved: its variants differ from the product, and saving would replace their description. Needs migration 0089.",
+    ],
   };
   if (!r) return "";
   return m[r] ? m[r][ar ? 0 : 1] : r;
