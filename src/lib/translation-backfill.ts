@@ -45,6 +45,8 @@ export type Plan = {
   flagged: PlanItem[];
   /** Translated earlier, but seo_title or seo_description is empty. */
   seoMissing: PlanItem[];
+  /** Products only: no description in the product row or any variant. */
+  noDescription: PlanItem[];
 };
 
 export type ItemResult = {
@@ -131,7 +133,15 @@ export const MIGRATION_MISSING = "migration_missing";
 const missingColumn = (e: unknown) => /translations/i.test(e instanceof Error ? e.message : String(e));
 
 // ---- products ----------------------------------------------------------------
-type ProductRow = { id: string; handle: string | null; title: string | null; seo_title: string | null; seo_description: string | null; translations: unknown };
+type ProductRow = {
+  id: string;
+  handle: string | null;
+  title: string | null;
+  description: string | null;
+  seo_title: string | null;
+  seo_description: string | null;
+  translations: unknown;
+};
 type Source = { description: string; vendor: string | null };
 
 /** The original description lives on the variants: the first one that has one. */
@@ -153,7 +163,13 @@ async function productSources(sb: SupabaseClient, ids: string[]): Promise<Map<st
   return out;
 }
 
-const PRODUCT_COLS = "id,handle,title,seo_title,seo_description,translations";
+/** The variants' description, else the product row's own (products.description, 0073). */
+function withRowDescription(s: Source | undefined, p: ProductRow): Source {
+  const v = s ?? { description: "", vendor: null };
+  return v.description ? v : { ...v, description: str(p.description).trim() };
+}
+
+const PRODUCT_COLS = "id,handle,title,description,seo_title,seo_description,translations";
 
 function productProblems(p: ProductRow, s: Source): string[] {
   return sourceProblems([p.title, s.description, p.seo_title, p.seo_description].filter(Boolean).join("\n"));
@@ -173,13 +189,14 @@ export async function planProducts(sb: SupabaseClient, opts: PlanOptions = {}): 
     throw e;
   }
   const sources = await productSources(sb, products.map((p) => p.id));
-  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [] };
+  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [], noDescription: [] };
   for (const p of products) {
     plan.checked++;
-    const s = sources.get(p.id) ?? { description: "", vendor: null };
+    const s = withRowDescription(sources.get(p.id), p);
     const from = originalLangOf(p.title ?? "", s.description) as Lang;
     const to: Lang = from === "ar" ? "en" : "ar";
     const item: PlanItem = { id: p.id, handle: str(p.handle), name: str(p.title).trim() || str(p.handle), from, to, problems: [] };
+    if (!s.description && !str(p.description).trim() && str(p.title).trim()) plan.noDescription.push(item);
     if (opts.onlyLang && to !== opts.onlyLang) {
       plan.otherLang++;
       continue;
@@ -218,7 +235,7 @@ export async function translateProduct(
   const { data: p, error } = await sb.from("products").select(PRODUCT_COLS).eq("id", id).maybeSingle<ProductRow>();
   if (error) return { id, handle: "", name: "", to: "ar", status: "failed", reason: missingColumn(error.message) ? MIGRATION_MISSING : error.message };
   if (!p) return { id, handle: "", name: "", to: "ar", status: "skipped", reason: "not_found" };
-  const s = (await productSources(sb, [id])).get(id) ?? { description: "", vendor: null };
+  const s = withRowDescription((await productSources(sb, [id])).get(id), p);
   const from = originalLangOf(p.title ?? "", s.description) as Lang;
   const to: Lang = from === "ar" ? "en" : "ar";
   const base = { id, handle: str(p.handle), name: str(p.title).trim() || str(p.handle), to };
@@ -301,7 +318,7 @@ export async function planCollections(sb: SupabaseClient, opts: PlanOptions = {}
     if (missingColumn(e)) throw new Error(MIGRATION_MISSING);
     throw e;
   }
-  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [] };
+  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [], noDescription: [] };
   for (const c of rows) {
     plan.checked++;
     const from = originalLangOf(c.title ?? "", c.description ?? "") as Lang;
