@@ -118,6 +118,14 @@ export type ProductCopyInput = {
   /** "both" = an Arabic set and an English set, written in one call, returned apart. */
   lang: "ar" | "en" | "both";
   storeName?: string;
+  /** Per AI call (default 90 s for "both", the provider's default otherwise). */
+  timeoutMs?: number;
+  /**
+   * Ask again without the photos when the call with them fails (default true).
+   * Products → Translations turns it off so one request makes at most two
+   * calls (the claim-guard retry) and stays inside the proxy's timeout.
+   */
+  imageFallback?: boolean;
 };
 
 export type ProductCopy = { description: string; seoTitle: string; seoDescription: string };
@@ -195,12 +203,12 @@ export async function generateProductCopy(input: ProductCopyInput): Promise<Prod
       // Two languages of copy, and Arabic costs more tokens per word.
       maxTokens: both ? 3600 : 1800,
       images,
-      timeoutMs: both ? 90_000 : undefined,
+      timeoutMs: input.timeoutMs ?? (both ? 90_000 : undefined),
     });
 
   let images = input.images?.length ? input.images : [];
   let out = images.length ? await ask(images) : null;
-  if (!out) {
+  if (!out && (input.imageFallback !== false || !images.length)) {
     images = [];
     out = await ask([]);
   }
