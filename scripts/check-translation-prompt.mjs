@@ -14,7 +14,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = path.join(ROOT, "node_modules", ".cache", "check-translation-prompt");
 fs.mkdirSync(tmp, { recursive: true });
 // The pure modules, compiled next door; "@/lib/x" imports point at each other.
-for (const n of ["ai-copy-rules", "content-translations", "translation-backfill"]) {
+for (const n of ["ai-copy-rules", "content-translations", "translation-backfill", "source-fix"]) {
   fs.writeFileSync(
     path.join(tmp, `${n}.mjs`),
     ts.transpileModule(
@@ -25,6 +25,7 @@ for (const n of ["ai-copy-rules", "content-translations", "translation-backfill"
 }
 const R = await import(pathToFileURL(path.join(tmp, "ai-copy-rules.mjs")).href);
 const B = await import(pathToFileURL(path.join(tmp, "translation-backfill.mjs")).href);
+const F = await import(pathToFileURL(path.join(tmp, "source-fix.mjs")).href);
 
 // Both prompts must go through copyRulesFor, or the rules below never reach the model.
 const content = fs.readFileSync(path.join(ROOT, "src/lib/ai-content.ts"), "utf8");
@@ -138,8 +139,11 @@ for (const [src, want] of problems) {
 // ---- 9. the shared backfill (src/lib/translation-backfill.ts) ---------------------
 // The script and the dashboard page both run it, so it is tested by what it
 // does, against an in-memory database.
-const db = (tables) => {
+const db = (tables, { scoped = true } = {}) => {
   const writes = [];
+  // products_sync_is_scoped() (0089): answers true when applied, an error when not.
+  const rpc = async (fn) =>
+    fn === "products_sync_is_scoped" && scoped ? { data: true, error: null } : { data: null, error: { message: "function not found" } };
   const from = (name) => {
     const filters = [];
     let patch = null;
@@ -162,7 +166,7 @@ const db = (tables) => {
     };
     return q;
   };
-  return { from, writes };
+  return { from, rpc, writes };
 };
 const P = (id, title, extra = {}) => ({ id, handle: `h-${id.slice(0, 4)}`, title, seo_title: "", seo_description: "", translations: {}, ...extra });
 const ID = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
@@ -256,6 +260,33 @@ const fakeTranslate = (calls, onCall) => async (input) => {
   ok("collections: an existing translation is never overwritten", r2.status === "skipped" && t.collections[1].translations.ar.title === "أحذية");
 }
 
+{
+  // Before 0089, a products update rewrote the variants from the product row.
+  const t = store();
+  t.products[0].description = null;
+  t.inventory_items[0] = { ...t.inventory_items[0], product_name: "Black Tote Bag", status: null, tags: null, product_type: null };
+  const calls = [];
+  const sb = db(t, { scoped: false });
+  const r = await B.translateProduct(sb, ID(1), fakeTranslate(calls));
+  ok("0089 missing + variants differ from the product row: skipped, no AI call, nothing written",
+     r.status === "skipped" && r.reason === B.VARIANTS_DIFFER && !calls.length && sb.writes.length === 0, JSON.stringify(r));
+  ok("productRowWriteIsSafe: false there", (await B.productRowWriteIsSafe(sb, ID(1))) === false);
+  // The same product once its row matches its variant: safe even without 0089.
+  Object.assign(t.products[0], { description: t.inventory_items[0].description, vendor: "Brand", product_type: null, status: null, tags: null });
+  ok("productRowWriteIsSafe: true when every variant matches the product row", (await B.productRowWriteIsSafe(db(t, { scoped: false }), ID(1))) === true);
+  ok("productRowWriteIsSafe: true whenever 0089 is applied", (await B.productRowWriteIsSafe(db(store()), ID(1))) === true);
+  const seoT = store();
+  seoT.inventory_items.push({ product_id: ID(2), description: "Silk scarf, hand-rolled edges", vendor: null });
+  const seoDb = db(seoT, { scoped: false });
+  const seoRes = await B.fillMissingSeo(seoDb, (await B.planProducts(seoDb)).seoMissing);
+  ok("fillMissingSeo: also refuses when the write would rewrite variants", seoRes[0]?.status === "skipped" && seoRes[0]?.reason === B.VARIANTS_DIFFER && seoDb.writes.length === 0);
+}
+const seoActions = fs.readFileSync(path.join(ROOT, "src/app/(admin)/inventory/seo-actions.ts"), "utf8");
+ok("the editor's language tabs use the same guard", /productRowWriteIsSafe\(getServerSupabase\(\), pid\)/.test(seoActions));
+const m0089 = fs.readFileSync(path.join(ROOT, "supabase/migrations/0089_products_sync_on_change.sql"), "utf8");
+ok("0089 scopes the trigger to the six copied columns", /after update of title, description, vendor, product_type, status, tags on public\.products/.test(m0089));
+ok("0089 adds the function the guard asks", /function public\.products_sync_is_scoped\(\)/.test(m0089));
+
 // The script and the page run this module rather than copies of it.
 const backfill = fs.readFileSync(path.join(ROOT, "scripts/translate-products.mjs"), "utf8");
 const actions = fs.readFileSync(path.join(ROOT, "src/app/(admin)/products/translations/actions.ts"), "utf8");
@@ -265,7 +296,51 @@ ok("the page's actions run the shared module", /from "@\/lib\/translation-backfi
 ok("each page request translates one item", /export async function translateOne\(kind: "products" \| "collections", id: string/.test(actions));
 ok("the page's AI timeout keeps two calls under the proxy's 120 s", (() => { const m = actions.match(/AI_TIMEOUT_MS = ([\d_]+)/); return m && 2 * Number(m[1].replace(/_/g, "")) < 120_000; })());
 const exported = [...actions.matchAll(/export async function (\w+)\([^)]*\)[^\n]*\{\s*\n\s*(.*)/g)];
-ok("every page action starts with requireAdmin()", exported.length === 4 && exported.every((m) => /^await requireAdmin\(\);/.test(m[2])), exported.map((m) => m[1]).join());
+ok("every page action starts with requireAdmin()", exported.length === 6 && exported.every((m) => /^await requireAdmin\(\);/.test(m[2])), exported.map((m) => m[1]).join());
+
+// ---- 10. bulk fixes for source problems (src/lib/source-fix.ts) --------------------
+{
+  const k = (s) => F.bracketKey(s.slice(1, -1));
+  ok("spacing variations are one group", new Set([k("[Halter neck / Cross-back ]"), k("[Halter neck/Cross-back]"), k("[ halter  neck /  Cross-back]")]).size === 1);
+  ok("different texts are different groups", k("[Black,White]") !== k("[Brown , Sky Blue]"));
+  for (const [inner, want] of [["Black,White", "Black, White"], ["Brown , Sky Blue", "Brown, Sky Blue"], ["95% Cotton, 5%Elastane", "95% Cotton, 5%Elastane"], ["Halter neck / Cross-back ", "Halter neck / Cross-back"]])
+    ok(`unbracket("[${inner}]") = "${want}"`, F.unbracket(inner) === want, F.unbracket(inner));
+
+  const halter = F.bracketKey("Halter neck / Cross-back ");
+  const desc = "Bikini set.\n\nStyle: [Halter neck / Cross-back ]\n•  Padded   cups\n[Insert your store's return policy for Egypt]";
+  const u = F.fixText(desc, halter, "unbracket");
+  ok("unbracket: the line loses its brackets", u.includes("Style: Halter neck / Cross-back"), u);
+  ok("unbracket: other lines are byte for byte the same", u.includes("•  Padded   cups") && u.includes("[Insert your store's return policy for Egypt]"));
+  const d = F.fixText(desc, halter, "delete_line");
+  ok("delete_line: only the line with the bracket goes", d === "Bikini set.\n\n•  Padded   cups\n[Insert your store's return policy for Egypt]", JSON.stringify(d));
+  const r = F.fixText(desc, halter, "replace", "Halter neck");
+  ok("replace: the bracket becomes the typed text", r.includes("Style: Halter neck\n"), JSON.stringify(r));
+  ok("a text without the group is returned unchanged", F.fixText("Plain [Other]", halter, "delete_line") === "Plain [Other]");
+  ok("CRLF text keeps CRLF", F.fixText("a\r\n[Halter neck/Cross-back]\r\nb", halter, "delete_line") === "a\r\nb");
+  const policy = F.bracketKey("Insert your store's return policy for Egypt");
+  const html = "<p>Soft fabric.</p><p>[Insert your store's return policy for Egypt]</p><ul><li>Gold zip</li></ul>";
+  const h = F.fixText(html, policy, "delete_line");
+  ok("delete_line in one-line HTML removes only that element", h === "<p>Soft fabric.</p><ul><li>Gold zip</li></ul>", h);
+  const li = F.fixText("<ul><li>Gold zip</li><li>Colour: [Black,White]</li></ul>", F.bracketKey("Black,White"), "delete_line");
+  ok("delete_line in HTML: a list item", li === "<ul><li>Gold zip</li></ul>", li);
+  const t = F.fixText("Bikini [Halter neck / Cross-back ]", halter, "delete_line", "", true);
+  ok("a title is never deleted, only the bracket", t === "Bikini", t);
+  ok("handleOf matches the database's handleize", F.handleOf(" Bikini [Halter neck / Cross-back ] ") === "bikini-halter-neck-cross-back" && F.handleOf("Bikini Halter neck / Cross-back") === "bikini-halter-neck-cross-back");
+}
+{
+  const plan = await B.planProducts(db(store()));
+  ok("noDescription: products with no description anywhere, with a name", plan.noDescription.map((x) => x.id).sort().join() === [ID(2), ID(3)].sort().join(), plan.noDescription.map((x) => x.name).join());
+  const t = store();
+  t.products[1].description = "Row description";
+  const p2 = await B.planProducts(db(t));
+  ok("noDescription: a product row description counts as a description", !p2.noDescription.some((x) => x.id === ID(2)));
+}
+const fixActions = fs.readFileSync(path.join(ROOT, "src/app/(admin)/products/translations/fix-actions.ts"), "utf8");
+const fexported = [...fixActions.matchAll(/export async function (\w+)\([^)]*\)[^\n]*\{\s*\n\s*(.*)/g)];
+ok("every fix action starts with requireAdmin()", fexported.length === 5 && fexported.every((m) => /^await requireAdmin\(\);/.test(m[2])), fexported.map((m) => m[1]).join());
+ok("a fix is recorded before anything is written", fixActions.indexOf('.from("admin_audit")\n      .insert') < fixActions.indexOf("await writeTexts(c.id"));
+ok("a title change that would move the address is left out", /handleOf\(title\) !== str\(l\.row\.handle\)/.test(fixActions));
+ok("writes check the text is still what was read", /\.eq\("title", from\.title\)/.test(fixActions) && /q\.eq\("description", was\)/.test(fixActions));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

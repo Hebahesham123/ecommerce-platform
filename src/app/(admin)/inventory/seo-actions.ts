@@ -4,6 +4,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/admin-guard";
 import { invalidateCatalog } from "@/lib/storefront-data";
 import { cleanProductTranslations, type ProductTranslations } from "@/lib/content-translations";
+import { productRowWriteIsSafe, VARIANTS_DIFFER } from "@/lib/translation-backfill";
 
 /**
  * A product's search snippet: the title and description Google shows. They
@@ -96,6 +97,9 @@ export async function saveProductTranslations(
   try {
     const pid = await productIdOf(itemId);
     if (!pid) return { ok: false, error: "no_product_for_variant" };
+    // Before 0089 this update also copied the product row onto every variant
+    // (translation-backfill.ts explains); refused where that would change one.
+    if (!(await productRowWriteIsSafe(getServerSupabase(), pid))) return { ok: false, error: VARIANTS_DIFFER };
     const { error } = await getServerSupabase()
       .from("products")
       .update({ translations: cleanProductTranslations(translations) })
