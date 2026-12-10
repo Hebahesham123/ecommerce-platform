@@ -10,6 +10,13 @@ import {
   type MatchableProduct,
   type ProductSort,
 } from "@/lib/collections";
+import {
+  cleanCollectionTranslations,
+  cleanProductTranslations,
+  hasTranslations,
+  type CollectionTranslations,
+  type ProductTranslations,
+} from "@/lib/content-translations";
 
 /**
  * Turns the dashboard's inventory into the Shopify-shaped drops a Liquid theme
@@ -94,6 +101,13 @@ export type Catalog = {
   variantById: Map<string, { variant: VariantDrop; product: ProductDrop }>;
   /** Rows the storefront hides (draft/archived/unpriced) — useful for diagnostics. */
   hiddenCount: number;
+  /**
+   * Stored Arabic / English text (0088), by handle, for the products and
+   * collections that have any. Kept beside the drops rather than on them so
+   * it never rides along into product JSON; lib/catalog-locale.ts applies it.
+   */
+  productText?: Map<string, ProductTranslations>;
+  collectionText?: Map<string, CollectionTranslations>;
 };
 
 // ---- Helpers ----------------------------------------------------------------
@@ -441,6 +455,8 @@ export type CollectionDef = {
   productsSort: ProductSort;
   /** Product names, in the order the merchant arranged them (manual only). */
   productNames: string[];
+  /** Stored Arabic / English title and description (0088). */
+  translations?: CollectionTranslations;
 };
 
 /** A storefront product as the collection matcher reads it (prices in EGP). */
@@ -579,6 +595,14 @@ export function buildCatalog(
     groups.get(k)!.push(r);
   }
 
+  // Stored Arabic / English text (0088), read off the same products join.
+  const productText = new Map<string, ProductTranslations>();
+  const noteText = (group: Row[], handle: string) => {
+    const joined = (group.find((r) => r.products)?.products ?? null) as Record<string, unknown> | null;
+    const t = cleanProductTranslations(joined?.translations);
+    if (hasTranslations(t)) productText.set(handle, t);
+  };
+
   const products: ProductDrop[] = [];
   for (const group of groups.values()) {
     // products.handle is unique in the database and survives a rename, with
@@ -589,6 +613,7 @@ export function buildCatalog(
     const joined = group[0].products as { handle?: unknown } | null | undefined;
     const handle = str(joined?.handle) ?? handleize(group[0].product_name);
     products.push(buildProduct(group, handle, mount));
+    noteText(group, handle);
   }
 
   for (const p of products) p.sold_count = sold.get(String(p.title ?? "").trim().toLowerCase()) ?? 0;
@@ -654,10 +679,15 @@ export function buildCatalog(
     for (const group of draftGroups.values()) {
       const joined = group[0].products as { handle?: unknown } | null | undefined;
       const handle = str(joined?.handle) ?? handleize(group[0].product_name);
-      if (!productByHandle.has(handle)) productByHandle.set(handle, buildProduct(group, handle, mount));
+      if (!productByHandle.has(handle)) {
+        productByHandle.set(handle, buildProduct(group, handle, mount));
+        noteText(group, handle);
+      }
     }
   }
   const collectionByHandle = new Map(collections.map((c) => [c.handle, c]));
+  const collectionText = new Map<string, CollectionTranslations>();
+  for (const d of defs) if (d.handle && hasTranslations(d.translations)) collectionText.set(d.handle, d.translations!);
   const variantById = new Map<string, { variant: VariantDrop; product: ProductDrop }>();
   for (const p of products)
     for (const v of p.variants) variantById.set(v.id, { variant: v, product: p });
@@ -671,6 +701,8 @@ export function buildCatalog(
     collectionByHandle,
     variantById,
     hiddenCount: hidden,
+    productText,
+    collectionText,
   };
 }
 
@@ -710,6 +742,8 @@ async function loadCollectionDefs(): Promise<CollectionDef[]> {
         .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0))
         .map((m) => String(m.product_name ?? ""))
         .filter(Boolean),
+      // `*` brings it once 0088 is applied; before that it is simply absent.
+      translations: cleanCollectionTranslations(r.translations),
     }));
   } catch {
     return [];
@@ -838,11 +872,16 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     // `description` and `images` are ~60% of the payload between them and are
     // only read on a product's own page, where loadProductDetail fetches them.
     // Listings need the primary image_url, which stays.
-    const COLUMNS =
+    // products.translations is 0088. Until that is applied on a database the
+    // column does not exist and asking for it fails the whole query, which
+    // would empty the shop - so a refusal naming it is asked again without.
+    const columnsWith = (productCols: string) =>
       "id,product_name,variant_title,sku,barcode,category,vendor,product_type," +
       "tags,price,compare_at_price,status,tracked,image_url,created_at," +
-      "updated_at,product_id,products(handle,title,seo_title,seo_description)," +
+      `updated_at,product_id,products(${productCols}),` +
       "inventory_levels(on_hand,committed,incoming)";
+    const WITH_TEXT = columnsWith("handle,title,seo_title,seo_description,translations");
+    const WITHOUT_TEXT = columnsWith("handle,title,seo_title,seo_description");
 
     const { count } = await supabase
       .from("inventory_items")
@@ -851,21 +890,29 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     // Pages are independent, so fetch them together instead of walking the
     // catalog one blocking round trip at a time.
     const pages = Math.max(1, Math.ceil((count ?? 0) / PAGE));
-    const results = await Promise.all(
-      Array.from({ length: pages }, (_, i) =>
-        supabase
-          .from("inventory_items")
-          .select(COLUMNS)
-          .order("created_at", { ascending: true })
-          .range(i * PAGE, i * PAGE + PAGE - 1),
-      ),
-    );
-    const all: Row[] = [];
-    for (const { data, error } of results) {
-      if (error) throw new Error(error.message);
-      all.push(...((data ?? []) as unknown as Row[]));
+    const fetchAll = async (columns: string): Promise<Row[]> => {
+      const results = await Promise.all(
+        Array.from({ length: pages }, (_, i) =>
+          supabase
+            .from("inventory_items")
+            .select(columns)
+            .order("created_at", { ascending: true })
+            .range(i * PAGE, i * PAGE + PAGE - 1),
+        ),
+      );
+      const all: Row[] = [];
+      for (const { data, error } of results) {
+        if (error) throw new Error(error.message);
+        all.push(...((data ?? []) as unknown as Row[]));
+      }
+      return all;
+    };
+    try {
+      rows = await fetchAll(WITH_TEXT);
+    } catch (e) {
+      if (!/translations/i.test((e as Error).message)) throw e;
+      rows = await fetchAll(WITHOUT_TEXT);
     }
-    rows = all;
   } catch {
     // The storefront must still render (empty) if the catalog query fails.
     return buildCatalog([], shop, mount);

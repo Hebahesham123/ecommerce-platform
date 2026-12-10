@@ -7,9 +7,13 @@ import {
   generateSeoMeta,
   generateCopy,
   generateProductCopy,
+  translateProductCopy,
+  type BilingualProductCopy,
   type ContentKind,
+  type LocalizedProductCopy,
   type ProductCopy,
   type ProductCopyInput,
+  type TranslateCopyInput,
 } from "@/lib/ai-content";
 import { DEFAULT_AI, normalizeAi, type AiConfig, type AiProvider } from "@/lib/ai-types";
 import { requireAdmin } from "@/lib/admin-guard";
@@ -89,8 +93,13 @@ export async function saveAiSettings(cfg: AiConfig): Promise<AiActionResult> {
  * A product's description, SEO title and meta description in one go, from
  * everything the product form holds - name, brand, type, category, tags,
  * price, options and photos. The store's name comes from Settings.
+ *
+ * lang "both" answers { ar, en }, each language on its own (see
+ * generateProductCopy); "ar" / "en" answer one flat set, as before.
  */
-export async function aiProductCopy(input: Omit<ProductCopyInput, "storeName">): Promise<ProductCopy | null> {
+export async function aiProductCopy(
+  input: Omit<ProductCopyInput, "storeName">,
+): Promise<ProductCopy | BilingualProductCopy | null> {
   await requireAdmin();
   let storeName = "";
   try {
@@ -104,4 +113,10 @@ export async function aiProductCopy(input: Omit<ProductCopyInput, "storeName">):
     /* the copy is fine without the store's name */
   }
   return generateProductCopy({ ...input, storeName });
+}
+
+/** A product's copy from one language into the other. Null when AI is off / fails. */
+export async function aiTranslateProductCopy(input: TranslateCopyInput): Promise<LocalizedProductCopy | null> {
+  await requireAdmin();
+  return translateProductCopy(input);
 }

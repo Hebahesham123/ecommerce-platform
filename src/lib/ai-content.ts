@@ -106,12 +106,24 @@ export type ProductCopyInput = {
   options?: string[];
   /** Public https photo URLs; the model looks at them. */
   images?: string[];
-  /** "both" = Arabic then English in the description. */
+  /** "both" = an Arabic set and an English set, written in one call, returned apart. */
   lang: "ar" | "en" | "both";
   storeName?: string;
 };
 
 export type ProductCopy = { description: string; seoTitle: string; seoDescription: string };
+
+/** One language's copy, with the product name as shoppers in that language read it. */
+export type LocalizedProductCopy = ProductCopy & { title: string };
+
+/** What lang "both" returns: each language on its own, for the editor's two tabs. */
+export type BilingualProductCopy = { ar: LocalizedProductCopy; en: LocalizedProductCopy };
+
+/** How brand names are written in Arabic copy, in every prompt that writes Arabic. */
+const BRAND_RULE =
+  `In Arabic text, write brand names, product-line names and model names in Latin letters exactly as the brand writes them ` +
+  `(for example "عطر Chanel Coco Mademoiselle" or "حقيبة Michael Kors Jet Set"), never transliterated into Arabic letters. ` +
+  `Sizes, volumes and numbers stay as given (100 ml, 36, 2 قطعة).`;
 
 /**
  * A product's description and its search snippet, in one call, written the way
@@ -120,8 +132,16 @@ export type ProductCopy = { description: string; seoTitle: string; seoDescriptio
  * invented. The model may only state what it is told or what the photos
  * clearly show, so a merchant never publishes a material or a size that is not
  * true. Retried without the photos if the provider cannot read them.
+ *
+ * lang "both" writes the two languages in the same call - so they say the
+ * same thing - but as separate fields: { ar: {...}, en: {...} }, each with its
+ * own product name, description and search snippet, for the storefront to
+ * show one or the other (products.translations, 0088).
  */
-export async function generateProductCopy(input: ProductCopyInput): Promise<ProductCopy | null> {
+export async function generateProductCopy(input: ProductCopyInput & { lang: "both" }): Promise<BilingualProductCopy | null>;
+export async function generateProductCopy(input: ProductCopyInput & { lang: "ar" | "en" }): Promise<ProductCopy | null>;
+export async function generateProductCopy(input: ProductCopyInput): Promise<ProductCopy | BilingualProductCopy | null>;
+export async function generateProductCopy(input: ProductCopyInput): Promise<ProductCopy | BilingualProductCopy | null> {
   const facts = [
     `Product name: ${clip(input.name, 200)}`,
     input.vendor ? `Brand / vendor: ${clip(input.vendor, 100)}` : "",
@@ -136,12 +156,18 @@ export async function generateProductCopy(input: ProductCopyInput): Promise<Prod
   ].filter(Boolean);
 
   const store = input.storeName?.trim() || "our store";
-  const langRule =
-    input.lang === "both"
-      ? `Write the description in Arabic first, then the same content in English, separated by one blank line. ` +
-        `The SEO title in English, followed by " | " and a short Arabic version only if the whole title stays under 70 characters. ` +
-        `The meta description in Arabic, followed by a short English sentence if it all fits in 160 characters.`
-      : `Write everything in ${langName(input.lang)}.`;
+  const both = input.lang === "both";
+  const langRule = both
+    ? `Write TWO complete, separate sets: one in Arabic (Modern Standard Arabic that reads naturally to shoppers in Egypt, ` +
+      `written for them rather than translated word for word) and one in English. Both say the same things - neither adds a fact the other leaves out. ` +
+      `Each set has its own "title": the product's name as a shopper in that language would read it ` +
+      `(the English one is the product name with obvious misspellings fixed; the Arabic one describes the same product in Arabic around the brand name). ` +
+      BRAND_RULE
+    : `Write everything in ${langName(input.lang as "ar" | "en")}.` + (input.lang === "ar" ? ` ${BRAND_RULE}` : "");
+
+  const shape = both
+    ? `{"ar":{"title":"…","description":"…","seoTitle":"…","seoDescription":"…"},"en":{"title":"…","description":"…","seoTitle":"…","seoDescription":"…"}}`
+    : `{"description":"…","seoTitle":"…","seoDescription":"…"}`;
 
   const prompt =
     `Write the product page copy for an online fashion and beauty store in Egypt (${store}).\n\n` +
@@ -153,18 +179,20 @@ export async function generateProductCopy(input: ProductCopyInput): Promise<Prod
     `- Description: the first sentence says exactly what the product is - brand, product type and main colour. ` +
     `Then one or two short paragraphs on style and when to wear or use it, then 3 to 5 short key features, each on its own line starting with "• ". ` +
     `About 100-160 words per language. Use the words shoppers search for (brand, product type, colour, style, occasion) naturally, never stuffed. Plain text, no markdown, no emojis, no ALL CAPS.\n` +
-    `- seoTitle: under 60 characters (70 if bilingual): brand + product + key attribute. No store name unless it fits easily.\n` +
-    `- seoDescription: 140-160 characters, says what it is and why to buy it, ends with a short call to action.\n` +
+    `- seoTitle: under 60 characters, in its own language: brand + product + key attribute. No store name unless it fits easily.\n` +
+    `- seoDescription: 140-160 characters, in its own language, says what it is and why to buy it, ends with a short call to action.\n` +
     `- ${langRule}\n\n` +
-    `Return JSON exactly like {"description":"…","seoTitle":"…","seoDescription":"…"}.`;
+    `Return JSON exactly like ${shape}.`;
 
   const ask = (images: string[]) =>
     aiComplete({
       system: "You are an e-commerce copywriter and SEO specialist. You only state facts you were given or can see. Output only the requested JSON.",
       prompt,
       json: true,
-      maxTokens: 1800,
+      // Two languages of copy, and Arabic costs more tokens per word.
+      maxTokens: both ? 3600 : 1800,
       images,
+      timeoutMs: both ? 90_000 : undefined,
     });
 
   let out = input.images?.length ? await ask(input.images) : null;
@@ -172,11 +200,90 @@ export async function generateProductCopy(input: ProductCopyInput): Promise<Prod
   if (!out) return null;
   try {
     const p = JSON.parse(out) as Record<string, unknown>;
-    const description = typeof p.description === "string" ? p.description.trim() : "";
-    const seoTitle = typeof p.seoTitle === "string" ? p.seoTitle.trim() : "";
-    const seoDescription = typeof p.seoDescription === "string" ? p.seoDescription.trim() : "";
-    if (!description && !seoTitle) return null;
-    return { description, seoTitle, seoDescription };
+    if (both) {
+      const ar = readCopy(p.ar);
+      const en = readCopy(p.en);
+      if (!ar || !en) return null;
+      return { ar, en };
+    }
+    const one = readCopy(p);
+    if (!one) return null;
+    return { description: one.description, seoTitle: one.seoTitle, seoDescription: one.seoDescription };
+  } catch {
+    return null;
+  }
+}
+
+/** One language's fields off the model's JSON; null when there is nothing in it. */
+function readCopy(v: unknown): LocalizedProductCopy | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const s = (x: unknown) => (typeof x === "string" ? x.trim() : "");
+  const out = { title: s(o.title), description: s(o.description), seoTitle: s(o.seoTitle), seoDescription: s(o.seoDescription) };
+  if (!out.description && !out.seoTitle && !out.title) return null;
+  return out;
+}
+
+// ---- Translation: one language's copy into the other -------------------------
+export type TranslateCopyInput = {
+  from: "ar" | "en";
+  to: "ar" | "en";
+  /** Whatever of the four the merchant has; empty ones stay empty. */
+  title?: string;
+  description?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  /** The brand, so it is kept as written even when the text misspells it. */
+  vendor?: string | null;
+};
+
+/**
+ * A product's copy, translated - for the editor's "Translate from the other
+ * language" and the backfill script. A faithful translation, not new copy:
+ * the same facts, the same "• " feature lines, nothing added, brand names
+ * kept in Latin letters. Null when AI is off or nothing came back.
+ */
+export async function translateProductCopy(input: TranslateCopyInput): Promise<LocalizedProductCopy | null> {
+  if (input.from === input.to) return null;
+  const src = {
+    title: clip(input.title, 255),
+    description: clip(input.description, 6000),
+    seoTitle: clip(input.seoTitle, 120),
+    seoDescription: clip(input.seoDescription, 320),
+  };
+  if (!src.title && !src.description && !src.seoTitle && !src.seoDescription) return null;
+
+  const prompt =
+    `Translate this product's copy from ${langName(input.from)} to ${langName(input.to)} for an online fashion and beauty store in Egypt.\n\n` +
+    (input.vendor ? `Brand: ${clip(input.vendor, 100)}\n` : "") +
+    `SOURCE (JSON):\n${JSON.stringify(src)}\n\n` +
+    `RULES\n` +
+    `- Translate faithfully and naturally${input.to === "ar" ? " (Modern Standard Arabic that reads naturally to shoppers in Egypt)" : ""}. Same facts: add nothing, drop nothing.\n` +
+    `- Keep the layout: paragraphs stay paragraphs, and every line starting with "• " stays its own line starting with "• ".\n` +
+    `- ${BRAND_RULE}\n` +
+    `- seoTitle under 60 characters and seoDescription 140-160 characters, in ${langName(input.to)}; shorten rather than cut a word in half.\n` +
+    `- A field that is empty in the source stays an empty string.\n` +
+    `- Plain text, no markdown.\n\n` +
+    `Return JSON exactly like {"title":"…","description":"…","seoTitle":"…","seoDescription":"…"}.`;
+
+  const out = await aiComplete({
+    system: "You are a professional e-commerce translator. Output only the requested JSON.",
+    prompt,
+    json: true,
+    maxTokens: 2400,
+    timeoutMs: 60_000,
+  });
+  if (!out) return null;
+  try {
+    const t = readCopy(JSON.parse(out));
+    if (!t) return null;
+    // An empty source field stays empty, whatever the model did with it.
+    return {
+      title: src.title ? t.title : "",
+      description: src.description ? t.description : "",
+      seoTitle: src.seoTitle ? t.seoTitle : "",
+      seoDescription: src.seoDescription ? t.seoDescription : "",
+    };
   } catch {
     return null;
   }

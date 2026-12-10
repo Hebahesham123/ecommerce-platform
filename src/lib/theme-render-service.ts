@@ -11,6 +11,8 @@ import {
 } from "@/lib/storefront-data";
 import { aiRankSearch } from "@/lib/ai-search";
 import { buildPricedCart, type CartLine } from "@/lib/storefront-cart";
+import { localizeCatalog, localizedDescription } from "@/lib/catalog-locale";
+import type { Locale } from "@/lib/content-translations";
 import { getDomainVerificationCode, getPixelSnippet, invalidatePixelSnippet } from "@/lib/meta-pixel";
 import { pixelEventScript } from "@/lib/meta";
 import { metaContentId } from "@/lib/meta-ids";
@@ -441,6 +443,12 @@ export type StorefrontRequest = {
    * dropped into the theme layout, so the page inherits the store header/footer.
    */
   customPage?: { title: string; body: string };
+  /**
+   * The shopper's language (the sf_locale cookie). Products and collections
+   * render in their stored translation for it; the theme's `t` filter reads
+   * its locales/<lang>.json. Absent means English, as before.
+   */
+  locale?: Locale;
 };
 
 export type StorefrontResponse = { html: string; status: number };
@@ -501,7 +509,9 @@ export async function renderStorefront(
 
   // ---- Liquid themes: render against live catalog data ---------------------
   const mount = req.mount.replace(/\/$/, "");
-  const catalog = await getCatalog(mount);
+  const locale: Locale = req.locale ?? "en";
+  const original = await getCatalog(mount);
+  const catalog = localizeCatalog(original, locale);
 
   const segments = req.path.split("/").filter(Boolean);
   const page = Math.max(1, parseInt(req.query.page ?? "1", 10) || 1);
@@ -520,7 +530,12 @@ export async function renderStorefront(
       null;
     // Description and gallery are kept out of the catalog payload — fetch the
     // ones belonging to this product.
-    const detail = await loadProductDetail(product);
+    // Read by the original drop: an old row without a product_id is found by
+    // its name, and that is the original name, not the translation.
+    const detail = await loadProductDetail(original.productByHandle.get(handle) ?? product);
+    // The stored translation for this language when there is one; the
+    // variants' own description otherwise.
+    const description = localizedDescription(catalog, handle, locale, detail.description);
     const images = detail.images.length ? detail.images : (product.images as unknown[]);
 
     // A variant owns its own pictures now, so the one the shopper picked
@@ -555,8 +570,8 @@ export async function renderStorefront(
       page,
       product: {
         ...product,
-        description: detail.description,
-        content: detail.description,
+        description,
+        content: description,
         images,
         media: images,
         variants,
@@ -652,6 +667,7 @@ export async function renderStorefront(
       customization: req.customization ?? (await loadCustomization(req.themeId)),
       collectLinks: req.collectLinks,
       inspect: req.inspect,
+      locale,
     });
     // A product page tells Meta which product was viewed, by SKU (the catalog's id).
     const viewed = pixel && route.type === "product" ? productViewEvent(route) : "";
@@ -661,9 +677,14 @@ export async function renderStorefront(
   }
 }
 
-/** Cart JSON endpoints need the catalog without rendering a page. */
-export async function getStorefrontCatalog(mount: string) {
-  return getCatalog(mount.replace(/\/$/, ""));
+/**
+ * Cart JSON endpoints need the catalog without rendering a page. With a
+ * locale, the shopper-facing text is in that language; without, it is the
+ * original - which is what stock, cart and order code should keep reading.
+ */
+export async function getStorefrontCatalog(mount: string, locale?: Locale) {
+  const catalog = await getCatalog(mount.replace(/\/$/, ""));
+  return locale ? localizeCatalog(catalog, locale) : catalog;
 }
 
 /** ViewContent for a theme product page: the variant on screen, its SKU and price. */

@@ -1,4 +1,4 @@
-import { appCatalog, toCard, type AppProductCard } from "@/lib/api/catalog";
+import { appCatalog, requestLang, toCard, type AppProductCard } from "@/lib/api/catalog";
 import { attachSold, soldByProduct } from "@/lib/api/sold";
 import { fail, int, ok, str } from "@/lib/api/http";
 
@@ -19,10 +19,15 @@ export const dynamic = "force-dynamic";
  *
  * `collection` filters by a real collection handle. `category` still works
  * because it did before, but it is the older, weaker idea of the two.
+ *
+ * `?lang=ar|en` (or Accept-Language) picks the language of the names. `q`
+ * matches the original name as well, so an English search still finds a
+ * product whose card shows its Arabic name.
  */
 export async function GET(request: Request) {
   try {
-    const catalog = await appCatalog();
+    const lang = requestLang(request);
+    const [catalog, original] = await Promise.all([appCatalog(lang), appCatalog()]);
     const url = new URL(request.url);
     const q = str(url.searchParams.get("q"), 80).toLowerCase();
     const collection = str(url.searchParams.get("collection"), 120).toLowerCase();
@@ -44,7 +49,7 @@ export async function GET(request: Request) {
     }
     if (q) {
       rows = rows.filter((p) =>
-        `${p.title} ${p.vendor ?? ""} ${p.category ?? ""} ${(p.tags ?? []).join(" ")}`
+        `${p.title} ${original.productByHandle.get(p.handle)?.title ?? ""} ${p.vendor ?? ""} ${p.category ?? ""} ${(p.tags ?? []).join(" ")}`
           .toLowerCase()
           .includes(q),
       );
@@ -55,7 +60,7 @@ export async function GET(request: Request) {
       rows.slice(offset, offset + limit).map(toCard),
       await soldByProduct(),
     );
-    return ok({ products, count: rows.length, offset, limit });
+    return ok({ products, count: rows.length, offset, limit, lang });
   } catch (e) {
     return fail((e as Error).message, 503);
   }

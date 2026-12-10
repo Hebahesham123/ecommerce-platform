@@ -3,6 +3,7 @@
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/admin-guard";
 import { invalidateCatalog } from "@/lib/storefront-data";
+import { cleanProductTranslations, type ProductTranslations } from "@/lib/content-translations";
 
 /**
  * A product's search snippet: the title and description Google shows. They
@@ -55,6 +56,51 @@ export async function saveProductSeo(
       })
       .eq("id", pid);
     if (error) return { ok: false, error: error.message };
+    invalidateCatalog();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/**
+ * The product's stored Arabic / English text (products.translations, 0088),
+ * read and written through any one of its variants like the SEO above.
+ * "migration_missing" until 0088 is applied, so the editor can say so rather
+ * than lose what was typed.
+ */
+const missingColumn = (msg: string) => /translations/i.test(msg) && /column|exist|schema/i.test(msg);
+
+export async function getProductTranslations(
+  itemId: string,
+): Promise<{ ok: true; data: ProductTranslations } | { ok: false; error: string }> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const pid = await productIdOf(itemId);
+    if (!pid) return { ok: true, data: {} };
+    const { data, error } = await getServerSupabase().from("products").select("translations").eq("id", pid).maybeSingle();
+    if (error) return { ok: false, error: missingColumn(error.message) ? "migration_missing" : error.message };
+    return { ok: true, data: cleanProductTranslations(data?.translations) };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+export async function saveProductTranslations(
+  itemId: string,
+  translations: ProductTranslations,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const pid = await productIdOf(itemId);
+    if (!pid) return { ok: false, error: "no_product_for_variant" };
+    const { error } = await getServerSupabase()
+      .from("products")
+      .update({ translations: cleanProductTranslations(translations) })
+      .eq("id", pid);
+    if (error) return { ok: false, error: missingColumn(error.message) ? "migration_missing" : error.message };
     invalidateCatalog();
     return { ok: true };
   } catch (e) {
