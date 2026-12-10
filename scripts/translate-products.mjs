@@ -10,6 +10,8 @@
 //   --batch N         products translated at the same time (default 4)
 //   --handle h        just this product
 //   --collections     collections too (title and description)
+//   --include-flagged translate products whose source text has problems too
+//                     (see "Source problems" below; skipped by default)
 //
 // Each product's own title / description / SEO columns are its ORIGINAL text.
 // Its language is decided exactly as the product editor decides it
@@ -18,6 +20,18 @@
 // prompt as the editor's "Translate from" button, which calls aiComplete. A
 // product that already has text in that language is skipped, so the script
 // can be run again safely and never overwrites what a person wrote.
+//
+// SEO: a translation's seo_title / seo_description are written from the
+// translated title and description when the source has none. A product
+// translated before that (title or description there, SEO empty) gets its
+// missing SEO fields filled from its translation, without the AI, and
+// nothing else in it changes.
+//
+// Source problems: a product whose own text has template leftovers or a
+// contradiction - [square brackets], "Shopify", "lorem", "TBD", "xx", or two
+// different ml values - is listed with the reason (in --dry too) and not
+// translated unless --include-flagged is given: fix the source first, or the
+// mistake is copied into the other language.
 //
 // Reads .env.local: the database as the app does (DATABASE_API_URL /
 // DATABASE_API_KEY, else NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY)
@@ -42,6 +56,7 @@ const LIMIT = opt("limit") ? Math.max(1, Number(opt("limit")) || 0) : Infinity;
 const BATCH = Math.min(10, Math.max(1, Number(opt("batch")) || 4));
 const HANDLE = opt("handle");
 const COLLECTIONS = flag("collections");
+const INCLUDE_FLAGGED = flag("include-flagged");
 if (ONLY_LANG && ONLY_LANG !== "ar" && ONLY_LANG !== "en") {
   console.error("--lang must be ar or en");
   process.exit(1);
@@ -104,6 +119,7 @@ const imp = (n) => import(pathToFileURL(path.join(tmp, `${n}.mjs`)).href);
 const { translateProductCopy } = await imp("ai-content");
 const { aiEnabled } = await imp("ai");
 const { cleanProductTranslations, cleanCollectionTranslations, originalLangOf } = await imp("content-translations");
+const { sourceProblems, fillSeo } = await imp("ai-copy-rules");
 const { getServerSupabase } = await import(pathToFileURL(path.join(tmp, "supabase-server.mjs")).href);
 const sb = getServerSupabase();
 
@@ -138,7 +154,7 @@ async function inBatches(items, work) {
   }
 }
 
-const stats = { checked: 0, todo: 0, done: 0, failed: 0, skippedHas: 0, skippedEmpty: 0, skippedLang: 0 };
+const stats = { checked: 0, todo: 0, done: 0, failed: 0, skippedHas: 0, skippedEmpty: 0, skippedLang: 0, flagged: 0, seoTodo: 0, seoDone: 0 };
 
 // ---- products ----------------------------------------------------------------
 let products;
@@ -174,6 +190,8 @@ for (let i = 0; i < products.length; i += 200) {
 }
 
 const todo = [];
+const flagged = [];
+const seoTodo = [];
 for (const p of products) {
   if (todo.length >= LIMIT) break;
   stats.checked++;
@@ -187,24 +205,68 @@ for (const p of products) {
   const tr = cleanProductTranslations(p.translations);
   if (tr[to]?.title || tr[to]?.description) {
     stats.skippedHas++;
+    // Translated earlier but without SEO: fill only the empty SEO fields, from the translation.
+    if (!tr[to].seo_title || !tr[to].seo_description) seoTodo.push({ p, to, tr });
     continue;
   }
   if (!String(p.title ?? "").trim() && !extra.description) {
     stats.skippedEmpty++;
     continue;
   }
+  const problems = sourceProblems([p.title, extra.description, p.seo_title, p.seo_description].filter(Boolean).join("\n"));
+  if (problems.length) {
+    flagged.push({ p, problems });
+    if (!INCLUDE_FLAGGED) continue;
+  }
   todo.push({ p, from, to, tr, description: extra.description, vendor: extra.vendor });
 }
 stats.todo = todo.length;
+stats.flagged = flagged.length;
+stats.seoTodo = seoTodo.length;
+
+if (flagged.length) {
+  console.log(`Source problems: ${flagged.length} product(s)` +
+    (INCLUDE_FLAGGED ? " (translated anyway: --include-flagged)" : " - skipped; fix the text, or pass --include-flagged") + "\n");
+  for (const { p, problems } of flagged) console.log(`  flag   ${short(p.handle, 40).padEnd(40)}  ${problems.join("; ")}`);
+  console.log("");
+}
 
 console.log(`Products: ${stats.checked} checked, ${todo.length} to translate` +
   ` (already translated ${stats.skippedHas}, nothing to translate ${stats.skippedEmpty}` +
-  (ONLY_LANG ? `, other language ${stats.skippedLang}` : "") + ")\n");
+  (flagged.length && !INCLUDE_FLAGGED ? `, source problems ${flagged.length}` : "") +
+  (ONLY_LANG ? `, other language ${stats.skippedLang}` : "") + ")" +
+  (seoTodo.length ? `; ${seoTodo.length} earlier translation(s) missing SEO` : "") + "\n");
+
+// ---- SEO for translations made before it was written (no AI) -----------------
+for (const { p, to, tr } of seoTodo) {
+  const t = tr[to];
+  const seo = fillSeo({ title: t.title ?? "", description: t.description ?? "", seoTitle: t.seo_title ?? "", seoDescription: t.seo_description ?? "" });
+  const label = `seo ${to}  ${short(p.handle, 40).padEnd(40)}`;
+  if (DRY) {
+    console.log(`  would  ${label}  ${short(seo.seoTitle)}`);
+    continue;
+  }
+  const { data: now } = await sb.from("products").select("translations").eq("id", p.id).maybeSingle();
+  const current = cleanProductTranslations(now?.translations ?? p.translations);
+  const cur = current[to];
+  if (!cur || (cur.seo_title && cur.seo_description)) continue;
+  // Only the empty fields: an SEO title someone typed stays.
+  const next = { ...current, [to]: { ...cur, seo_title: cur.seo_title || seo.seoTitle, seo_description: cur.seo_description || seo.seoDescription } };
+  const { error } = await sb.from("products").update({ translations: cleanProductTranslations(next) }).eq("id", p.id);
+  if (error) {
+    stats.failed++;
+    console.log(`  FAIL   ${label}  (${error.message})`);
+    continue;
+  }
+  stats.seoDone++;
+  console.log(`  ok     ${label}  ${short(seo.seoTitle)}`);
+}
+if (seoTodo.length) console.log("");
 
 await inBatches(todo, async ({ p, from, to, tr, description, vendor }) => {
   const label = `${from}→${to}  ${short(p.handle, 40).padEnd(40)}  ${short(p.title)}`;
   if (DRY) {
-    console.log(`  would  ${label}  (${description.length} chars of description)`);
+    console.log(`  would  ${label}  (${description.length} chars of description)${flagged.some((f) => f.p.id === p.id) ? "  [flagged]" : ""}`);
     return;
   }
   const out = await translateProductCopy({
@@ -272,7 +334,7 @@ if (COLLECTIONS && !HANDLE) {
       console.log(`  would  ${label}`);
       return;
     }
-    const out = await translateProductCopy({ from, to, title: c.title ?? "", description: c.description ?? "" });
+    const out = await translateProductCopy({ from, to, title: c.title ?? "", description: c.description ?? "", fillSeo: false });
     if (!out || !out.title) {
       cstats.failed++;
       console.log(`  FAIL   ${label}  (no answer from the AI)`);
@@ -296,9 +358,12 @@ if (COLLECTIONS && !HANDLE) {
 // ---- summary -----------------------------------------------------------------
 console.log("");
 if (DRY) {
-  console.log(`Dry run: ${stats.todo} product(s)${COLLECTIONS ? ` and ${cstats.todo} collection(s)` : ""} would be translated. Nothing was written.`);
+  console.log(`Dry run: ${stats.todo} product(s)${COLLECTIONS ? ` and ${cstats.todo} collection(s)` : ""} would be translated` +
+    (stats.seoTodo ? `, ${stats.seoTodo} would get their missing SEO` : "") +
+    (stats.flagged ? `; ${stats.flagged} with source problems ${INCLUDE_FLAGGED ? "included" : "skipped"}` : "") + ". Nothing was written.");
 } else {
-  console.log(`Products: ${stats.done} translated, ${stats.failed} failed.` +
+  console.log(`Products: ${stats.done} translated, ${stats.seoDone} SEO filled, ${stats.failed} failed` +
+    (stats.flagged && !INCLUDE_FLAGGED ? `, ${stats.flagged} skipped for source problems` : "") + "." +
     (COLLECTIONS ? `  Collections: ${cstats.done} translated, ${cstats.failed} failed.` : ""));
   console.log("The shop picks these up within two minutes (the catalogue cache).");
 }

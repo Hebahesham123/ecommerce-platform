@@ -75,5 +75,67 @@ for (const [src, outText, want] of claims) {
      JSON.stringify([...got].sort()) === JSON.stringify([...want].sort()), `got [${got}]`);
 }
 
+// ---- 5. "• " features one per line (round 2) -----------------------------------
+for (const lang of ["ar", "en", "both"]) ok(`${lang}: asks for one "• " feature per line`, R.copyRulesFor(lang).includes(R.FEATURE_LINES_RULE));
+const lines = [
+  ["Soft leather tote. • Gold zip • Inner pocket • 30 cm", "Soft leather tote.\n• Gold zip\n• Inner pocket\n• 30 cm"],
+  ["• A • B\n• C", "• A\n• B\n• C"],
+  ["Intro\n\n• One\n• Two", "Intro\n\n• One\n• Two"],
+  ["No features here.", "No features here."],
+  ["حقيبة أنيقة • سحاب ذهبي • جيب داخلي", "حقيبة أنيقة\n• سحاب ذهبي\n• جيب داخلي"],
+];
+for (const [src, want] of lines) {
+  const got = R.featureLines(src);
+  ok(`featureLines(${JSON.stringify(src)})`, got === want, JSON.stringify(got));
+}
+ok("model answers go through featureLines (readCopy)", /description: featureLines\(s\(o\.description\)\)/.test(content));
+
+// ---- 6. SEO written when the source has none (round 2) --------------------------
+const longDesc =
+  "حقيبة Michael Kors Jet Set باللون الأسود بتصميم عملي وأنيق يناسب العمل والخروج اليومي.\n" +
+  "تتسع لكل ما تحتاجينه في يومك.\n" +
+  "• سحاب ذهبي\n• جيب داخلي واسع\n• حزام كتف قابل للتعديل";
+const seo1 = R.fillSeo({ title: "حقيبة Michael Kors Jet Set سوداء", description: longDesc, seoTitle: "", seoDescription: "" });
+ok("empty source SEO: seoTitle is written from the title", seo1.seoTitle === "حقيبة Michael Kors Jet Set سوداء", seo1.seoTitle);
+ok(`empty source SEO: seoDescription ${R.SEO_DESCRIPTION_MIN}-${R.SEO_DESCRIPTION_MAX} chars`,
+   seo1.seoDescription.length >= R.SEO_DESCRIPTION_MIN && seo1.seoDescription.length <= R.SEO_DESCRIPTION_MAX, `${seo1.seoDescription.length}: ${seo1.seoDescription}`);
+ok("seoDescription has no \"• \" bullets", !seo1.seoDescription.includes("•"));
+const seoShort = R.fillSeo({ title: "T", description: "Intro.\n• Gold zip\n• Inner pocket", seoTitle: "", seoDescription: "" });
+ok("features in a built seoDescription are joined with commas", seoShort.seoDescription === "Intro. Gold zip, Inner pocket", seoShort.seoDescription);
+const seo2 = R.fillSeo({ title: "x", description: "y", seoTitle: "A".repeat(30) + " " + "B".repeat(40), seoDescription: "Z ".repeat(120) });
+ok(`a long model seoTitle is cut under ${R.SEO_TITLE_MAX}, at a word`, seo2.seoTitle.length <= R.SEO_TITLE_MAX && !/B/.test(seo2.seoTitle), seo2.seoTitle);
+ok(`a long model seoDescription is cut to ${R.SEO_DESCRIPTION_MAX}`, seo2.seoDescription.length <= R.SEO_DESCRIPTION_MAX);
+const seo3 = R.fillSeo({ title: "T", description: "D", seoTitle: "Kept title", seoDescription: "Kept description" });
+ok("SEO the model wrote is kept", seo3.seoTitle === "Kept title" && seo3.seoDescription.startsWith("Kept description"));
+ok("translateProductCopy fills SEO instead of blanking it", /fillSeo\(\{ title, description, seoTitle: t\.seoTitle, seoDescription: t\.seoDescription \}\)/.test(content));
+const backfill = fs.readFileSync(path.join(ROOT, "scripts/translate-products.mjs"), "utf8");
+ok("backfill: earlier translations get missing SEO via fillSeo", /seoTodo\.push/.test(backfill) && /fillSeo\(\{ title: t\.title/.test(backfill));
+ok("backfill: collections do not ask for SEO", /description: c\.description \?\? "", fillSeo: false/.test(backfill));
+
+// ---- 7. glossary, and rule examples are not text to copy (round 2) -------------
+for (const term of ["الجزء العلوي من الحذاء", "النعل الخارجي", "تدرج الألوان"]) ok(`glossary has ${term}`, R.copyRulesFor("ar").includes(term));
+ok("rules say examples are never copied into the output", R.copyRulesFor("ar").includes(R.NO_COPIED_EXAMPLES_RULE) && R.copyRulesFor("en").includes(R.NO_COPIED_EXAMPLES_RULE));
+ok("the idiom examples give no Arabic wording to copy", !/تصميم ملتو|حجم أكبر/.test(R.NATURAL_ARABIC_RULE));
+
+// ---- 8. source problems for the backfill report (round 2) -----------------------
+const problems = [
+  ["Black bag [insert material here]", ["square brackets"]],
+  ["Imported from our Shopify store", ['"Shopify"']],
+  ["Lorem ipsum dolor", ['"lorem"']],
+  ["Size: TBD", ['"TBD"']],
+  ["Volume: xx ml", ['"xx"']],
+  ["Eau de Parfum 100 ml. Also comes as 50ml.", ["different ml values"]],
+  ["عطر 100 مل • 100 ml", []],
+  ["Black bag, size XXL, XX-Large fit", []],
+  ["Clean text, 50 ml", []],
+];
+for (const [src, want] of problems) {
+  const got = R.sourceProblems(src);
+  const okAll = got.length === want.length && want.every((w, i) => got[i].includes(w));
+  ok(`sourceProblems(${JSON.stringify(src)}) = [${want}]`, okAll, `got [${got.join(" | ")}]`);
+}
+ok("backfill: --include-flagged, and flagged products skipped without it",
+   /flag\("include-flagged"\)/.test(backfill) && /if \(!INCLUDE_FLAGGED\) continue;/.test(backfill));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

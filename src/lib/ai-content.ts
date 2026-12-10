@@ -1,6 +1,14 @@
 import "server-only";
 import { aiComplete } from "@/lib/ai";
-import { addedClaims, copyRulesFor } from "@/lib/ai-copy-rules";
+import {
+  addedClaims,
+  copyRulesFor,
+  featureLines,
+  fillSeo,
+  SEO_DESCRIPTION_MAX,
+  SEO_DESCRIPTION_MIN,
+  SEO_TITLE_MAX,
+} from "@/lib/ai-copy-rules";
 
 /**
  * AI SEO + copy generation for the admin editors.
@@ -231,7 +239,8 @@ function readCopy(v: unknown): LocalizedProductCopy | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   const s = (x: unknown) => (typeof x === "string" ? x.trim() : "");
-  const out = { title: s(o.title), description: s(o.description), seoTitle: s(o.seoTitle), seoDescription: s(o.seoDescription) };
+  // Every "• " feature on its own line, even when the model ran them together.
+  const out = { title: s(o.title), description: featureLines(s(o.description)), seoTitle: s(o.seoTitle), seoDescription: s(o.seoDescription) };
   if (!out.description && !out.seoTitle && !out.title) return null;
   return out;
 }
@@ -247,20 +256,30 @@ export type TranslateCopyInput = {
   seoDescription?: string;
   /** The brand, so it is kept as written even when the text misspells it. */
   vendor?: string | null;
+  /**
+   * Write the target's seoTitle / seoDescription from the translated title and
+   * description when the source has none (default true). Collections, which
+   * have no SEO fields here, pass false.
+   */
+  fillSeo?: boolean;
 };
 
 /**
  * A product's copy, translated - for the editor's "Translate from the other
  * language" and the backfill script. The same facts in natural copy, not word
  * for word: the same "• " feature lines, no claim the source does not make
- * (ai-copy-rules.ts), brand names kept in Latin letters. Null when AI is off,
- * nothing came back, or the answer still added a claim after one retry.
+ * (ai-copy-rules.ts), brand names kept in Latin letters, every "• " feature
+ * on its own line, and SEO fields written from the translation when the
+ * source has none. Null when AI is off, nothing came back, or the answer
+ * still added a claim after one retry.
  */
 export async function translateProductCopy(input: TranslateCopyInput): Promise<LocalizedProductCopy | null> {
   if (input.from === input.to) return null;
+  const withSeo = input.fillSeo !== false;
   const src = {
     title: clip(input.title, 255),
-    description: clip(input.description, 6000),
+    // Inline "• " items split onto their own lines before the model sees them.
+    description: featureLines(clip(input.description, 6000)),
     seoTitle: clip(input.seoTitle, 120),
     seoDescription: clip(input.seoDescription, 320),
   };
@@ -274,8 +293,11 @@ export async function translateProductCopy(input: TranslateCopyInput): Promise<L
     `- Translate the meaning naturally${input.to === "ar" ? " (Modern Standard Arabic that reads naturally to shoppers in Egypt)" : ""}. Same facts: add nothing, drop nothing.\n` +
     `- Keep the layout: paragraphs stay paragraphs, and every line starting with "• " stays its own line starting with "• ".\n` +
     copyRulesFor(input.to) +
-    `- seoTitle under 60 characters and seoDescription 140-160 characters, in ${langName(input.to)}; shorten rather than cut a word in half.\n` +
-    `- A field that is empty in the source stays an empty string.\n` +
+    `- seoTitle under ${SEO_TITLE_MAX} characters and seoDescription ${SEO_DESCRIPTION_MIN}-${SEO_DESCRIPTION_MAX} characters, in ${langName(input.to)}; shorten rather than cut a word in half.\n` +
+    (withSeo
+      ? `- If seoTitle or seoDescription is empty in the source, write it from your translated title and description (what it is, brand, key attribute; the description ends with a short call to action). ` +
+        `Any other field that is empty in the source stays an empty string.\n`
+      : `- A field that is empty in the source stays an empty string.\n`) +
     `- Plain text, no markdown.\n\n` +
     `Return JSON exactly like {"title":"…","description":"…","seoTitle":"…","seoDescription":"…"}.`;
 
@@ -300,13 +322,16 @@ export async function translateProductCopy(input: TranslateCopyInput): Promise<L
   try {
     const t = readCopy(JSON.parse(out));
     if (!t) return null;
-    // An empty source field stays empty, whatever the model did with it.
-    return {
-      title: src.title ? t.title : "",
-      description: src.description ? t.description : "",
-      seoTitle: src.seoTitle ? t.seoTitle : "",
-      seoDescription: src.seoDescription ? t.seoDescription : "",
-    };
+    // An empty source title / description stays empty, whatever the model did with it.
+    const title = src.title ? t.title : "";
+    const description = src.description ? t.description : "";
+    if (!withSeo) {
+      return { title, description, seoTitle: src.seoTitle ? t.seoTitle : "", seoDescription: src.seoDescription ? t.seoDescription : "" };
+    }
+    // SEO is never left empty when there is a translation to build it from,
+    // and is cut to length at a word if the model ran long.
+    const seo = title || description ? fillSeo({ title, description, seoTitle: t.seoTitle, seoDescription: t.seoDescription }) : { seoTitle: "", seoDescription: "" };
+    return { title, description, ...seo };
   } catch {
     return null;
   }
