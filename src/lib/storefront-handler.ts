@@ -2,6 +2,9 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
+import { sendServerEvent } from "@/lib/meta-events";
+import { metaContentId } from "@/lib/meta-ids";
+import { publicSiteUrl } from "@/lib/meta-config";
 import {
   renderStorefront,
   getStorefrontCatalog,
@@ -12,7 +15,7 @@ import {
   CART_COOKIE,
   CART_MAX_AGE,
   addLine,
-  buildCart,
+  buildPricedCart,
   cartJson,
   lineIdAt,
   parseCart,
@@ -20,10 +23,12 @@ import {
   setLine,
   type CartLine,
 } from "@/lib/storefront-cart";
-import { type ProductDrop } from "@/lib/storefront-data";
+import { type ProductDrop, type Catalog } from "@/lib/storefront-data";
+import { trackShopper } from "@/lib/shopper-tracking";
 import { aiRankSearch } from "@/lib/ai-search";
 import { aiEnabled } from "@/lib/ai";
 import { aiRelatedFromCatalog } from "@/lib/ai-recommend";
+import { similarProducts } from "@/lib/similar-products";
 import { getServerSupabase } from "@/lib/supabase/server";
 import { recordNudgeEvent } from "@/lib/nudge-service";
 import { offerScript } from "@/lib/offer-script";
@@ -31,6 +36,8 @@ import { analyticsScript } from "@/lib/analytics-script";
 import { readSeoSettings, type SeoSettings } from "@/lib/seo-settings";
 import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
+import { latinArabicStrings } from "@/lib/catalog-locale";
+import { localeOf, type Locale } from "@/lib/content-translations";
 
 const escHtml = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
@@ -82,12 +89,23 @@ async function translateBatch(texts: string[], tl: string): Promise<string[]> {
   return out;
 }
 
+/** The shopper's language, from the sf_locale cookie the toggle below sets. English when unset. */
+function shopperLocale(req: Request): Locale {
+  const m = (req.headers.get("cookie") ?? "").match(/(?:^|;\s*)sf_locale=([^;]*)/);
+  return m && localeOf(decodeURIComponent(m[1])) === "ar" ? "ar" : "en";
+}
+
 /** Injected on every storefront page: a guaranteed always-on-top language toggle
- *  plus, when Arabic is selected, RTL + client-side machine translation of all
- *  visible text via our same-origin /translate proxy. */
-function localizationScript(mount: string): string {
+ *  plus, when Arabic is selected, RTL + client-side machine translation of the
+ *  visible text that has no stored translation, via our same-origin /translate
+ *  proxy. Products and collections with stored Arabic arrive in Arabic from the
+ *  server and are skipped: anything with Arabic letters is left alone, and
+ *  `keep` names the stored Arabic strings that have none. */
+function localizationScript(mount: string, keep: string[] = []): string {
+  const keepMap = JSON.stringify(Object.fromEntries(keep.map((s) => [s, 1]))).replace(/</g, "\\u003c");
   return `<script>(function(){
 var M=${JSON.stringify(mount)};
+var KEEP=${keepMap};
 function ck(n){var m=document.cookie.match('(?:^|; )'+n+'=([^;]*)');return m?decodeURIComponent(m[1]):''}
 function setLoc(l){document.cookie='sf_locale='+l+';path=/;max-age=31536000;samesite=lax';location.reload()}
 var L=ck('sf_locale');if(L!=='ar'&&L!=='en'){L='en';document.cookie='sf_locale='+L+';path=/;max-age=31536000;samesite=lax'}
@@ -97,7 +115,7 @@ if(L!=='ar')return;
 var de=document.documentElement;de.setAttribute('dir','rtl');de.setAttribute('lang','ar');
 var CK='sf_tr_ar',cache={};try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}
 var AR=/[\\u0600-\\u06FF]/,LAT=/[A-Za-z]/;
-function collect(root){var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n,a=[];while(n=w.nextNode()){var s=n.nodeValue;if(!s||!s.trim())continue;var p=n.parentNode,t=p&&p.nodeName;if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA')continue;if(AR.test(s)||!LAT.test(s))continue;a.push(n)}return a}
+function collect(root){var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n,a=[];while(n=w.nextNode()){var s=n.nodeValue;if(!s||!s.trim())continue;var p=n.parentNode,t=p&&p.nodeName;if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA')continue;if(AR.test(s)||!LAT.test(s)||KEEP[s.trim()])continue;a.push(n)}return a}
 function apply(nodes){nodes.forEach(function(n){var s=n.nodeValue,k=s.trim(),v=cache[k];if(v)n.nodeValue=s.replace(k,v)})}
 function run(nodes){var need=[],seen={};nodes.forEach(function(n){var k=n.nodeValue.trim();if(!cache[k]&&!seen[k]){seen[k]=1;need.push(k)}});if(!need.length){apply(nodes);return}var i=0;(function nx(){if(i>=need.length){try{sessionStorage.setItem(CK,JSON.stringify(cache))}catch(e){}apply(nodes);return}var c=need.slice(i,i+40);i+=40;fetch(M+'/translate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({q:c})}).then(function(r){return r.json()}).then(function(j){var t=(j&&j.t)||[];c.forEach(function(s,x){if(t[x])cache[s]=t[x]});nx()}).catch(function(){nx()})})()}
 document.addEventListener('DOMContentLoaded',function(){run(collect(document.body));var mo=new MutationObserver(function(ms){var ns=[];ms.forEach(function(m){[].forEach.call(m.addedNodes,function(x){if(x.nodeType===3){if(x.nodeValue&&x.nodeValue.trim())ns.push(x)}else if(x.nodeType===1){ns=ns.concat(collect(x))}})});if(ns.length)run(ns)});mo.observe(document.body,{childList:true,subtree:true})});
@@ -427,18 +445,18 @@ function productForId(catalog: any, id: string): any | undefined {
 /** AI related products when a key is set and they resolve in time; otherwise the
  *  existing random-buyable pick. Best-effort — never throws into the response. */
 async function relatedProducts(catalog: any, excludeId: string, limit: number): Promise<any[]> {
+  const current = productForId(catalog, excludeId);
   try {
-    if (await aiEnabled()) {
-      const current = productForId(catalog, excludeId);
-      if (current) {
-        const ai = await aiRelatedFromCatalog(catalog, String(current.handle), limit);
-        if (ai && ai.length) return ai;
-      }
+    if (current && (await aiEnabled())) {
+      const ai = await aiRelatedFromCatalog(catalog, String(current.handle), limit);
+      if (ai && ai.length) return ai;
     }
   } catch {
-    /* fall back to the rule-based pick below */
+    /* fall back to the similar products below */
   }
-  return recommendationProducts(catalog, excludeId, limit);
+  // The products most like this one; random buyable products only when the
+  // product itself is unknown (a bundle widget asking with no product).
+  return current ? similarProducts(catalog, current, limit) : recommendationProducts(catalog, excludeId, limit);
 }
 
 // ---- Account entry point (injected on every page) ---------------------------
@@ -450,6 +468,68 @@ async function relatedProducts(catalog: any, excludeId: string, limit: number): 
  * theme can't drop it, and a theme without `.site-header__icons` simply gets
  * nothing instead of broken markup.
  */
+/**
+ * "You may also like" at the bottom of every product page.
+ *
+ * The uploaded theme has no recommendations section, so one is added here,
+ * the same way as the account link: a theme re-upload cannot drop it, and a
+ * page that already has one (data-bb-also) is left alone. It asks
+ * /recommendations/products?handle= for the most similar products
+ * (lib/similar-products, AI-ordered when a key is set) and draws a row of
+ * cards that inherit the theme's fonts and colours.
+ */
+function alsoLikeScript(mount: string): string {
+  return `<script>(function(){
+  try {
+    var m = location.pathname.match(/\\/products\\/([^\\/?#]+)/);
+    if (!m || document.querySelector("[data-bb-also]")) return;
+    var MOUNT = ${JSON.stringify(mount)};
+    var handle = decodeURIComponent(m[1]);
+    fetch(MOUNT + "/recommendations/products?handle=" + encodeURIComponent(handle) + "&limit=8", { headers: { accept: "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.products || !d.products.length || document.querySelector("[data-bb-also]")) return;
+        var ar = (document.documentElement.lang || "").toLowerCase().indexOf("ar") === 0 || document.documentElement.dir === "rtl";
+        function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+        function money(c) { return "EGP " + (Number(c || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+        var cards = d.products.map(function (p) {
+          var sale = p.compare_at_price && p.compare_at_price > p.price;
+          return '<a class="bb-also__card" href="' + esc(p.url) + '">' +
+            '<span class="bb-also__img">' + (p.featured_image ? '<img loading="lazy" src="' + esc(p.featured_image) + '" alt="' + esc(p.title) + '">' : "") + "</span>" +
+            (p.vendor ? '<span class="bb-also__vendor">' + esc(p.vendor) + "</span>" : "") +
+            '<span class="bb-also__title">' + esc(p.title) + "</span>" +
+            '<span class="bb-also__price">' + money(p.price) + (sale ? ' <s>' + money(p.compare_at_price) + "</s>" : "") + "</span></a>";
+        }).join("");
+        var sec = document.createElement("section");
+        sec.setAttribute("data-bb-also", "1");
+        sec.className = "bb-also";
+        sec.innerHTML =
+          "<style>" +
+          ".bb-also{max-width:1200px;margin:32px auto 24px;padding:0 16px;color:var(--bb-ink,inherit)}" +
+          ".bb-also__h{font-size:22px;font-weight:600;margin:0 0 14px;font-family:inherit}" +
+          ".bb-also__row{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px;-webkit-overflow-scrolling:touch}" +
+          ".bb-also__card{flex:0 0 46%;max-width:220px;scroll-snap-align:start;text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:4px}" +
+          "@media(min-width:750px){.bb-also__card{flex-basis:220px}}" +
+          ".bb-also__img{display:block;aspect-ratio:1/1;border-radius:14px;overflow:hidden;background:#f6f2ee}" +
+          ".bb-also__img img{width:100%;height:100%;object-fit:cover;display:block}" +
+          ".bb-also__vendor{font-size:10px;letter-spacing:.12em;text-transform:uppercase;opacity:.65;margin-top:6px}" +
+          ".bb-also__title{font-size:14px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}" +
+          ".bb-also__price{font-size:14px;font-weight:700;color:var(--bb-rose,inherit)}" +
+          ".bb-also__price s{font-weight:400;opacity:.55;margin-inline-start:4px}" +
+          "</style>" +
+          '<h2 class="bb-also__h">' + (ar ? "قد يعجبك أيضاً" : "You may also like") + "</h2>" +
+          '<div class="bb-also__row">' + cards + "</div>";
+        var host = document.querySelector("main") || document.getElementById("MainContent");
+        var footer = document.querySelector("footer, .site-footer, #shopify-section-footer");
+        if (host) host.appendChild(sec);
+        else if (footer && footer.parentNode) footer.parentNode.insertBefore(sec, footer);
+        else document.body.appendChild(sec);
+      })
+      .catch(function () {});
+  } catch (e) {}
+})();</script>`;
+}
+
 function accountLinkScript(mount: string): string {
   return `<script>(function(){
   try {
@@ -744,33 +824,40 @@ export const NO_STORE = "no-store";
 // fresh one is fetched in the background.
 export const PUBLIC_SHARED = "public, s-maxage=30, stale-while-revalidate=300";
 
-function html(body: string, status = 200, cookie?: string, cache = NO_STORE): Response {
+type Cookies = string | (string | null | undefined)[] | undefined;
+
+/** Set-Cookie for one cookie or several (each its own header line). */
+function withCookies(headers: Record<string, string>, cookie: Cookies): Headers {
+  const h = new Headers(headers);
+  for (const c of (Array.isArray(cookie) ? cookie : [cookie])) if (c) h.append("Set-Cookie", c);
+  return h;
+}
+const hasCookie = (cookie: Cookies) => (Array.isArray(cookie) ? cookie.some(Boolean) : Boolean(cookie));
+
+function html(body: string, status = 200, cookie?: Cookies, cache = NO_STORE): Response {
   // Never let a response that sets a cookie be shared-cached.
-  const cc = cookie ? NO_STORE : cache;
+  const cc = hasCookie(cookie) ? NO_STORE : cache;
   const headers: Record<string, string> = {
     "Content-Type": HTML,
     "Cache-Control": cc,
   };
   if (cc !== NO_STORE) headers["Vary"] = "Cookie";
-  if (cookie) headers["Set-Cookie"] = cookie;
-  return new Response(body, { status, headers });
+  return new Response(body, { status, headers: withCookies(headers, cookie) });
 }
 
-function json(data: unknown, status = 200, cookie?: string, cache = NO_STORE): Response {
-  const cc = cookie ? NO_STORE : cache;
+function json(data: unknown, status = 200, cookie?: Cookies, cache = NO_STORE): Response {
+  const cc = hasCookie(cookie) ? NO_STORE : cache;
   const headers: Record<string, string> = {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": cc,
   };
   if (cc !== NO_STORE) headers["Vary"] = "Cookie";
-  if (cookie) headers["Set-Cookie"] = cookie;
-  return new Response(JSON.stringify(data), { status, headers });
+  return new Response(JSON.stringify(data), { status, headers: withCookies(headers, cookie) });
 }
 
-function redirect(to: string, cookie?: string): Response {
+function redirect(to: string, cookie?: Cookies): Response {
   const headers: Record<string, string> = { Location: to, "Cache-Control": "no-store" };
-  if (cookie) headers["Set-Cookie"] = cookie;
-  return new Response(null, { status: 303, headers });
+  return new Response(null, { status: 303, headers: withCookies(headers, cookie) });
 }
 
 /**
@@ -939,6 +1026,7 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
 
     // Description: the most specific source available, HTML-stripped + truncated.
     const descSource =
+      (product && String(product.seo_description ?? "")) ||
       (product && String(product.description ?? "")) ||
       (collection && String(collection.description ?? "")) ||
       String(shop.description ?? "") ||
@@ -1063,6 +1151,73 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
 }
 
 // ---- GET --------------------------------------------------------------------
+/**
+ * "Added to bag" on the theme shop, recorded on the server. The theme's own
+ * add-to-bag is a form or an AJAX post to /cart/add, which no browser script
+ * sees reliably, so the cart route records it against the shopper's bb_vid
+ * cookie (the id the shop's tracking script already uses). Never awaited and
+ * never allowed to fail the add itself.
+ */
+function recordAdds(req: Request, catalog: Catalog, adds: { id: string; quantity: number }[]): string {
+  const m = (req.headers.get("cookie") ?? "").match(/(?:^|;\s*)bb_vid=([^;]+)/);
+  const visitorId = m ? decodeURIComponent(m[1]).slice(0, 80) : "";
+  // Meta: AddToCart, by SKU, sent from here because this is the one place that
+  // sees every add on the theme shop (forms and AJAX alike). The same events,
+  // with the same ids, go back to the browser in the bb_meta_atc cookie so the
+  // pixel fires them too and Meta keeps one of each.
+  const forBrowser: { id: string; d: Record<string, unknown> }[] = [];
+  for (const a of adds) {
+    const hit = catalog.variantById.get(a.id);
+    if (!hit) continue;
+    const sku = metaContentId(hit.variant.sku, String(hit.variant.id ?? a.id));
+    const price = Number(hit.variant.price) / 100;
+    const eventId = `atc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const customData = {
+      content_type: "product",
+      content_ids: [sku],
+      content_name: String(hit.product.title ?? "").slice(0, 80),
+      contents: [{ id: sku, quantity: a.quantity, item_price: price }],
+      value: Math.round(price * a.quantity * 100) / 100,
+      currency: "EGP",
+    };
+    if (forBrowser.length < 5) forBrowser.push({ id: eventId, d: customData });
+    void sendServerEvent({
+      name: "AddToCart",
+      eventId,
+      headers: req.headers,
+      sourceUrl: req.headers.get("referer") || `${publicSiteUrl()}/shop${String(hit.product.url ?? "")}`,
+      customData,
+    });
+  }
+  const metaCookie = forBrowser.length
+    ? `bb_meta_atc=${encodeURIComponent(JSON.stringify(forBrowser))}; Path=/; Max-Age=120; SameSite=Lax`
+    : "";
+  if (!visitorId) return metaCookie;
+  for (const a of adds) {
+    const hit = catalog.variantById.get(a.id);
+    if (!hit) continue;
+    void trackShopper({
+      visitorId,
+      phone: null,
+      channel: "shop",
+      platform: "web",
+      event: {
+        type: "add_to_cart",
+        path: String(hit.product.url ?? ""),
+        productId: a.id,
+        productName: String(hit.product.title ?? ""),
+        imageUrl: (() => {
+          const fi = hit.product.featured_image as unknown;
+          return typeof fi === "string" ? fi : ((fi as { src?: string } | null)?.src ?? null);
+        })(),
+        value: Number(hit.variant.price) / 100,
+        quantity: a.quantity,
+      },
+    }).catch(() => {});
+  }
+  return metaCookie;
+}
+
 export async function handleStorefrontGet(
   req: Request,
   config: MountConfig,
@@ -1077,6 +1232,11 @@ export async function handleStorefrontGet(
 async function storefrontGet(req: Request, config: MountConfig): Promise<Response> {
   const { mount, themeId, shopName } = config;
   const { path, query } = pathAndQuery(req, mount);
+  // The shopper's language. Products and collections with stored text render
+  // in it; what to display reads `shown()`, while stock and cart arithmetic
+  // keep reading the plain catalogue.
+  const locale = shopperLocale(req);
+  const shown = () => getStorefrontCatalog(mount, locale);
 
   // A product's address follows its title, so renaming one would break every
   // link already shared on WhatsApp, printed in an advert or indexed by
@@ -1116,15 +1276,16 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // checkout, so the shopper sees what actually happened.
     const added = next.find((l) => l.id === id)?.quantity ?? 0;
     if (id && added === 0) return redirect(`${mount}/cart`, cookie);
+    const metaCookie = id ? recordAdds(req, catalog, [{ id, quantity: qty }]) : "";
     const dest = safeReturnTo(String(query.return_to ?? ""), mount);
-    return redirect(dest ?? `${mount}/cart`, cookie);
+    return redirect(dest ?? `${mount}/cart`, [cookie, metaCookie]);
   }
 
   // --- Shopify AJAX / JSON endpoints ---------------------------------------
   if (path === "/cart.js" || path === "/cart.json") {
     // Personalized (this shopper's cart) — never share-cache.
-    const catalog = await getStorefrontCatalog(mount);
-    return json(cartJson(buildCart(lines, catalog, mount)));
+    const catalog = await shown();
+    return json(cartJson(await buildPricedCart(lines, catalog, mount)));
   }
 
   if (path.startsWith("/products/") && path.endsWith(".js")) {
@@ -1133,7 +1294,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // carries stock and must be as fresh as the page itself — a shared-cached
     // copy would let the picker offer more units than are actually left.
     await refreshProductStock(mount, handle);
-    const catalog = await getStorefrontCatalog(mount);
+    const catalog = await shown();
     const product = catalog.productByHandle.get(handle);
     if (!product) return json({ error: "not_found" }, 404);
     return json(product, 200, undefined, NO_STORE);
@@ -1144,7 +1305,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   if (path === "/search/suggest") {
     const terms = String(query.q ?? "").trim();
     if (!terms) return html('<div class="predictive-search"></div>', 200, undefined, shared);
-    const catalog = await getStorefrontCatalog(mount);
+    const catalog = await shown();
     // AI-rank the matches when a key is set; a slow/failed call (or no key)
     // transparently falls back to the keyword order inside aiRankSearch.
     const results = (await aiRankSearch(catalog, terms)).slice(0, 8);
@@ -1153,8 +1314,10 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // Product recommendations (Shopify's API): power "you may also like" and the
   // bundle widget with real, random products so no collection is required.
   if (path.startsWith("/recommendations/products")) {
-    const catalog = await getStorefrontCatalog(mount);
-    const excludeId = String(query.product_id ?? "");
+    const catalog = await shown();
+    // Shopify asks by product_id; the "You may also like" row asks by handle.
+    const byHandle = query.handle ? catalog.productByHandle.get(String(query.handle)) : null;
+    const excludeId = String(query.product_id ?? (byHandle ? byHandle.id : ""));
     const limit = Math.max(1, Math.min(12, Number(query.limit) || 4));
     // Prefer AI related products when a key is set; otherwise the random pick.
     const recs = (await relatedProducts(catalog, excludeId, limit)).map((p: any) => ({
@@ -1260,6 +1423,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     shopName,
     inspect,
     customPage,
+    locale,
   });
   // Inject the language toggle + Arabic translation, plus a stock guard that
   // caps every quantity stepper to live stock, on every page.
@@ -1284,7 +1448,21 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // browser once the page is open.
   const nudge = previewing ? "" : offerScript(mount);
   const counter = previewing ? "" : analyticsScript(mount);
-  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount)}${cartSync}${accountLinkScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
+  // Text this page already shows from a stored Arabic translation is not sent
+  // to machine translation. The translator skips anything with Arabic letters
+  // on its own; this names the stored Arabic that has none (a title that is
+  // only a brand name), and only the entries that are actually on the page.
+  let keepAsIs: string[] = [];
+  if (locale === "ar") {
+    try {
+      keepAsIs = latinArabicStrings(await shown()).filter(
+        (s) => res.html.includes(s) || res.html.includes(escHtml(s)),
+      );
+    } catch {
+      keepAsIs = [];
+    }
+  }
+  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount, keepAsIs)}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
   const withLoc = res.html.includes("</body>")
     ? res.html.replace(/<\/body>/i, `${inject}</body>`)
     : res.html + inject;
@@ -1306,7 +1484,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   if (res.status === 200 && !/^\/(cart|checkout|account)(?:[/?#]|$)/i.test(path)) {
     try {
       const seo = await readSeoSettings();
-      const seoCatalog = await getStorefrontCatalog(mount);
+      const seoCatalog = await shown();
       finalHtml = injectSeoHead(clean, {
         origin: originOf(req),
         mount,
@@ -1336,6 +1514,11 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
         cacheable && !stockSensitive
           ? "public, max-age=15, s-maxage=15, stale-while-revalidate=86400"
           : "private, no-store",
+      // The page now differs by the sf_locale cookie (Arabic text is rendered
+      // here, not only swapped in the browser), so a shared cache must not
+      // hand one language's copy to the other. Varnish already never shares a
+      // request that carries cookies; this says so to any other cache too.
+      ...(cacheable && !stockSensitive ? { Vary: "Cookie" } : {}),
     },
   });
 }
@@ -1463,13 +1646,19 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     const id = requested[0]?.id ?? "";
 
     for (const it of requested) next = addLine(next, it.id, it.quantity);
+    let metaCookie = "";
+    try {
+      metaCookie = recordAdds(req, await catalogFor(), requested);
+    } catch {
+      /* tracking never fails an add */
+    }
 
     // Only an AJAX reply needs the catalog, because it answers with cart JSON.
     if (ajax) {
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
       const cookie = cartCookie(next);
-      const cart = cartJson(buildCart(next, catalog, mount));
+      const cart = cartJson(await buildPricedCart(next, catalog, mount));
       const inCart = new Map((cart.items as any[]).map((i) => [String(i.id), i]));
       const added = requested.map((r) => inCart.get(r.id)).filter(Boolean);
 
@@ -1493,7 +1682,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       }
       // Shopify replies with the added line for a single add, and {items:[…]}
       // for a multi-line one.
-      return json(multi ? { items: added } : (added[0] ?? cart), 200, cookie);
+      return json(multi ? { items: added } : (added[0] ?? cart), 200, [cookie, metaCookie]);
     }
 
     // A plain form post just redirects, so it clamps against a targeted stock
@@ -1510,9 +1699,9 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       // Straight to checkout rather than via {mount}/checkout, which only
       // exists to bounce here — that hop cost a full round trip on the path a
       // shopper is most impatient about.
-      return redirect("/store/checkout", cookie);
+      return redirect("/store/checkout", [cookie, metaCookie]);
     }
-    return redirect(`${mount}/cart`, cookie);
+    return redirect(`${mount}/cart`, [cookie, metaCookie]);
   }
 
   if (base === "/cart/change") {
@@ -1524,7 +1713,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
       const cookie = cartCookie(next);
-      return json(cartJson(buildCart(next, catalog, mount)), 200, cookie);
+      return json(cartJson(await buildPricedCart(next, catalog, mount)), 200, cookie);
     }
     next = await clampLinesToStockDirect(next);
     return redirect(`${mount}/cart`, cartCookie(next));
@@ -1534,7 +1723,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     const cookie = cartCookie([]);
     if (ajax) {
       const catalog = await catalogFor();
-      return json(cartJson(buildCart([], catalog, mount)), 200, cookie);
+      return json(cartJson(await buildPricedCart([], catalog, mount)), 200, cookie);
     }
     return redirect(`${mount}/cart`, cookie);
   }
@@ -1557,7 +1746,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     if (ajax) {
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
-      return json(cartJson(buildCart(next, catalog, mount)), 200, cartCookie(next));
+      return json(cartJson(await buildPricedCart(next, catalog, mount)), 200, cartCookie(next));
     }
     next = await clampLinesToStockDirect(next);
     const cookie = cartCookie(next);

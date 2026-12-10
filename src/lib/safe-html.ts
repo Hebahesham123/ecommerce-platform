@@ -35,3 +35,30 @@ export function safeBlogHtml(html: string | null | undefined): string {
 export function jsonForScript(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
+
+/**
+ * The "Custom HTML" section of an email template. Emails are mostly tables and inline
+ * styles, so those stay; scripts, event handlers, forms, iframes and javascript: links go.
+ * Cleaned when a template is saved, because the editor shows it inside the dashboard.
+ */
+export function safeEmailHtml(html: string | null | undefined): string {
+  return sanitizeHtml(String(html ?? ""), {
+    allowedTags: sanitizeHtml.defaults.allowedTags.concat([
+      "img", "h1", "h2", "span", "u", "s", "center", "font", "table", "thead", "tbody", "tfoot", "tr", "td", "th",
+    ]),
+    allowedAttributes: {
+      "*": ["style", "class", "dir", "align", "valign", "width", "height", "bgcolor"],
+      a: ["href", "name", "target", "rel", "title"],
+      img: ["src", "alt", "title", "width", "height", "border"],
+      table: ["cellpadding", "cellspacing", "border", "role"],
+      td: ["colspan", "rowspan"],
+      th: ["colspan", "rowspan"],
+      font: ["color", "face", "size"],
+    },
+    allowedSchemes: ["http", "https", "mailto", "tel"],
+    allowedSchemesByTag: { img: ["http", "https"] },
+    transformTags: {
+      a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer" }, true),
+    },
+  });
+}

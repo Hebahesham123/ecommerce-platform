@@ -1,6 +1,7 @@
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import * as storage from "@/lib/storage";
+import { shopImageUrl } from "@/lib/theme-links";
 import {
   DEFAULT_SCREENS,
   DEFAULT_SETTINGS,
@@ -53,17 +54,15 @@ function handleOf(...candidates: unknown[]): string {
 }
 
 /**
- * Images are the one thing that cannot come across.
- *
- * The theme refers to them as `shopify://shop_images/…`, which is a pointer
- * into the Shopify account the theme was exported from. This platform has no
- * such account and the files are not in the bundle, so the reference resolves
- * to nothing — on the website as much as here. Better an empty image the
- * editor flags than a broken URL baked into the app.
+ * The theme refers to its pictures as `shopify://shop_images/…`, a pointer
+ * into the Shopify account it was exported from. That store's file CDN still
+ * serves them (shopImageUrl), the same as on the website; anything else that
+ * is not a full https link stays empty for the editor to flag.
  */
 function imageOf(v: unknown): string {
   const s = str(v, 500);
-  return /^https?:\/\//i.test(s) ? s : "";
+  if (/^https?:\/\//i.test(s)) return s;
+  return shopImageUrl(s) ?? "";
 }
 
 /** Two half-headings — "Bags" + "& Clutches" — are one heading to an app. */

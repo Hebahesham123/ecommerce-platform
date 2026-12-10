@@ -26,6 +26,16 @@ attribution all live in `src/lib` and are shared.
 - **Channel** is the `x-store-channel: app | web` header, defaulting to `app`.
   It is attribution only: it decides the label on the row and which Meta
   dataset a purchase reports to. Nothing grants access based on it.
+- **Language** is `?lang=ar | en` on the product and collection routes (and
+  `/home`), or the `Accept-Language` header when there is no `lang`; English
+  when neither names Arabic or English. Product names, descriptions and
+  collection titles come back in that language from the text stored in the
+  dashboard (`products.translations` / `collections.translations`, 0088). A
+  product with no text of its own in that language falls back: Arabic shows
+  the original when the original is Arabic, else the English text, else the
+  original; English shows its own, else the original. The reply's `data.lang`
+  says which language was used. Prices, ids, handles, SKUs and stock never
+  change with the language.
 
 ## Routes
 
@@ -66,12 +76,12 @@ because Liquid needs them; the conversion happens once, in `lib/api/catalog.ts`.
 | POST | `/auth/login` | Sign in a number we already know, return a token |
 | GET | `/me` | Profile and order history |
 | GET | `/recommendations` | Complete your look: products that go with the shopper’s past orders, from the theme’s pairing rules. Guests and first-time shoppers get an empty list |
-| GET | `/home` | The front page in one request: the theme, its blocks' data, menus, collections |
+| GET | `/home` | The front page in one request: the theme, its blocks' data, menus, collections — `?lang=` |
 | GET | `/theme` | How the app should look and what its home screen is made of |
-| GET | `/products` | Catalogue cards — `?q=`, `?collection=`, `?category=`, `?inStock=1`, `?limit=`, `?offset=` |
-| GET | `/products/{id}` | One full product, by variant id **or** website handle |
-| GET | `/collections` | The merchant's published collections, in their order |
-| GET | `/collections/{handle}` | One collection's products — `?sort=`, `?limit=`, `?offset=`; `all` means the whole shop; `?vendor=a,b`, `?minPrice=`, `?maxPrice=`, `?inStock=1`, `?onSale=1` filter before paging; the reply carries `facets` (brands with counts, price span) |
+| GET | `/products` | Catalogue cards — `?q=`, `?collection=`, `?category=`, `?inStock=1`, `?limit=`, `?offset=`, `?lang=`; `q` matches the shown name and the original name |
+| GET | `/products/{id}` | One full product, by variant id **or** website handle — `?lang=`; `description` is the product page's, as HTML |
+| GET | `/collections` | The merchant's published collections, in their order — `?lang=` |
+| GET | `/collections/{handle}` | One collection's products — `?sort=`, `?limit=`, `?offset=`, `?lang=`; `all` means the whole shop; `?vendor=a,b`, `?minPrice=`, `?maxPrice=`, `?inStock=1`, `?onSale=1` filter before paging; the reply carries `facets` (brands with counts, price span) |
 | GET | `/menus` | Every navigation menu, items carrying a typed target |
 | GET | `/menus/{handle}` | One menu — usually `main-menu` or `footer` |
 | GET | `/reviews` | Published reviews; `?featured=1` is the Happy Customers set |

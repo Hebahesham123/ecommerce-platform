@@ -28,7 +28,7 @@ export type SmtpConfig = {
 
 const s = (v: unknown): string => (v == null ? "" : String(v));
 
-async function readSmtp(): Promise<SmtpConfig | null> {
+export async function readSmtp(): Promise<SmtpConfig | null> {
   const env = process.env;
   let cfg: Record<string, unknown> = {};
   if (isSupabaseConfigured()) {
@@ -66,6 +66,7 @@ export async function sendMail(opts: {
   html: string;
   text?: string;
   replyTo?: string;
+  headers?: Record<string, string>;
 }): Promise<{ ok: boolean; error?: string }> {
   const cfg = await readSmtp();
   if (!cfg) return { ok: false, error: "smtp_not_configured" };
@@ -84,9 +85,46 @@ export async function sendMail(opts: {
       html: opts.html,
       text: opts.text,
       replyTo: opts.replyTo,
+      headers: opts.headers,
     });
     return { ok: true };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
+}
+
+/**
+ * One pooled connection for a campaign: opening a new SMTP session per
+ * recipient is slow and is what providers flag. Null when no mailbox is set.
+ */
+export async function bulkSender(): Promise<{
+  send: (m: { to: string; subject: string; html: string; text?: string; headers?: Record<string, string> }) => Promise<{ ok: boolean; error?: string }>;
+  close: () => void;
+  from: string;
+  replyTo: string | null;
+} | null> {
+  const cfg = await readSmtp();
+  if (!cfg) return null;
+  const transport = nodemailer.createTransport({
+    pool: true,
+    maxConnections: 2,
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: { user: cfg.user, pass: cfg.pass },
+  });
+  const from = cfg.fromName ? `${cfg.fromName} <${cfg.fromEmail}>` : cfg.fromEmail;
+  return {
+    from,
+    replyTo: cfg.fromEmail || null,
+    close: () => transport.close(),
+    send: async (m) => {
+      try {
+        await transport.sendMail({ from, to: m.to, subject: m.subject, html: m.html, text: m.text, headers: m.headers });
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    },
+  };
 }

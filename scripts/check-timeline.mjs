@@ -145,9 +145,10 @@ ok("the draft lookup is its own query, so a missing column cannot fail the page"
    /\.from\("store_orders"\)\s*\n\s*\.select\("draft_order_id/.test(timeline));
 
 // ---- a machine-written line is not someone's wording to correct -------------
-// Since 0080 the fulfilled line is a row of its own, so the id test that used
-// to be the whole answer now says "editable" about the database's own account
-// of what happened. Type is the second half of the question.
+// isEditableEntry refuses the derived ids, so the fulfillment, payment and
+// placed lines are already safe. It cannot refuse a real order_events row that
+// nobody typed — "Cancelled", the exchange line, a courier's report — because
+// those carry ordinary uuids. Type is the second half of the question.
 ok("a comment is its author's to fix", isEditableType("comment"));
 for (const t of ["placed", "fulfilled", "unfulfilled", "delivered", "payment",
                  "refund", "return", "exchanged", "tags", "note_edited",
@@ -182,94 +183,74 @@ ok("stock deliberately not put back is worth saying",
 ok("restocking is the normal case and goes unsaid",
    !returnMessage({ reference: "R-1", items: 1, restocked: true }).includes("restocked"));
 
-// ---- THE BUG: the line used to be the fulfillment --------------------------
-// "I make fulfilled, a comment appears; when I delete the fulfilled, the
-// comment is deleted." It was derived from order_fulfillments, so undoing the
-// fulfillment removed the only trace of it. These are the two halves of the
-// fix: the database writes a row, and getOrderTimeline stops inventing one
-// over the top of it.
-const mig = fs.readFileSync(path.join(ROOT, "supabase/migrations/0080_order_timeline_events.sql"), "utf8");
-const body = (name) => {
-  const at = mig.indexOf(`create or replace function public.${name}(`);
-  if (at < 0) throw new Error(`0080 does not define ${name}`);
-  // Each function ends at its dollar-quote delimiter. Built rather than
-  // typed: a single-dollar typo here slices to the end of the file instead,
-  // and every assertion below then reads the whole migration and passes.
-  const end = mig.indexOf("end " + "$".repeat(2) + ";", at);
-  if (end < 0) throw new Error(`cannot find the end of ${name}`);
-  return mig.slice(at, end);
-};
+// ---- the half that was still open: order_events itself ---------------------
+// The fulfillment lines are fixed on main (bf93870) by reading them out of
+// admin_audit, which is append-only by trigger since 0065. Everything else on
+// the timeline is a real order_events row — comments, the note's
+// before-and-after, cancels, holds, invoices, restocks, the exchange line, and
+// the three this branch adds — and order_events had nothing in front of it:
+// no trigger, and 0043's policy handed `authenticated` every right including
+// delete. 0089 closes that.
+const mig = fs.readFileSync(path.join(ROOT, "supabase/migrations/0089_order_events_append_only.sql"), "utf8");
 
-for (const fn of ["order_fulfill", "order_unfulfill", "order_fulfillment_mark_delivered"]) {
-  ok(`${fn} writes its own timeline row`, /insert into order_events/.test(body(fn)));
-}
-ok("fulfilling names the card the screen shows (#<order>-F<n>)",
-   /format\('Fulfilled #%s-F%s/.test(body("order_fulfill")));
-ok("undoing is a line of its own, not a change to the first",
-   /format\('Undid fulfillment #%s-F%s/.test(body("order_unfulfill")));
-ok("delivered by hand says so",
-   /delivered by hand/.test(body("order_fulfillment_mark_delivered")));
-
-// The row has to hang off the ORDER. Hung off the fulfillment it would cascade
-// away with it and nothing would have changed.
-ok("the undo line belongs to the order, not the fulfillment it describes",
-   /values \(\s*\n?\s*v_f\.order_id, 'staff', 'unfulfilled'/.test(body("order_unfulfill")));
-ok("…and so does the fulfilled line",
-   /values \(\s*\n?\s*v_order\.id, 'staff', 'fulfilled'/.test(body("order_fulfill")));
-
-// Undoing must touch no timeline row at all — not delete one, not rewrite one.
-ok("undoing does not delete a timeline row",
-   !/delete from (public\.)?order_events/.test(body("order_unfulfill")));
-ok("nothing anywhere in the tree deletes a timeline row",
-   !/delete from (public\.)?order_events/.test(
-     fs.readdirSync(path.join(ROOT, "supabase/migrations"))
-       .map((f) => fs.readFileSync(path.join(ROOT, "supabase/migrations", f), "utf8"))
-       .join("\n")
-       // 0080's own self-test deliberately tries to, and requires a refusal.
-       .replace(/delete from order_events where order_id = v_oid;/g, ""),
-   ));
-
-// ---- append-only, and the one layer that survives a restore ----------------
 ok("the trigger refuses a delete", /before delete on public\.order_events/.test(mig));
 ok("…and a truncate", /before truncate on public\.order_events/.test(mig));
-ok("the message says why", /order_events is append-only/.test(mig));
+ok("the refusal says why", /order_events is append-only/.test(mig));
+ok("0043's policy is dropped", /drop policy if exists "order_events_auth_all"/.test(mig));
+ok("RLS is left on with none, as admin_audit has been since 0065",
+   /alter table public\.order_events enable row level security;/.test(mig));
+ok("the browser keys lose every right",
+   /revoke all on table public\.order_events from public, anon, authenticated;/.test(mig));
+
 // 02-after-restore.sql re-grants everything to service_role and the dump is
-// restored --no-privileges, so the REVOKE is the layer that does NOT last.
-// The trigger is schema, so it does. Both are written; only one is relied on.
+// restored --no-privileges, so the REVOKE is the layer that does NOT last. The
+// trigger is schema, so it does. Both are written; only one is relied on.
 ok("delete is not granted back to the server",
    /grant select, insert, update on table public\.order_events to service_role;/.test(mig)
    && !/grant[^;]*delete[^;]*on table public\.order_events/.test(mig));
+ok("…and the migration says which layer survives a restore",
+   /--no-privileges/.test(mig) && /part of the schema/.test(mig));
+
 // An order must still be deletable: the cascade fires once the parent is gone,
 // which is how it is told apart from someone deleting one line.
 ok("an order can still be deleted, timeline and all",
    /not exists \(select 1 from public\.store_orders where id = old\.order_id\)/.test(mig));
 
-// ---- the history the derived line was carrying ------------------------------
-ok("existing fulfillments get the row they never had",
-   /insert into public\.order_events[\s\S]{0,900}from public\.order_fulfillments f/.test(mig));
-ok("the backfill keeps each line at the time it happened",
-   /f\.created_at\s*\nfrom public\.order_fulfillments/.test(mig));
-ok("running it twice adds nothing",
-   /where not exists \(\s*\n\s*select 1 from public\.order_events e/.test(mig));
+// UPDATE has to stay open or two shipped features break quietly: the staff
+// note is re-wordable on main, and updateOrderEvent is waiting on sign-ins.
+ok("a correction still goes through", /ok_update/.test(mig));
+ok("…and the self-test says what breaks if it does not",
+   /the note and updateOrderEvent are walled off/.test(mig));
 
-// ---- and the self-test asks the question the bug was ------------------------
-ok("the self-test undoes a fulfillment and requires the line to survive",
-   /ok_survives/.test(mig)
-   && /undoing a fulfillment still erases the record that it happened/.test(mig));
-ok("…and requires the undo to leave a line of its own", /ok_undo_line/.test(mig));
-ok("…and that a timeline entry cannot be deleted", /ok_no_delete/.test(mig));
+// The self-test runs as the owner, so what it pins is the trigger and not the
+// REVOKE above it.
+ok("the self-test requires a delete to be refused", /ok_no_delete/.test(mig));
+ok("…and a truncate", /ok_no_trunc/.test(mig));
 ok("…and that deleting an order still works", /ok_cascade/.test(mig));
 
-// ---- the screen stops inventing a line over the row ------------------------
-ok("the derived fulfilled line is skipped once a row exists",
-   /if \(recorded\.has\(s\(f\.id\)\)\) continue;/.test(timeline));
-ok("…and `recorded` is read from the fulfilled rows' own meta",
-   /s\(e\.type\) === "fulfilled"/.test(timeline)
-   && /fulfillment_id/.test(timeline));
-// It must stay, though: on an install without 0080 there are fulfillments and
-// no rows, and the order's history is not where you learn that.
-ok("the derived line is still there for an install without 0080",
-   /id: `ful-\$\{s\(f\.id\)\}`/.test(timeline));
+// Nothing anywhere may delete a timeline row.
+ok("no migration deletes a timeline row",
+   !/delete from (public\.)?order_events/.test(
+     fs.readdirSync(path.join(ROOT, "supabase/migrations"))
+       .map((f) => fs.readFileSync(path.join(ROOT, "supabase/migrations", f), "utf8"))
+       .join("\n")
+       // 0089's own self-test deliberately tries to, and requires a refusal.
+       .replace(/delete from order_events where id = v_eid;/g, ""),
+   ));
+ok("…and neither does the application",
+   !/from\("order_events"\)[\s\S]{0,40}\.delete\(/.test(actionsSrc));
+
+// ---- main's fix is the one the fulfillment lines come through --------------
+// Written down here so this branch cannot quietly grow a second source for
+// them: two sources would show every fulfillment twice.
+ok("the fulfillment lines are read from the audit log",
+   /\.in\("action", \["order\.fulfill", "order\.unfulfill", "order\.fulfillment_delivered"\]\)/.test(timeline));
+ok("…and the audit-derived ids are not offered an edit",
+   !isEditableEntry("aud-3f0b1a52-9c4e-4d1f-b2a7-6e5d4c3b2a19"));
+ok("…with the fulfillment row still the fallback for older orders",
+   /if \(auditedFulfillments\.has\(s\(f\.id\)\)\) continue;/.test(timeline));
+ok("this branch writes no fulfillment line of its own",
+   !/type: "fulfilled"[\s\S]{0,200}logEvent/.test(actionsSrc));
 
 // ---- the actions that used to leave no trace -------------------------------
 ok("a tag change is recorded", /type: "tags"/.test(actionsSrc) && /tagsMessage\(before, clean\)/.test(actionsSrc));

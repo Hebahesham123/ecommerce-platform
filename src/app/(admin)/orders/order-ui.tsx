@@ -38,7 +38,7 @@ export function fulfillMeta(status: string): StatusMeta {
     case "partial": return { tone: "warning", hollow: false, ar: "مُنفّذ جزئياً", en: "Partially fulfilled" };
     case "delivered": return { tone: "success", hollow: false, ar: "تم التسليم", en: "Delivered" };
     case "returned": return { tone: "critical", hollow: false, ar: "مرتجع", en: "Returned" };
-    default: return { tone: "neutral", hollow: true, ar: "غير مُنفّذ", en: "Unfulfilled" };
+    default: return { tone: "attention", hollow: true, ar: "غير مُنفّذ", en: "Unfulfilled" };
   }
 }
 
@@ -130,9 +130,9 @@ export function TimelineRow({ orderNumber, ar, entry, onChanged, fmtTime }: {
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   // Both: a row of its own to edit, and a line somebody actually wrote. The
-  // fulfilled / unfulfilled / delivered lines are rows since 0080, so the id
-  // test alone would offer a pencil on the database's own account of events.
-  // updateOrderEvent refuses either way — this is the signpost, not the rule.
+  // id test alone would offer a pencil on rows nobody typed — "Cancelled", the
+  // exchange line, a courier's report — which carry ordinary uuids.
+  // updateOrderEvent refuses either way; this is the signpost, not the rule.
   const editable = isEditableEntry(entry.id) && isEditableType(entry.type);
   // A note change carries its wording and an order edit carries its changes;
   // everything else is just the one line.

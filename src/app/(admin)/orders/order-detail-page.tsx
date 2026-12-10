@@ -1,5 +1,6 @@
 "use client";
 
+import { Breadcrumb } from "@/components/page-header";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n, egp, num } from "@/lib/i18n";
@@ -47,7 +48,6 @@ import { getShipmentForOrder, assignOrderToCourier, confirmCourierReport, listCo
 import { SHIPMENT_STATUS, COLLECTION_METHODS, collectionMethodLabel, type Shipment, type Courier } from "@/lib/courier";
 import type { Lang } from "@/lib/i18n";
 import { channelLabel } from "@/lib/channel";
-import { appendNote } from "@/lib/order-note";
 import { remainingOf, remainingTotal, fulfillmentName, courierSpeaksFor, canMarkDelivered } from "@/lib/fulfillment";
 import { discountTypeLabel, type DiscountType } from "@/lib/discount";
 import { Modal, Field, fieldClass } from "@/components/modal";
@@ -135,16 +135,19 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
     : d?.fulfillmentHold === "on_hold" ? (ar ? "معلّق" : "On hold") : null;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-5" dir={ar ? "rtl" : "ltr"}>
+    <div className="mx-auto max-w-6xl" dir={ar ? "rtl" : "ltr"}>
       {/* Header */}
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Link href={basePath} className="inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink">
+          <div className="no-print hidden sm:block">
+            <Breadcrumb />
+          </div>
+          <Link href={basePath} className="inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink sm:hidden">
             <IcChevron className={`h-4 w-4 ${ar ? "rotate-0" : "rotate-180"}`} />
             {t("nav_orders")}
           </Link>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold text-ink">#{orderNumber}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-ink md:text-2xl">#{orderNumber}</h1>
             <StatusPill label={ar ? pm.ar : pm.en} tone={pm.tone} hollow={pm.hollow} />
             <StatusPill label={ar ? fm.ar : fm.en} tone={fm.tone} hollow={fm.hollow} />
             {holdLabel && <StatusPill label={holdLabel} tone="warning" />}
@@ -1146,26 +1149,32 @@ function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
   /** Hand the saved text back so the page stops showing the old note. */
   onSaved: (note: string) => void;
 }) {
-  const [addition, setAddition] = useState("");
+  const [text, setText] = useState("");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const existing = initial.trim();
-  // Append-only, so a new line goes under what is there, never over it. The
-  // same function the action checks against, so the box cannot build a value
-  // the server would then refuse.
-  const next = appendNote(existing, addition);
+  // The whole note is in the box, so it can be reworded or cleared. The
+  // wording before the save is kept on the timeline by the action.
+  const next = text.trim();
+
+  function open() {
+    setText(existing);
+    setErr(null);
+    setEditing(true);
+  }
 
   function cancel() {
-    setAddition("");
+    setText("");
     setErr(null);
     setEditing(false);
   }
 
   async function save() {
-    if (!addition.trim() || busy) return;
+    if (busy) return;
+    if (next === existing) { cancel(); return; }
     setErr(null);
     setBusy(true);
     const res = await saveAdminNote(orderNumber, next);
@@ -1174,10 +1183,9 @@ function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
     // The save records the change on the timeline; show it straight away
     // rather than making the merchant reload to see what they just did.
     if (res.data) onLogged(res.data);
-    // And tell the page, or `initial` keeps the stale text and the next
-    // addition is appended to a note that is one line out of date.
+    // And tell the page, or `initial` keeps the stale text.
     onSaved(next);
-    setAddition("");
+    setText("");
     setEditing(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
@@ -1189,41 +1197,39 @@ function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
         <span className="text-sm font-semibold text-ink">{ar ? "ملاحظة" : "Note"}</span>
         {!editing && (
           <button
-            onClick={() => setEditing(true)}
-            title={existing ? (ar ? "إضافة سطر" : "Add to the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
-            aria-label={existing ? (ar ? "إضافة سطر" : "Add to the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
+            onClick={open}
+            title={existing ? (ar ? "تعديل الملاحظة" : "Edit the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
+            aria-label={existing ? (ar ? "تعديل الملاحظة" : "Edit the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
             className="text-ink-soft hover:text-ink"
           >
-            {existing ? <IcPlus className="h-4 w-4" /> : <IcEdit className="h-4 w-4" />}
+            <IcEdit className="h-4 w-4" />
           </button>
         )}
       </div>
 
-      <p className="whitespace-pre-wrap text-sm text-ink-muted" dir="auto">
-        {existing || (ar ? "لا توجد ملاحظة بعد." : "No note yet.")}
-        {saved && <span className="ms-2 text-emerald-600">✓</span>}
-      </p>
+      {!editing && (
+        <p className="whitespace-pre-wrap text-sm text-ink-muted" dir="auto">
+          {existing || (ar ? "لا توجد ملاحظة بعد." : "No note yet.")}
+          {saved && <span className="ms-2 text-emerald-600">✓</span>}
+        </p>
+      )}
 
       {editing && (
-        <div className="mt-2">
+        <div>
           <textarea
-            value={addition}
-            onChange={(e) => setAddition(e.target.value)}
-            rows={3}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={4}
             autoFocus
             dir="auto"
-            placeholder={
-              existing
-                ? ar ? "أضيفي سطراً جديداً…" : "Add another line…"
-                : ar ? "اكتبي ملاحظة…" : "Write a note…"
-            }
+            placeholder={ar ? "اكتبي ملاحظة…" : "Write a note…"}
             className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600"
           />
           {existing && (
             <p className="mt-1 text-xs text-ink-soft">
               {ar
-                ? "يُضاف تحت ما سبق. ما كُتب من قبل لا يُعدَّل ولا يُحذف."
-                : "Added under what is already there. Nothing already written is changed or removed."}
+                ? "النص السابق يبقى محفوظاً في سجل الطلب."
+                : "The previous wording stays in the order's history."}
             </p>
           )}
           {err && <p className="mt-1 text-xs text-rose-600">{err}</p>}
@@ -1233,7 +1239,7 @@ function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
             </button>
             <button
               onClick={save}
-              disabled={busy || !addition.trim()}
+              disabled={busy}
               className="btn-primary h-8 px-3 text-xs disabled:opacity-50"
             >
               {busy ? "…" : ar ? "حفظ" : "Save"}

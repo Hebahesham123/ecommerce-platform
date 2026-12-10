@@ -1,25 +1,30 @@
 /**
  * Which timeline entries are rows of their own.
  *
- * `getOrderTimeline` merges real rows from `order_events` with two kinds of
- * entry it *derives*: the order's own first line, and the payments ledger. A
- * derived entry is given a prefixed id because there is no row behind it —
- * "placed this order" is the order, and a payment line is a row in
- * `order_payments`. Editing one of those from the timeline would change
- * nothing, so they stay read-only.
+ * `getOrderTimeline` merges real rows from `order_events` with entries it
+ * *derives*: the order's own first line, the payments ledger, and the
+ * fulfillment history out of `admin_audit`. A derived entry is given a
+ * prefixed id because there is no `order_events` row behind it — "placed this
+ * order" is the order, a payment line is a row in `order_payments`, and a
+ * fulfillment line is an audit row. Editing one of those from the timeline
+ * would change nothing, so they stay read-only.
  *
- * The fulfillment log used to be derived here too, and that was the bug
- * migration 0080 exists to fix: the line describing a fulfillment WAS the
- * fulfillment, so undoing one deleted the record that it had ever happened.
- * Since 0080, order_fulfill, order_unfulfill and the delivered mark each write
- * their own row, in the same transaction, hung off the ORDER rather than off
- * the fulfillment — so there is nothing for the undo to take away. The `ful-`
- * branch is still in getOrderTimeline for an install that has not applied 0080
- * yet, and is skipped once the row exists.
+ * The fulfillment lines used to come from `order_fulfillments`, and that was
+ * the bug: the line describing a fulfillment WAS the fulfillment, so Undo
+ * deleted the record that it had ever happened. They come from `admin_audit`
+ * now (`aud-` ids), which is append-only by trigger since 0065, so an undo
+ * adds its own line instead of erasing one. The `ful-` branch is the fallback
+ * for fulfillments made before 0078 wrote those audit rows.
+ *
+ * Which leaves what is *not* derived. Comments, the note's before-and-after,
+ * cancels, holds, invoices, restocks, the exchange line, and the tag, return
+ * and courier-report lines are all real `order_events` rows — and that table
+ * had nothing in front of it until 0089: no trigger, and 0043's policy handed
+ * `authenticated` every right on it, delete included.
  *
  * The screen and the server action both ask this one function, so they can
  * never disagree about which entries offer an edit. (Nothing deletes a
- * timeline entry — since 0080 that is true of the database too, by trigger,
+ * timeline entry — since 0089 that is true of the database too, by trigger,
  * not only of the code. See the note where deleteOrderEvent used to be.)
  */
 /**
@@ -37,7 +42,7 @@
  */
 export const TIMELINE_EDITING_ENABLED = false;
 
-const DERIVED = /^(placed|pay|ful)-/;
+const DERIVED = /^(placed|pay|ful|aud)-/;
 
 export function isEditableEntry(id: string): boolean {
   return id.length > 0 && !DERIVED.test(id);
@@ -87,14 +92,18 @@ export function placedMessage(o: {
  * Which kinds of line a person may correct.
  *
  * `isEditableEntry` above answers "is there a row behind this at all", which
- * is not the same question. Since 0080 the fulfilled / unfulfilled / delivered
- * lines ARE rows of their own — written by the database inside the same
- * transaction as the thing they record — so the id test alone would start
- * offering a pencil on them the day TIMELINE_EDITING_ENABLED goes true.
+ * is not the same question. It refuses the derived ids, so the fulfillment,
+ * payment and placed lines are already safe. What it cannot refuse is a real
+ * `order_events` row that nobody typed: "Cancelled", "Restocked", the
+ * exchange line 0071 writes, a courier's delivery report. Those carry ordinary
+ * uuids, so the id test calls them editable, and the day
+ * TIMELINE_EDITING_ENABLED goes true a pencil would appear on the record of
+ * what happened.
  *
  * A machine-written line is not someone's wording to correct; it is what
  * happened. Only a comment is typed by a person, so only a comment is theirs
- * to fix.
+ * to fix. (The staff note is re-wordable, but through saveAdminNote, which
+ * writes a fresh before-and-after row each time rather than editing one.)
  */
 const EDITABLE_TYPES = new Set(["comment"]);
 

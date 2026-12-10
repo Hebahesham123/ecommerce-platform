@@ -1,0 +1,271 @@
+// The product-copy prompts' writing rules (src/lib/ai-copy-rules.ts), checked
+// before a backfill writes them into every product.
+//
+// Each rule came from a real bad translation: "Comes With Box" came back as
+// "يأتي مع العلبة الأصلية", and "crooked twist" as "لمسة مائلة". The rules are
+// one line each and easy to lose in a tidy-up; the claim guard is the backstop
+// when the model ignores them, so both are checked.
+import fs from "fs";
+import path from "path";
+import ts from "typescript";
+import { fileURLToPath, pathToFileURL } from "url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tmp = path.join(ROOT, "node_modules", ".cache", "check-translation-prompt");
+fs.mkdirSync(tmp, { recursive: true });
+// The pure modules, compiled next door; "@/lib/x" imports point at each other.
+for (const n of ["ai-copy-rules", "content-translations", "translation-backfill"]) {
+  fs.writeFileSync(
+    path.join(tmp, `${n}.mjs`),
+    ts.transpileModule(
+      fs.readFileSync(path.join(ROOT, `src/lib/${n}.ts`), "utf8").replace(/from\s+"@\/lib\/([a-z0-9-]+)"/g, (_m, m) => `from "./${m}.mjs"`),
+      { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+    ).outputText,
+  );
+}
+const R = await import(pathToFileURL(path.join(tmp, "ai-copy-rules.mjs")).href);
+const B = await import(pathToFileURL(path.join(tmp, "translation-backfill.mjs")).href);
+
+// Both prompts must go through copyRulesFor, or the rules below never reach the model.
+const content = fs.readFileSync(path.join(ROOT, "src/lib/ai-content.ts"), "utf8");
+
+let pass = 0, fail = 0;
+const ok = (name, cond, extra = "") => {
+  if (cond) { pass++; console.log("  ok   " + name); }
+  else { fail++; console.log("  FAIL " + name + (extra ? "  -> " + extra : "")); }
+};
+
+// ---- 1. no added claims, in every language -----------------------------------
+for (const lang of ["ar", "en", "both"]) {
+  const rules = R.copyRulesFor(lang);
+  ok(`${lang}: forbids claims the source does not make`, rules.includes(R.NO_ADDED_CLAIMS_RULE));
+}
+for (const word of ['"original"', '"authentic"', '"genuine"', '"أصلي"', '"الأصلية"', "warranty", "country of origin", "material"]) {
+  ok(`the no-claims rule names ${word}`, R.NO_ADDED_CLAIMS_RULE.includes(word));
+}
+ok('the no-claims rule gives the box example ("يأتي مع العلبة", not "العلبة الأصلية")',
+   R.NO_ADDED_CLAIMS_RULE.includes('"يأتي مع العلبة"') && R.NO_ADDED_CLAIMS_RULE.includes('never "يأتي مع العلبة الأصلية"'));
+
+// ---- 2. natural Arabic, not word for word -------------------------------------
+for (const lang of ["ar", "both"]) {
+  const rules = R.copyRulesFor(lang);
+  ok(`${lang}: asks for natural Modern Standard Arabic`, rules.includes(R.NATURAL_ARABIC_RULE));
+}
+ok("en: no Arabic style rule in an English-only prompt", !R.copyRulesFor("en").includes(R.NATURAL_ARABIC_RULE));
+for (const bad of ['never "لمسة مائلة"', 'never "تناسبات أكبر"', "not a word-for-word translation", "short, clear sentences"]) {
+  ok(`the Arabic rule says ${bad}`, R.NATURAL_ARABIC_RULE.includes(bad));
+}
+
+// ---- 3. brand names in Latin letters ------------------------------------------
+for (const lang of ["ar", "both"]) ok(`${lang}: keeps brand names in Latin letters`, R.copyRulesFor(lang).includes(R.BRAND_RULE));
+ok("both prompts take their rules from copyRulesFor",
+   (content.match(/copyRulesFor\(input\.(lang|to)\)/g) ?? []).length === 2,
+   "generateProductCopy and translateProductCopy should each call it once");
+
+// ---- 4. the guard catches the claims the rules forbid --------------------------
+const claims = [
+  ["Comes With Box", "يأتي مع العلبة الأصلية", ["authenticity"]],
+  ["Comes With Box", "يأتي مع العلبة", []],
+  ["Original leather bag", "حقيبة جلد أصلية", []],
+  ["Black bag", "Genuine black bag made in Italy", ["authenticity", "origin"]],
+  ["Gold-tone hoops", "حلق ذهبي اللون", []],
+  ["Silk scarf", "إيشارب حرير", []],
+  ["Scarf", "إيشارب من الحرير مع ضمان سنة", ["warranty", "material"]],
+  ["Crooked twist ring", "خاتم بتصميم ملتوٍ غير متماثل", []],
+];
+for (const [src, outText, want] of claims) {
+  const got = R.addedClaims(src, outText);
+  ok(`addedClaims(${JSON.stringify(src)}, ${JSON.stringify(outText)}) = [${want}]`,
+     JSON.stringify([...got].sort()) === JSON.stringify([...want].sort()), `got [${got}]`);
+}
+
+// ---- 5. "• " features one per line (round 2) -----------------------------------
+for (const lang of ["ar", "en", "both"]) ok(`${lang}: asks for one "• " feature per line`, R.copyRulesFor(lang).includes(R.FEATURE_LINES_RULE));
+const lines = [
+  ["Soft leather tote. • Gold zip • Inner pocket • 30 cm", "Soft leather tote.\n• Gold zip\n• Inner pocket\n• 30 cm"],
+  ["• A • B\n• C", "• A\n• B\n• C"],
+  ["Intro\n\n• One\n• Two", "Intro\n\n• One\n• Two"],
+  ["No features here.", "No features here."],
+  ["حقيبة أنيقة • سحاب ذهبي • جيب داخلي", "حقيبة أنيقة\n• سحاب ذهبي\n• جيب داخلي"],
+];
+for (const [src, want] of lines) {
+  const got = R.featureLines(src);
+  ok(`featureLines(${JSON.stringify(src)})`, got === want, JSON.stringify(got));
+}
+ok("model answers go through featureLines (readCopy)", /description: featureLines\(s\(o\.description\)\)/.test(content));
+
+// ---- 6. SEO written when the source has none (round 2) --------------------------
+const longDesc =
+  "حقيبة Michael Kors Jet Set باللون الأسود بتصميم عملي وأنيق يناسب العمل والخروج اليومي.\n" +
+  "تتسع لكل ما تحتاجينه في يومك.\n" +
+  "• سحاب ذهبي\n• جيب داخلي واسع\n• حزام كتف قابل للتعديل";
+const seo1 = R.fillSeo({ title: "حقيبة Michael Kors Jet Set سوداء", description: longDesc, seoTitle: "", seoDescription: "" });
+ok("empty source SEO: seoTitle is written from the title", seo1.seoTitle === "حقيبة Michael Kors Jet Set سوداء", seo1.seoTitle);
+ok(`empty source SEO: seoDescription ${R.SEO_DESCRIPTION_MIN}-${R.SEO_DESCRIPTION_MAX} chars`,
+   seo1.seoDescription.length >= R.SEO_DESCRIPTION_MIN && seo1.seoDescription.length <= R.SEO_DESCRIPTION_MAX, `${seo1.seoDescription.length}: ${seo1.seoDescription}`);
+ok("seoDescription has no \"• \" bullets", !seo1.seoDescription.includes("•"));
+const seoShort = R.fillSeo({ title: "T", description: "Intro.\n• Gold zip\n• Inner pocket", seoTitle: "", seoDescription: "" });
+ok("features in a built seoDescription are joined with commas", seoShort.seoDescription === "Intro. Gold zip, Inner pocket", seoShort.seoDescription);
+const seo2 = R.fillSeo({ title: "x", description: "y", seoTitle: "A".repeat(30) + " " + "B".repeat(40), seoDescription: "Z ".repeat(120) });
+ok(`a long model seoTitle is cut under ${R.SEO_TITLE_MAX}, at a word`, seo2.seoTitle.length <= R.SEO_TITLE_MAX && !/B/.test(seo2.seoTitle), seo2.seoTitle);
+ok(`a long model seoDescription is cut to ${R.SEO_DESCRIPTION_MAX}`, seo2.seoDescription.length <= R.SEO_DESCRIPTION_MAX);
+const seo3 = R.fillSeo({ title: "T", description: "D", seoTitle: "Kept title", seoDescription: "Kept description" });
+ok("SEO the model wrote is kept", seo3.seoTitle === "Kept title" && seo3.seoDescription.startsWith("Kept description"));
+ok("translateProductCopy fills SEO instead of blanking it", /fillSeo\(\{ title, description, seoTitle: t\.seoTitle, seoDescription: t\.seoDescription \}\)/.test(content));
+
+// ---- 7. glossary, and rule examples are not text to copy (round 2) -------------
+for (const term of ["الجزء العلوي من الحذاء", "النعل الخارجي", "تدرج الألوان"]) ok(`glossary has ${term}`, R.copyRulesFor("ar").includes(term));
+ok("rules say examples are never copied into the output", R.copyRulesFor("ar").includes(R.NO_COPIED_EXAMPLES_RULE) && R.copyRulesFor("en").includes(R.NO_COPIED_EXAMPLES_RULE));
+ok("the idiom examples give no Arabic wording to copy", !/تصميم ملتو|حجم أكبر/.test(R.NATURAL_ARABIC_RULE));
+
+// ---- 8. source problems for the backfill report (round 2) -----------------------
+const problems = [
+  ["Black bag [insert material here]", ["square brackets"]],
+  ["Imported from our Shopify store", ['"Shopify"']],
+  ["Lorem ipsum dolor", ['"lorem"']],
+  ["Size: TBD", ['"TBD"']],
+  ["Volume: xx ml", ['"xx"']],
+  ["Eau de Parfum 100 ml. Also comes as 50ml.", ["different ml values"]],
+  ["عطر 100 مل • 100 ml", []],
+  ["Black bag, size XXL, XX-Large fit", []],
+  ["Clean text, 50 ml", []],
+];
+for (const [src, want] of problems) {
+  const got = R.sourceProblems(src);
+  const okAll = got.length === want.length && want.every((w, i) => got[i].includes(w));
+  ok(`sourceProblems(${JSON.stringify(src)}) = [${want}]`, okAll, `got [${got.join(" | ")}]`);
+}
+// ---- 9. the shared backfill (src/lib/translation-backfill.ts) ---------------------
+// The script and the dashboard page both run it, so it is tested by what it
+// does, against an in-memory database.
+const db = (tables) => {
+  const writes = [];
+  const from = (name) => {
+    const filters = [];
+    let patch = null;
+    const rows = () => tables[name].filter((r) => filters.every((f) => f(r)));
+    const q = {
+      select: () => q,
+      order: () => q,
+      eq: (k, v) => (filters.push((r) => r[k] === v), q),
+      in: (k, vs) => (filters.push((r) => vs.includes(r[k])), q),
+      update: (v) => ((patch = v), q),
+      range: async (a, b) => ({ data: rows().slice(a, b + 1), error: null }),
+      maybeSingle: async () => ({ data: rows()[0] ? structuredClone(rows()[0]) : null, error: null }),
+      then: (res, rej) => {
+        if (patch) {
+          for (const r of rows()) Object.assign(r, patch);
+          writes.push({ table: name, patch });
+        }
+        return Promise.resolve({ data: rows(), error: null }).then(res, rej);
+      },
+    };
+    return q;
+  };
+  return { from, writes };
+};
+const P = (id, title, extra = {}) => ({ id, handle: `h-${id.slice(0, 4)}`, title, seo_title: "", seo_description: "", translations: {}, ...extra });
+const ID = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
+const store = () => ({
+  products: [
+    P(ID(1), "Black Tote Bag"),
+    P(ID(2), "Silk Scarf", { translations: { ar: { title: "إيشارب حرير", description: "إيشارب ناعم.\n• حرير طبيعي", seo_description: "Typed by hand" } } }),
+    P(ID(3), "Perfume [TBD] 100 ml / 50ml"),
+    P(ID(4), ""),
+  ],
+  inventory_items: [
+    { product_id: ID(1), description: "A roomy tote. • Gold zip • Inner pocket", vendor: "Brand" },
+    { product_id: ID(3), description: "", vendor: null },
+  ],
+  collections: [
+    { id: ID(5), handle: "bags", title: "Bags", description: "All our bags", translations: {} },
+    { id: ID(6), handle: "shoes", title: "Shoes", description: "", translations: { ar: { title: "أحذية" } } },
+  ],
+});
+const fakeTranslate = (calls, onCall) => async (input) => {
+  calls.push(input);
+  await onCall?.(input);
+  return { title: `عنوان ${input.title}`, description: "وصف.\n• ميزة", seoTitle: "", seoDescription: "" };
+};
+
+{
+  const t = store();
+  const sb = db(t);
+  const plan = await B.planProducts(sb);
+  ok("plan: a clean untranslated product is to translate", plan.todo.map((x) => x.id).join() === ID(1), plan.todo.map((x) => x.name).join());
+  ok("plan: a translated one is counted, not listed", plan.translated === 1 && !plan.todo.some((x) => x.id === ID(2)));
+  ok("plan: a translation missing SEO is listed for the SEO fill", plan.seoMissing.map((x) => x.id).join() === ID(2));
+  ok("plan: a product with source problems is flagged and left out", plan.flagged.length === 1 && plan.flagged[0].id === ID(3) && plan.flagged[0].problems.length === 3,
+     JSON.stringify(plan.flagged.map((f) => f.problems)));
+  ok("plan: a product with no text is counted as empty", plan.empty === 1);
+  const withFlagged = await B.planProducts(sb, { includeFlagged: true });
+  ok("plan: includeFlagged puts it back in the list", withFlagged.todo.some((x) => x.id === ID(3)));
+  ok("plan: no writes", sb.writes.length === 0);
+}
+{
+  const t = store();
+  const sb = db(t);
+  const calls = [];
+  const r = await B.translateProduct(sb, ID(1), fakeTranslate(calls));
+  ok("translateProduct: ok, with the title it got", r.status === "ok" && r.title === "عنوان Black Tote Bag" && r.to === "ar", JSON.stringify(r));
+  ok("translateProduct: the source description's features reach the AI one per line",
+     calls[0]?.description === "A roomy tote.\n• Gold zip\n• Inner pocket" || calls[0]?.description === "A roomy tote. • Gold zip • Inner pocket", JSON.stringify(calls[0]?.description));
+  ok("translateProduct: saved under translations.ar", t.products[0].translations.ar?.title === "عنوان Black Tote Bag");
+
+  const before = JSON.stringify(t.products[1].translations);
+  const c2 = [];
+  const r2 = await B.translateProduct(sb, ID(2), fakeTranslate(c2));
+  ok("translateProduct: an existing translation is never overwritten (no AI call)", r2.status === "skipped" && r2.reason === "already_translated" && !c2.length && JSON.stringify(t.products[1].translations) === before);
+
+  const c3 = [];
+  const r3 = await B.translateProduct(sb, ID(3), fakeTranslate(c3));
+  ok("translateProduct: a flagged product is skipped without includeFlagged (no AI call)", r3.status === "skipped" && !c3.length);
+  const r3b = await B.translateProduct(sb, ID(3), fakeTranslate(c3), { includeFlagged: true });
+  ok("translateProduct: and translated with it", r3b.status === "ok" && c3.length === 1);
+  ok("translateProduct: passes the request's AI timeout on", (await B.translateProduct(db(store()), ID(1), fakeTranslate(c3), { timeoutMs: 1234 })) && c3.at(-1).timeoutMs === 1234);
+}
+{
+  const t = store();
+  const sb = db(t);
+  // Someone saves a translation in the editor while the AI is working.
+  const r = await B.translateProduct(sb, ID(1), fakeTranslate([], async () => {
+    t.products[0].translations = { ar: { title: "كتبتها بيدي" } };
+  }));
+  ok("translateProduct: text typed meanwhile wins", r.status === "skipped" && r.reason === "translated_meanwhile" && t.products[0].translations.ar.title === "كتبتها بيدي");
+}
+{
+  const t = store();
+  const sb = db(t);
+  const plan = await B.planProducts(sb);
+  const res = await B.fillMissingSeo(sb, plan.seoMissing);
+  const ar = t.products[1].translations.ar;
+  ok("fillMissingSeo: fills the empty SEO title from the translation", res[0]?.status === "ok" && ar.seo_title === "إيشارب حرير", JSON.stringify(ar));
+  ok("fillMissingSeo: keeps the SEO someone typed", ar.seo_description === "Typed by hand");
+  ok("fillMissingSeo: the translation itself is unchanged", ar.title === "إيشارب حرير" && ar.description === "إيشارب ناعم.\n• حرير طبيعي");
+  ok("fillMissingSeo: respects its limit", (await B.fillMissingSeo(db(store()), plan.seoMissing, 0)).length === 0);
+}
+{
+  const t = store();
+  const sb = db(t);
+  const plan = await B.planCollections(sb);
+  ok("collections: plan lists the untranslated one only", plan.todo.map((x) => x.id).join() === ID(5) && plan.translated === 1);
+  const calls = [];
+  const r = await B.translateCollection(sb, ID(5), fakeTranslate(calls));
+  ok("collections: translated and saved, without asking for SEO", r.status === "ok" && calls[0].fillSeo === false && t.collections[0].translations.ar?.title === "عنوان Bags");
+  const r2 = await B.translateCollection(sb, ID(6), fakeTranslate(calls));
+  ok("collections: an existing translation is never overwritten", r2.status === "skipped" && t.collections[1].translations.ar.title === "أحذية");
+}
+
+// The script and the page run this module rather than copies of it.
+const backfill = fs.readFileSync(path.join(ROOT, "scripts/translate-products.mjs"), "utf8");
+const actions = fs.readFileSync(path.join(ROOT, "src/app/(admin)/products/translations/actions.ts"), "utf8");
+ok("the script runs the shared module", /await imp\("translation-backfill"\)/.test(backfill) && !/cleanProductTranslations\(/.test(backfill));
+ok("the script still has --include-flagged", /flag\("include-flagged"\)/.test(backfill) && /includeFlagged: INCLUDE_FLAGGED/.test(backfill));
+ok("the page's actions run the shared module", /from "@\/lib\/translation-backfill"/.test(actions));
+ok("each page request translates one item", /export async function translateOne\(kind: "products" \| "collections", id: string/.test(actions));
+ok("the page's AI timeout keeps two calls under the proxy's 120 s", (() => { const m = actions.match(/AI_TIMEOUT_MS = ([\d_]+)/); return m && 2 * Number(m[1].replace(/_/g, "")) < 120_000; })());
+const exported = [...actions.matchAll(/export async function (\w+)\([^)]*\)[^\n]*\{\s*\n\s*(.*)/g)];
+ok("every page action starts with requireAdmin()", exported.length === 4 && exported.every((m) => /^await requireAdmin\(\);/.test(m[2])), exported.map((m) => m[1]).join());
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

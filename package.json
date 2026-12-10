@@ -36,6 +36,7 @@
     "test:migration": "node scripts/test-migration.mjs",
     "check:inline-edit": "node scripts/check-inline-edit.mjs",
     "check:dedupe": "node scripts/check-dedupe.mjs",
+    "check:translation-prompt": "node scripts/check-translation-prompt.mjs",
     "check:variants": "node scripts/check-variants-schema.mjs",
     "check:sections": "node scripts/check-section-visibility.mjs",
     "check:note": "node scripts/check-order-note.mjs",
@@ -43,6 +44,7 @@
     "check:discount": "node scripts/check-discount.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-sesv2": "^3.1187.0",
     "@supabase/supabase-js": "2.48.1",
     "aws4fetch": "1.0.20",
     "hls.js": "^1.7.3",
@@ -55,6 +57,7 @@
     "recharts": "2.15.0",
     "sanitize-html": "2.18.2",
     "server-only": "^0.0.1",
+    "sharp": "0.35.6",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {

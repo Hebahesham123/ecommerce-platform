@@ -129,8 +129,10 @@ async function callAnthropic(
   system: string | undefined,
   prompt: string,
   maxTokens: number,
+  images: string[] = [],
+  timeoutMs?: number,
 ): Promise<string | null> {
-  const { signal, cancel } = abortAfter(REQUEST_TIMEOUT_MS);
+  const { signal, cancel } = abortAfter(timeoutMs ?? (images.length ? 45_000 : REQUEST_TIMEOUT_MS));
   try {
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -143,7 +145,17 @@ async function callAnthropic(
         model,
         max_tokens: maxTokens,
         ...(system ? { system } : {}),
-        messages: [{ role: "user", content: prompt }],
+        messages: [
+          {
+            role: "user",
+            content: images.length
+              ? [
+                  ...images.map((url) => ({ type: "image", source: { type: "url", url } })),
+                  { type: "text", text: prompt },
+                ]
+              : prompt,
+          },
+        ],
       }),
       signal,
     });
@@ -165,12 +177,22 @@ async function callOpenai(
   system: string | undefined,
   prompt: string,
   maxTokens: number,
+  images: string[] = [],
+  timeoutMs?: number,
 ): Promise<string | null> {
-  const { signal, cancel } = abortAfter(REQUEST_TIMEOUT_MS);
+  const { signal, cancel } = abortAfter(timeoutMs ?? (images.length ? 45_000 : REQUEST_TIMEOUT_MS));
   try {
-    const messages: Array<{ role: string; content: string }> = [];
+    const messages: Array<{ role: string; content: unknown }> = [];
     if (system) messages.push({ role: "system", content: system });
-    messages.push({ role: "user", content: prompt });
+    messages.push({
+      role: "user",
+      content: images.length
+        ? [
+            ...images.map((url) => ({ type: "image_url", image_url: { url } })),
+            { type: "text", text: prompt },
+          ]
+        : prompt,
+    });
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -203,8 +225,16 @@ export async function aiComplete(opts: {
   json?: boolean;
   maxTokens?: number;
   fast?: boolean;
+  /** Public https image URLs the model should look at (product photos). */
+  images?: string[];
+  /**
+   * How long to wait, for a long answer (two languages of product copy).
+   * Default: 20s, or 45s with images.
+   */
+  timeoutMs?: number;
 }): Promise<string | null> {
   const { prompt, json = false, fast = false } = opts;
+  const images = (opts.images ?? []).filter((u) => /^https:\/\//i.test(u)).slice(0, 4);
   const maxTokens = Math.max(1, Math.min(opts.maxTokens ?? 1024, MAX_TOKENS_CAP));
 
   let cfg: AiConfig;
@@ -224,8 +254,8 @@ export async function aiComplete(opts: {
   try {
     const text =
       cfg.provider === "openai"
-        ? await callOpenai(key, model, system, prompt, maxTokens)
-        : await callAnthropic(key, model, system, prompt, maxTokens);
+        ? await callOpenai(key, model, system, prompt, maxTokens, images, opts.timeoutMs)
+        : await callAnthropic(key, model, system, prompt, maxTokens, images, opts.timeoutMs);
     if (text == null) return null;
     if (json) {
       const extracted = extractJson(text);

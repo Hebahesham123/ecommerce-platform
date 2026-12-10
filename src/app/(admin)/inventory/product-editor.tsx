@@ -1,6 +1,8 @@
 "use client";
 
+import { ProductAnalyticsPanel } from "./product-analytics";
 import {
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -27,11 +29,21 @@ import {
 import { ImagePicker } from "@/components/image-picker";
 import { IcX, IcPlus, IcImage, IcTrash, IcLocation, IcUpload } from "@/components/icons";
 import { AiGenerateButton } from "@/components/ai-generate-button";
-import { aiCopy } from "@/app/(admin)/ai/actions";
+import { aiProductCopy, aiTranslateProductCopy } from "@/app/(admin)/ai/actions";
+import type { BilingualProductCopy, LocalizedProductCopy } from "@/lib/ai-content";
+import { getProductSeo, saveProductSeo, getProductTranslations, saveProductTranslations } from "./seo-actions";
+import { originalLangOf, type Locale, type ProductTranslations } from "@/lib/content-translations";
+
+/** One language's text as the editor's tabs hold it. */
+type LangText = { title: string; description: string; seoTitle: string; seoDescription: string };
+const EMPTY_TEXT: LangText = { title: "", description: "", seoTitle: "", seoDescription: "" };
+const sameText = (a: LangText, b: LangText) =>
+  a.title === b.title && a.description === b.description && a.seoTitle === b.seoTitle && a.seoDescription === b.seoDescription;
 
 type TFn = ReturnType<typeof useI18n>["t"];
 type ProductOption = { name: string; values: string[] };
-type Override = { sku: string; price: string; qty: string };
+/** `compare` is the variant's own "before" price; empty means it takes the product's. */
+type Override = { sku: string; price: string; compare: string; qty: string };
 
 const MAX_OPTIONS = 3;
 
@@ -116,6 +128,100 @@ export function ProductEditor({
     setDraft((d) => ({ ...d, [k]: v }));
   }
 
+  // ---- Description & SEO -------------------------------------------------------
+  const [seo, setSeo] = useState<{ seoTitle: string; seoDescription: string }>({ seoTitle: "", seoDescription: "" });
+  const [seoLoaded, setSeoLoaded] = useState<{ seoTitle: string; seoDescription: string } | null>(null);
+  useEffect(() => {
+    if (!item.id) return;
+    getProductSeo(item.id).then((r) => {
+      if (r.ok) {
+        setSeo(r.data);
+        setSeoLoaded(r.data);
+      }
+    });
+  }, [item.id]);
+
+  // ---- Arabic / English tabs ---------------------------------------------------
+  // The product's own name, description and SEO are its ORIGINAL text, in the
+  // language it was written in; that language's tab edits them as before. The
+  // other language's tab edits the stored translation (products.translations,
+  // 0088), which the shop shows to shoppers browsing in that language.
+  const [origLang] = useState<Locale>(() => originalLangOf(item.productName, item.description));
+  const otherLang: Locale = origLang === "ar" ? "en" : "ar";
+  const [langTab, setLangTab] = useState<Locale>(ar ? "ar" : "en");
+  const [trAll, setTrAll] = useState<ProductTranslations>({});
+  const [other, setOther] = useState<LangText>(EMPTY_TEXT);
+  const [otherLoaded, setOtherLoaded] = useState<LangText>(EMPTY_TEXT);
+  const [trMissing, setTrMissing] = useState(false);
+  useEffect(() => {
+    if (!item.id) return;
+    getProductTranslations(item.id).then((r) => {
+      if (!r.ok) {
+        if (r.error === "migration_missing") setTrMissing(true);
+        return;
+      }
+      setTrAll(r.data);
+      const t = r.data[otherLang] ?? {};
+      const loaded: LangText = {
+        title: t.title ?? "",
+        description: t.description ?? "",
+        seoTitle: t.seo_title ?? "",
+        seoDescription: t.seo_description ?? "",
+      };
+      setOther(loaded);
+      setOtherLoaded(loaded);
+    });
+  }, [item.id, otherLang]);
+
+  /** A tab's text: the original fields for the original language, the translation otherwise. */
+  const textOf = (l: Locale): LangText =>
+    l === origLang
+      ? { title: draft.productName, description: draft.description ?? "", seoTitle: seo.seoTitle, seoDescription: seo.seoDescription }
+      : other;
+  /**
+   * Write a tab. The original language's NAME is left alone: renaming a
+   * product moves its address and every variant's name, which is a decision
+   * for the name field at the top, not something a generate button does.
+   */
+  const putText = (l: Locale, v: Partial<LangText>, renameOriginal = false) => {
+    if (l === origLang) {
+      if (renameOriginal && v.title !== undefined) set("productName", v.title);
+      if (v.description !== undefined) set("description", v.description);
+      if (v.seoTitle !== undefined || v.seoDescription !== undefined)
+        setSeo((x) => ({
+          seoTitle: v.seoTitle ?? x.seoTitle,
+          seoDescription: v.seoDescription ?? x.seoDescription,
+        }));
+    } else {
+      setOther((x) => ({ ...x, ...v }));
+    }
+  };
+  const fromCopy = (c: LocalizedProductCopy): LangText => ({
+    title: c.title,
+    description: c.description,
+    seoTitle: c.seoTitle,
+    seoDescription: c.seoDescription,
+  });
+  const hasAny = (t: LangText) => Boolean(t.description.trim() || t.seoTitle.trim() || t.seoDescription.trim());
+  const langLabel = (l: Locale) => (l === "ar" ? "العربية" : "English");
+  /** The options the AI is told about: the ones being created, or this product's variants. */
+  const optionsText = isNew
+    ? validOptions.map((o) => `${o.name}: ${o.values.join(", ")}`)
+    : (() => {
+        const titles = [...new Set(family.map((f) => (f.variantTitle ?? "").trim()).filter((x) => x && x !== "Default Title"))];
+        return titles.length ? [`Variants: ${titles.join(", ")}`] : [];
+      })();
+  const aiInputs = [
+    { label: ar ? "الاسم" : "Name", ok: Boolean(draft.productName.trim()), required: true },
+    { label: ar ? "صورة" : "Photo", ok: draft.images.length > 0, required: true },
+    { label: ar ? "السعر" : "Price", ok: draft.price != null, required: false },
+    { label: ar ? "الماركة/المورّد" : "Brand / vendor", ok: Boolean(draft.vendor?.trim()), required: false },
+    { label: ar ? "الفئة أو النوع" : "Category or type", ok: Boolean(draft.category?.trim() || draft.productType?.trim()), required: false },
+    { label: ar ? "الوسوم" : "Tags", ok: (draft.tags ?? []).length > 0, required: false },
+    { label: ar ? "التنويعات" : "Options", ok: optionsText.length > 0, required: false },
+  ];
+  const aiReady = aiInputs.filter((c) => c.required).every((c) => c.ok);
+
   // ---- which variants show which picture ------------------------------------
   // Two shapes of the same question. A product being created has no variant
   // ids yet, so its combinations stand in for them; an existing product has
@@ -155,7 +261,8 @@ export function ProductEditor({
     return draft.images.filter((u) => usedBy(u).includes(key));
   }
   function ov(key: string): Override {
-    return overrides[key] ?? { sku: "", price: "", qty: "" };
+    const o = overrides[key];
+    return { sku: o?.sku ?? "", price: o?.price ?? "", compare: o?.compare ?? "", qty: o?.qty ?? "" };
   }
   function setOv(key: string, patch: Partial<Override>) {
     setOverrides((o) => ({ ...o, [key]: { ...ov(key), ...patch } }));
@@ -238,6 +345,7 @@ export function ProductEditor({
       imageUrl: draft.images[0] ?? draft.imageUrl ?? "",
     };
 
+    let savedId: string | null = isNew ? null : draft.id;
     if (isNew && multiVariant) {
       const items: InventoryItem[] = combos.map((combo, i) => {
         const key = combo.join(" / ");
@@ -251,6 +359,7 @@ export function ProductEditor({
           variantTitle: key,
           sku: o.sku.trim() || (draft.sku?.trim() ? `${draft.sku.trim()}-${i + 1}` : null),
           price: o.price.trim() ? Number(o.price) : draft.price,
+          compareAtPrice: o.compare.trim() ? Number(o.compare) : draft.compareAtPrice,
           levels:
             qty > 0 && defaultLoc
               ? [
@@ -267,6 +376,7 @@ export function ProductEditor({
       });
       const res = await createItems(items);
       if (!res.ok) return fail(res.error);
+      savedId = res.data.ids[0] ?? null;
       // The pictures are stored on the product and linked to the variants
       // that show them, which is also what makes images/image_url above the
       // database's own projection rather than two copies that can disagree.
@@ -281,6 +391,7 @@ export function ProductEditor({
           : withMedia;
       const res = await createItem(single);
       if (!res.ok) return fail(res.error);
+      savedId = res.data.id;
       const linked = await setVariantImages([
         { itemId: res.data.id, urls: single.images },
       ]);
@@ -333,6 +444,32 @@ export function ProductEditor({
         }
       }
     }
+    // The search snippet lives on the product, so it is written once the
+    // product exists. Skipped when nothing changed.
+    const seoChanged =
+      seo.seoTitle !== (seoLoaded?.seoTitle ?? "") || seo.seoDescription !== (seoLoaded?.seoDescription ?? "");
+    if (savedId && seoChanged) {
+      const s = await saveProductSeo(savedId, seo);
+      if (!s.ok) return fail(s.error);
+    }
+    // The other language's text, also on the product. The original
+    // language's lives in the fields above, so a stored copy of it - which
+    // would outrank them in the shop - is not kept.
+    const otherChanged = !sameText(other, otherLoaded);
+    if (savedId && (otherChanged || trAll[origLang])) {
+      const next: ProductTranslations = {
+        ...trAll,
+        [otherLang]: {
+          title: other.title,
+          description: other.description,
+          seo_title: other.seoTitle,
+          seo_description: other.seoDescription,
+        },
+      };
+      delete next[origLang];
+      const s = await saveProductTranslations(savedId, next);
+      if (!s.ok) return fail(s.error);
+    }
     setSaving(false);
     onSaved();
   }
@@ -372,7 +509,26 @@ export function ProductEditor({
                 {isNew ? t("new_product") : t("edit_product")}
               </h2>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {/* How a customer sees it: the saved product (not unsaved
+                  edits) in the published theme, drafts included. */}
+              {!isNew && item.id && (
+                <>
+                  <a
+                    href={`/products/open?id=${encodeURIComponent(item.id)}&mode=preview`}
+                    target="_blank"
+                    rel="noopener"
+                    className="btn-outline h-9"
+                    title={
+                      ar
+                        ? "كما ستراه العميلة، حتى لو كان مسودة (آخر نسخة محفوظة)"
+                        : "As the customer will see it, even as a draft (last saved version)"
+                    }
+                  >
+                    {ar ? "معاينة" : "Preview"}
+                  </a>
+                </>
+              )}
               <select
                 value={draft.status}
                 onChange={(e) => set("status", e.target.value as ProductStatus)}
@@ -391,6 +547,13 @@ export function ProductEditor({
             </div>
           </div>
 
+          {/* How the product is doing: seen, added, bought, returned. */}
+          {!isNew && item.productName.trim() && (
+            <div className="px-4 pt-4 xl:px-6 xl:pt-6">
+              <ProductAnalyticsPanel productName={item.productName} ar={ar} lang={lang} />
+            </div>
+          )}
+
           {/* Wider screens get more gap and padding as well as more width:
               a 1500px panel with 16px gutters reads as a spreadsheet. */}
           <div className="grid gap-4 p-4 lg:grid-cols-3 xl:gap-6 xl:p-6">
@@ -404,41 +567,6 @@ export function ProductEditor({
                     onChange={(e) => set("productName", e.target.value)}
                     className="inp"
                   />
-                </Field>
-                <Field label={t("fld_description")}>
-                  <div className="space-y-1.5">
-                    <div className="flex justify-end">
-                      <AiGenerateButton
-                        ar={ar}
-                        disabled={!draft.productName.trim()}
-                        disabledHint={ar ? "أدخل اسم المنتج أولاً" : "Enter a product name first"}
-                        run={() =>
-                          aiCopy({
-                            kind: "product",
-                            title: draft.productName,
-                            context: [
-                              draft.category,
-                              draft.vendor,
-                              (draft.tags ?? []).join(", "),
-                            ]
-                              .filter(Boolean)
-                              .join(" · "),
-                            lang: ar ? "ar" : "en",
-                            instructions: ar
-                              ? "اكتب وصفًا جذابًا للمنتج من فقرتين قصيرتين"
-                              : "an engaging product description of 2–3 short paragraphs",
-                          })
-                        }
-                        onResult={(text) => set("description", text)}
-                      />
-                    </div>
-                    <textarea
-                      value={draft.description ?? ""}
-                      onChange={(e) => set("description", e.target.value)}
-                      rows={4}
-                      className="inp h-auto resize-y py-2"
-                    />
-                  </div>
                 </Field>
               </SectionCard>
 
@@ -530,7 +658,7 @@ export function ProductEditor({
                     />
                     {multiVariant && (
                       <div className="mt-3 overflow-x-auto">
-                        <table className="w-full min-w-[420px] text-sm">
+                        <table className="w-full min-w-[500px] text-sm">
                           <thead>
                             <tr className="text-xs text-ink-soft">
                               <th className="px-2 py-2 text-start font-medium">
@@ -541,6 +669,9 @@ export function ProductEditor({
                               </th>
                               <th className="px-2 py-2 text-end font-medium">
                                 {t("fld_price")}
+                              </th>
+                              <th className="px-2 py-2 text-end font-medium">
+                                {t("fld_compare_at")}
                               </th>
                               <th className="px-2 py-2 text-end font-medium">
                                 {t("col_on_hand")}
@@ -580,6 +711,18 @@ export function ProductEditor({
                                     <input
                                       type="number"
                                       min={0}
+                                      value={o.compare}
+                                      onChange={(e) => setOv(key, { compare: e.target.value })}
+                                      placeholder={
+                                        draft.compareAtPrice != null ? String(draft.compareAtPrice) : ""
+                                      }
+                                      className="inp h-8 w-20 text-end"
+                                    />
+                                  </td>
+                                  <td className="px-2 py-2">
+                                    <input
+                                      type="number"
+                                      min={0}
                                       value={o.qty}
                                       onChange={(e) => setOv(key, { qty: e.target.value })}
                                       className="inp h-8 w-16 text-end"
@@ -609,6 +752,213 @@ export function ProductEditor({
                     />
                   </Field>
                 )}
+              </SectionCard>
+
+              {/* Description & SEO, after everything the AI can read */}
+              <SectionCard title={ar ? "الوصف ومحركات البحث" : "Description & SEO"}>
+                <div className="space-y-3">
+                  {/* What the AI will use: photos and name are needed, the rest makes it better. */}
+                  <div className="rounded-xl bg-surface-page p-3">
+                    <div className="mb-2 text-xs font-medium text-ink-muted">
+                      {ar ? "يستخدم الذكاء الاصطناعي ما أدخلته أعلاه:" : "The AI writes from what you entered above:"}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {aiInputs.map((c) => (
+                        <span
+                          key={c.label}
+                          className={`badge ${c.ok ? "bg-emerald-50 text-emerald-700" : c.required ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-ink-muted"}`}
+                        >
+                          {c.ok ? "✓" : "○"} {c.label}
+                          {!c.ok && c.required ? (ar ? " (مطلوب)" : " (required)") : ""}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <AiGenerateButton<BilingualProductCopy | "cancel">
+                        ar={ar}
+                        disabled={!aiReady}
+                        disabledHint={
+                          ar ? "أضيفي اسم المنتج وصورة واحدة على الأقل أولاً" : "Add the product name and at least one photo first"
+                        }
+                        label={ar ? "✨ اكتب اللغتين (عربي + English)" : "✨ Generate both (Arabic + English)"}
+                        run={async () => {
+                          const filled = hasAny(textOf("ar")) || hasAny(textOf("en"));
+                          if (
+                            filled &&
+                            !window.confirm(
+                              ar
+                                ? "سيُستبدل الوصف وبيانات البحث في التبويبين. متابعة؟"
+                                : "This replaces the description and SEO in both tabs. Continue?",
+                            )
+                          )
+                            return "cancel";
+                          const res = await aiProductCopy({
+                            name: draft.productName,
+                            vendor: draft.vendor,
+                            productType: draft.productType,
+                            category: draft.category,
+                            tags: draft.tags ?? [],
+                            price: draft.price,
+                            compareAt: draft.compareAtPrice,
+                            options: optionsText,
+                            images: draft.images.slice(0, 4),
+                            lang: "both",
+                          });
+                          return res && "ar" in res ? res : null;
+                        }}
+                        onResult={(r) => {
+                          if (r === "cancel") return;
+                          putText(origLang, fromCopy(r[origLang]));
+                          putText(otherLang, fromCopy(r[otherLang]));
+                        }}
+                      />
+                    </div>
+                    <p className="mt-2 text-[11px] text-ink-soft">
+                      {ar
+                        ? "يكتب فقط ما أدخلتِه وما يظهر في الصور، ولا يخترع خامات أو مقاسات. أسماء الماركات تبقى بالحروف اللاتينية. راجعي النص قبل الحفظ."
+                        : "It only states what you entered and what the photos show - no invented materials or sizes. Brand names stay in Latin letters. Read it before saving."}
+                    </p>
+                  </div>
+
+                  {/* Arabic / English */}
+                  <div className="flex items-center gap-1 rounded-xl bg-surface-page p-1" role="tablist">
+                    {(["ar", "en"] as const).map((l) => (
+                      <button
+                        key={l}
+                        type="button"
+                        role="tab"
+                        aria-selected={langTab === l}
+                        onClick={() => setLangTab(l)}
+                        className={`h-8 flex-1 rounded-lg text-xs font-medium ${
+                          langTab === l ? "bg-surface text-ink shadow-sm" : "text-ink-muted hover:text-ink"
+                        }`}
+                      >
+                        {langLabel(l)}
+                        {l === origLang ? (ar ? " · الأصل" : " · original") : ""}
+                        {hasAny(textOf(l)) ? " ✓" : ""}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-ink-soft">
+                    {langTab === origLang
+                      ? ar
+                        ? "هذا النص الأصلي للمنتج: يظهر في المتجر لهذه اللغة، وعندما لا توجد ترجمة للغة الأخرى."
+                        : "The product's original text: shown in the shop for this language, and whenever the other language has none."
+                      : ar
+                        ? "ترجمة محفوظة: تظهر للعملاء الذين يتصفحون المتجر بهذه اللغة. اتركيها فارغة لعرض النص الأصلي."
+                        : "A stored translation: shown to shoppers browsing in this language. Leave it empty to show the original."}
+                  </p>
+                  {trMissing && langTab !== origLang && (
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                      {ar
+                        ? "الترجمات تحتاج تطبيق migration 0088 على قاعدة البيانات أولاً؛ الحفظ سيفشل حتى يتم ذلك."
+                        : "Translations need migration 0088 applied to the database first; saving will fail until it is."}
+                    </p>
+                  )}
+
+                  {(() => {
+                    const l = langTab;
+                    const from: Locale = l === "ar" ? "en" : "ar";
+                    const txt = textOf(l);
+                    const dir = l === "ar" ? "rtl" : "ltr";
+                    return (
+                      <div key={l} className="space-y-3" dir={dir} lang={l}>
+                        <div dir={ar ? "rtl" : "ltr"}>
+                          <AiGenerateButton<LocalizedProductCopy | "cancel">
+                            ar={ar}
+                            disabled={!hasAny(textOf(from)) && !textOf(from).title.trim()}
+                            disabledHint={ar ? `اكتبي النص ${langLabel(from)} أولاً` : `Write the ${langLabel(from)} text first`}
+                            label={ar ? `🌐 ترجمة من ${langLabel(from)}` : `🌐 Translate from ${langLabel(from)}`}
+                            run={async () => {
+                              if (
+                                hasAny(txt) &&
+                                !window.confirm(
+                                  ar
+                                    ? `سيُستبدل النص ${langLabel(l)} بترجمة من ${langLabel(from)}. متابعة؟`
+                                    : `This replaces the ${langLabel(l)} text with a translation from ${langLabel(from)}. Continue?`,
+                                )
+                              )
+                                return "cancel";
+                              const src = textOf(from);
+                              return aiTranslateProductCopy({
+                                from,
+                                to: l,
+                                title: src.title,
+                                description: src.description,
+                                seoTitle: src.seoTitle,
+                                seoDescription: src.seoDescription,
+                                vendor: draft.vendor,
+                              });
+                            }}
+                            onResult={(r) => {
+                              if (r !== "cancel") putText(l, fromCopy(r));
+                            }}
+                          />
+                        </div>
+
+                        <Field label={ar ? `اسم المنتج (${langLabel(l)})` : `Product name (${langLabel(l)})`}>
+                          <input
+                            value={txt.title}
+                            onChange={(e) => putText(l, { title: e.target.value }, true)}
+                            placeholder={l === origLang ? "" : draft.productName}
+                            className="inp"
+                          />
+                          {l === origLang && (
+                            <span className="mt-1 block text-[11px] text-ink-soft" dir={ar ? "rtl" : "ltr"}>
+                              {ar
+                                ? "نفس اسم المنتج في الأعلى: تغييره يغيّر رابط المنتج (ويبقى الرابط القديم يعمل)."
+                                : "The same name as at the top: changing it changes the product's address (the old one keeps working)."}
+                            </span>
+                          )}
+                        </Field>
+
+                        <Field label={`${t("fld_description")} (${langLabel(l)})`}>
+                          <textarea
+                            value={txt.description}
+                            onChange={(e) => putText(l, { description: e.target.value })}
+                            rows={8}
+                            className="inp h-auto resize-y py-2"
+                          />
+                        </Field>
+
+                        <Field label={ar ? `عنوان الصفحة في جوجل (${langLabel(l)})` : `Page title / SEO title (${langLabel(l)})`}>
+                          <input
+                            value={txt.seoTitle}
+                            onChange={(e) => putText(l, { seoTitle: e.target.value })}
+                            placeholder={txt.title || draft.productName}
+                            className="inp"
+                          />
+                          <span className={`mt-1 block text-[11px] ${txt.seoTitle.length > 70 ? "text-rose-600" : "text-ink-soft"}`}>
+                            {txt.seoTitle.length} / 70
+                          </span>
+                        </Field>
+                        <Field label={ar ? `الوصف في جوجل (${langLabel(l)})` : `Meta description (${langLabel(l)})`}>
+                          <textarea
+                            value={txt.seoDescription}
+                            onChange={(e) => putText(l, { seoDescription: e.target.value })}
+                            rows={3}
+                            className="inp h-auto resize-y py-2"
+                          />
+                          <span className={`mt-1 block text-[11px] ${txt.seoDescription.length > 160 ? "text-rose-600" : "text-ink-soft"}`}>
+                            {txt.seoDescription.length} / 160
+                          </span>
+                        </Field>
+
+                        {/* How it looks in Google, in this language */}
+                        <div className="rounded-xl border border-line p-3">
+                          <div className="text-[11px] text-ink-soft">{ar ? "معاينة نتيجة البحث" : "Search result preview"}</div>
+                          <div className="mt-1 truncate text-[15px] text-[#1a0dab]">
+                            {(txt.seoTitle || txt.title || draft.productName || (ar ? "عنوان المنتج" : "Product title")).slice(0, 70)}
+                          </div>
+                          <div className="line-clamp-2 text-xs text-ink-muted">
+                            {(txt.seoDescription || txt.description).replace(/\s+/g, " ").slice(0, 160) ||
+                              (ar ? "سيظهر الوصف هنا." : "The description shows here.")}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
               </SectionCard>
 
               {/* Inventory (single variant) */}

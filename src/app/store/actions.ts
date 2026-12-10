@@ -1,7 +1,7 @@
 "use server";
 
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { validateDiscount, type DiscountLine } from "@/lib/discount-engine";
+import { priceDiscounts, type DiscountLine } from "@/lib/discount-engine";
 import { normalizePhone, phoneVariants } from "@/lib/phone";
 import { headers } from "next/headers";
 import { phoneFromToken } from "@/lib/api/token";
@@ -434,7 +434,15 @@ export async function setOrderExperience(
 
 // ---- Discounts --------------------------------------------------------------
 export type CouponPreview =
-  | { ok: true; code: string; label: string; amount: number }
+  | {
+      ok: true;
+      code: string;
+      label: string;
+      /** Everything off the goods: the code plus any automatic discount it combines with. */
+      amount: number;
+      freeShipping?: boolean;
+      applied?: { label: string; amount: number; automatic: boolean; code: string; freeShipping: boolean }[];
+    }
   | {
       ok: false;
       reason: string;
@@ -471,15 +479,48 @@ export async function previewCoupon(
     }
   }
 
-  const v = await validateDiscount(code, { subtotal, items: lines, phone: ph, birthday: bday });
-  return v.ok
-    ? { ok: true, code: v.code, label: v.label, amount: v.amount }
-    : {
-        ok: false,
-        reason: v.reason,
-        requiredAmount: v.requiredAmount,
-        requiredQuantity: v.requiredQuantity,
-      };
+  const priced = await priceDiscounts(code, { subtotal, items: lines, phone: ph, birthday: bday });
+  const v = priced.codeVerdict;
+  if (!v || !v.ok || !priced.code) {
+    return v && !v.ok
+      ? { ok: false, reason: v.reason, requiredAmount: v.requiredAmount, requiredQuantity: v.requiredQuantity }
+      : { ok: false, reason: "unknown" };
+  }
+  return {
+    ok: true,
+    code: priced.code,
+    label: v.label,
+    amount: priced.amount,
+    freeShipping: priced.freeShipping,
+    applied: priced.applied,
+  };
+}
+
+export type AutomaticPreview = {
+  amount: number;
+  freeShipping: boolean;
+  applied: { label: string; amount: number; automatic: boolean; code: string; freeShipping: boolean }[];
+};
+
+/**
+ * The store's automatic discounts on this cart, with no code typed - Shopify
+ * shows them in the summary as soon as the cart qualifies. Preview only; the
+ * order is priced again on the server.
+ */
+export async function previewAutomaticDiscounts(
+  items: CartLine[],
+  phone?: string | null,
+): Promise<AutomaticPreview> {
+  const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
+  const lines: DiscountLine[] = items.map((i) => ({
+    itemId: i.itemId,
+    productName: i.productName,
+    price: i.price,
+    quantity: i.quantity,
+  }));
+  const ph = phone && phone.trim() ? normalizePhone(phone) : null;
+  const priced = await priceDiscounts(null, { subtotal, items: lines, phone: ph });
+  return { amount: priced.amount, freeShipping: priced.freeShipping, applied: priced.applied };
 }
 
 // ---- Place a COD order ------------------------------------------------------

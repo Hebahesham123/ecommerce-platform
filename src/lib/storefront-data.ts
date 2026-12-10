@@ -1,7 +1,22 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { matchesRule } from "@/lib/collections";
+import {
+  matchesCollection,
+  sortProducts as sortCollection,
+  isProductSort,
+  cleanRules,
+  type CollectionRule,
+  type MatchableProduct,
+  type ProductSort,
+} from "@/lib/collections";
+import {
+  cleanCollectionTranslations,
+  cleanProductTranslations,
+  hasTranslations,
+  type CollectionTranslations,
+  type ProductTranslations,
+} from "@/lib/content-translations";
 
 /**
  * Turns the dashboard's inventory into the Shopify-shaped drops a Liquid theme
@@ -86,6 +101,13 @@ export type Catalog = {
   variantById: Map<string, { variant: VariantDrop; product: ProductDrop }>;
   /** Rows the storefront hides (draft/archived/unpriced) — useful for diagnostics. */
   hiddenCount: number;
+  /**
+   * Stored Arabic / English text (0088), by handle, for the products and
+   * collections that have any. Kept beside the drops rather than on them so
+   * it never rides along into product JSON; lib/catalog-locale.ts applies it.
+   */
+  productText?: Map<string, ProductTranslations>;
+  collectionText?: Map<string, CollectionTranslations>;
 };
 
 // ---- Helpers ----------------------------------------------------------------
@@ -238,8 +260,14 @@ function buildProduct(rows: Row[], handle: string, mount: string): ProductDrop {
     variants.length === 1 && variants[0].title === "Default Title";
 
   const first = rows[0];
-  const description = String(rows.find((r) => str(r.description))?.description ?? "");
-  const category = str(first.category);
+  const description = descriptionHtml(String(rows.find((r) => str(r.description))?.description ?? ""));
+  // The product's search snippet (0084); empty means its own title/description.
+  const seoOf = (rows.find((r) => r.products)?.products ?? null) as Record<string, unknown> | null;
+  // Product-level facts, as in Shopify: the first variant that has one. Some
+  // products carry the vendor or type on one variant and a blank on another,
+  // and reading only the first variant dropped them out of their collections.
+  const firstOf = (k: string) => rows.map((r) => str(r[k])).find(Boolean) ?? null;
+  const category = firstOf("category");
 
   return {
     id: String(first.id),
@@ -252,11 +280,13 @@ function buildProduct(rows: Row[], handle: string, mount: string): ProductDrop {
     url,
     description,
     content: description,
+    seo_title: str(seoOf?.seo_title) ?? "",
+    seo_description: str(seoOf?.seo_description) ?? "",
     published_at: String(first.created_at ?? ""),
     created_at: String(first.created_at ?? ""),
     updated_at: String(first.updated_at ?? ""),
-    vendor: str(first.vendor) ?? "",
-    type: str(first.product_type) ?? category ?? "",
+    vendor: firstOf("vendor") ?? "",
+    type: firstOf("product_type") ?? category ?? "",
     tags: tagsOf(rows),
     available: variants.some((v) => v.available),
     price: priceMin,
@@ -305,6 +335,7 @@ function buildCollection(
   title: string,
   products: ProductDrop[],
   mount: string,
+  defaultSort: ProductSort = "manual",
 ): CollectionDrop {
   const featured = (products.find((p) => p.featured_image)?.featured_image ??
     null) as ImageDrop | null;
@@ -327,13 +358,19 @@ function buildCollection(
     all_vendors: [...new Set(products.map((p) => String(p.vendor)).filter(Boolean))],
     current_type: null,
     current_vendor: null,
-    default_sort_by: "manual",
+    // The collection's own order (set in the dashboard), and Shopify's list
+    // of the orders a shopper can switch to. "manual" is that default order.
+    default_sort_by: defaultSort,
     sort_by: null,
     sort_options: [
       { value: "manual", name: "Featured" },
+      { value: "best-selling", name: "Best selling" },
+      { value: "title-ascending", name: "Alphabetically, A-Z" },
+      { value: "title-descending", name: "Alphabetically, Z-A" },
       { value: "price-ascending", name: "Price, low to high" },
       { value: "price-descending", name: "Price, high to low" },
-      { value: "title-ascending", name: "Alphabetically, A-Z" },
+      { value: "created-ascending", name: "Date, old to new" },
+      { value: "created-descending", name: "Date, new to old" },
     ],
     filters: [],
     template_suffix: "",
@@ -411,33 +448,55 @@ export type CollectionDef = {
   title: string;
   description: string | null;
   imageUrl: string | null;
-  ruleType: "manual" | "category" | "vendor" | "tag";
+  ruleType: "manual" | "smart" | "category" | "vendor" | "tag";
   ruleValue: string | null;
+  rules: CollectionRule[];
+  disjunctive: boolean;
+  productsSort: ProductSort;
   /** Product names, in the order the merchant arranged them (manual only). */
   productNames: string[];
+  /** Stored Arabic / English title and description (0088). */
+  translations?: CollectionTranslations;
 };
 
-/** Resolve which products belong to a dashboard-defined collection. */
+/** A storefront product as the collection matcher reads it (prices in EGP). */
+export function matchableDrop(p: ProductDrop): MatchableProduct {
+  return {
+    title: String(p.title ?? ""),
+    productType: (p.type as string | null) || null,
+    category: (p.category as string | null) ?? null,
+    vendor: (p.vendor as string | null) ?? null,
+    tags: p.tags ?? [],
+    variants: (p.variants ?? []).map((v) => ({
+      title: v.title === "Default Title" ? "" : v.title,
+      price: Number(v.price ?? 0) / 100,
+      compareAt: v.compare_at_price == null ? null : Number(v.compare_at_price) / 100,
+      inventory: v.inventory_management === "shopify" ? Number(v.inventory_quantity ?? 0) : null,
+    })),
+  };
+}
+
+/**
+ * Resolve which products belong to a dashboard-defined collection, in the
+ * collection's own order. Same matcher the dashboard uses, so the preview
+ * count always equals what the storefront renders.
+ */
 function membersOf(def: CollectionDef, products: ProductDrop[]): ProductDrop[] {
+  let members: ProductDrop[];
   if (def.ruleType === "manual") {
     const byName = new Map(products.map((p) => [String(p.title).trim().toLowerCase(), p]));
-    return def.productNames
+    members = def.productNames
       .map((n) => byName.get(n.trim().toLowerCase()))
       .filter((p): p is ProductDrop => Boolean(p));
+  } else {
+    members = products.filter((p) => matchesCollection(matchableDrop(p), def));
   }
-  // Same matcher the admin uses, so the preview count always equals what the
-  // storefront renders.
-  return products.filter((p) =>
-    matchesRule(
-      {
-        category: (p.category as string | null) ?? null,
-        vendor: (p.vendor as string | null) ?? null,
-        tags: p.tags ?? [],
-      },
-      def.ruleType,
-      def.ruleValue,
-    ),
-  );
+  return sortCollection(members, def.productsSort, (p) => ({
+    title: String(p.title ?? ""),
+    price: Number(p.price_min ?? 0) / 100,
+    createdAt: String(p.created_at ?? ""),
+    sold: Number(p.sold_count ?? 0),
+  }));
 }
 
 /**
@@ -448,21 +507,82 @@ function membersOf(def: CollectionDef, products: ProductDrop[]): ProductDrop[] {
  * falls back to grouping by `category`, which is how it behaved before the
  * Collections page existed — so a store never loses its navigation.
  */
+/** The dashboard's theme preview, which only the dashboard login can open. */
+export function isPreviewMount(mount: string): boolean {
+  return mount.startsWith("/online-store/themes/");
+}
+
+/**
+ * A plain-text description as HTML. Every description in the store is plain
+ * text, and a theme prints it as HTML, which runs paragraphs and "•" lists
+ * together into one block. Text that already holds tags is left alone.
+ */
+export function descriptionHtml(text: string): string {
+  const t = text.trim();
+  if (!t || /<[a-z][\s\S]*>/i.test(t) || !t.includes("\n")) return t;
+  const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return t
+    .split(/\n\s*\n/)
+    .map((block) => {
+      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+      const bullets = lines.filter((l) => /^[•\-*]\s+/.test(l));
+      if (bullets.length && bullets.length === lines.length)
+        return "<ul>" + lines.map((l) => "<li>" + esc(l.replace(/^[•\-*]\s+/, "")) + "</li>").join("") + "</ul>";
+      const out: string[] = [];
+      let list: string[] = [];
+      const flush = () => {
+        if (list.length) out.push("<ul>" + list.map((l) => "<li>" + esc(l) + "</li>").join("") + "</ul>");
+        list = [];
+      };
+      const para: string[] = [];
+      const flushPara = () => {
+        if (para.length) out.push("<p>" + para.map(esc).join("<br>") + "</p>");
+        para.length = 0;
+      };
+      for (const l of lines) {
+        if (/^[•\-*]\s+/.test(l)) {
+          flushPara();
+          list.push(l.replace(/^[•\-*]\s+/, ""));
+        } else {
+          flush();
+          para.push(l);
+        }
+      }
+      flushPara();
+      flush();
+      return out.join("");
+    })
+    .join("");
+}
+
 export function buildCatalog(
   rows: Row[],
   shop: ShopInfo,
   mount: string,
   defs: CollectionDef[] = [],
   menus: MenuDef[] = [],
+  /** Units sold per product title (lower-cased), for "Best selling". */
+  sold: Map<string, number> = new Map(),
 ): Catalog {
   // Only sellable rows reach the theme: active status and a real price.
+  //
+  // The admin theme preview (behind the dashboard password) also keeps DRAFT
+  // products, so the dashboard's "Preview" button can show a product exactly
+  // as a customer will see it before it is published. Drafts are reachable by
+  // their own page only: they join no collection, search or home listing,
+  // because the preview should otherwise look like the live shop.
+  const previewDrafts = isPreviewMount(mount);
   const sellable: Row[] = [];
+  const drafts: Row[] = [];
   let hidden = 0;
   for (const r of rows) {
     const status = String(r.status ?? "active");
     const price = numOrNull(r.price);
-    if (status !== "active" || price == null || price <= 0) hidden++;
-    else sellable.push(r);
+    if (status === "active" && price != null && price > 0) sellable.push(r);
+    else {
+      hidden++;
+      if (previewDrafts && status === "draft") drafts.push(r);
+    }
   }
 
   // Group variants by the product they belong to. The name is the fallback
@@ -475,6 +595,14 @@ export function buildCatalog(
     groups.get(k)!.push(r);
   }
 
+  // Stored Arabic / English text (0088), read off the same products join.
+  const productText = new Map<string, ProductTranslations>();
+  const noteText = (group: Row[], handle: string) => {
+    const joined = (group.find((r) => r.products)?.products ?? null) as Record<string, unknown> | null;
+    const t = cleanProductTranslations(joined?.translations);
+    if (hasTranslations(t)) productText.set(handle, t);
+  };
+
   const products: ProductDrop[] = [];
   for (const group of groups.values()) {
     // products.handle is unique in the database and survives a rename, with
@@ -485,7 +613,10 @@ export function buildCatalog(
     const joined = group[0].products as { handle?: unknown } | null | undefined;
     const handle = str(joined?.handle) ?? handleize(group[0].product_name);
     products.push(buildProduct(group, handle, mount));
+    noteText(group, handle);
   }
+
+  for (const p of products) p.sold_count = sold.get(String(p.title ?? "").trim().toLowerCase()) ?? 0;
 
   // Merchant-defined collections win; categories are the automatic fallback.
   let defined: CollectionDrop[];
@@ -493,7 +624,7 @@ export function buildCatalog(
     defined = defs
       .filter((d) => d.handle && d.handle !== "all")
       .map((d) => {
-        const c = buildCollection(d.handle, d.title, membersOf(d, products), mount);
+        const c = buildCollection(d.handle, d.title, membersOf(d, products), mount, d.productsSort);
         c.description = d.description ?? "";
         if (d.imageUrl) {
           const img = imageDrop(d.imageUrl, d.title, 1);
@@ -538,7 +669,25 @@ export function buildCatalog(
   }
 
   const productByHandle = new Map(products.map((p) => [p.handle, p]));
+  if (drafts.length) {
+    const draftGroups = new Map<string, Row[]>();
+    for (const r of drafts) {
+      const k = str(r.product_id) ?? (str(r.product_name) ?? String(r.id)).toLowerCase();
+      if (!draftGroups.has(k)) draftGroups.set(k, []);
+      draftGroups.get(k)!.push(r);
+    }
+    for (const group of draftGroups.values()) {
+      const joined = group[0].products as { handle?: unknown } | null | undefined;
+      const handle = str(joined?.handle) ?? handleize(group[0].product_name);
+      if (!productByHandle.has(handle)) {
+        productByHandle.set(handle, buildProduct(group, handle, mount));
+        noteText(group, handle);
+      }
+    }
+  }
   const collectionByHandle = new Map(collections.map((c) => [c.handle, c]));
+  const collectionText = new Map<string, CollectionTranslations>();
+  for (const d of defs) if (d.handle && hasTranslations(d.translations)) collectionText.set(d.handle, d.translations!);
   const variantById = new Map<string, { variant: VariantDrop; product: ProductDrop }>();
   for (const p of products)
     for (const v of p.variants) variantById.set(v.id, { variant: v, product: p });
@@ -552,6 +701,8 @@ export function buildCatalog(
     collectionByHandle,
     variantById,
     hiddenCount: hidden,
+    productText,
+    collectionText,
   };
 }
 
@@ -576,6 +727,13 @@ async function loadCollectionDefs(): Promise<CollectionDef[]> {
       imageUrl: str(r.image_url),
       ruleType: (String(r.rule_type ?? "manual") as CollectionDef["ruleType"]),
       ruleValue: str(r.rule_value),
+      rules: cleanRules(r.rules),
+      disjunctive: r.disjunctive === true,
+      productsSort: isProductSort(r.products_sort)
+        ? r.products_sort
+        : String(r.rule_type ?? "manual") === "manual"
+          ? "manual"
+          : "created-ascending",
       productNames: (Array.isArray(r.collection_products)
         ? (r.collection_products as Row[])
         : []
@@ -584,10 +742,50 @@ async function loadCollectionDefs(): Promise<CollectionDef[]> {
         .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0))
         .map((m) => String(m.product_name ?? ""))
         .filter(Boolean),
+      // `*` brings it once 0088 is applied; before that it is simply absent.
+      translations: cleanCollectionTranslations(r.translations),
     }));
   } catch {
     return [];
   }
+}
+
+/**
+ * Units sold per product, for a collection sorted "Best selling" (Shopify's
+ * default). Counted from the last 5,000 orders that were not cancelled, keyed
+ * by product title the way order lines name what was bought. Cached apart from
+ * the catalog because it changes slowly and reads every order line.
+ */
+let soldCache: { at: number; value: Map<string, number> } | null = null;
+async function loadSoldByTitle(): Promise<Map<string, number>> {
+  if (soldCache && Date.now() - soldCache.at < 5 * 60_000) return soldCache.value;
+  const out = new Map<string, number>();
+  try {
+    const supabase = getServerSupabase();
+    const { data: orders } = await supabase
+      .from("store_orders")
+      .select("id,lifecycle")
+      .order("created_at", { ascending: false })
+      .limit(5000);
+    const kept = (orders ?? [])
+      .filter((o: Row) => !/cancel|void/i.test(String(o.lifecycle ?? "")))
+      .map((o: Row) => String(o.id));
+    for (let i = 0; i < kept.length; i += 500) {
+      const { data: lines } = await supabase
+        .from("store_order_items")
+        .select("product_name,quantity")
+        .in("order_id", kept.slice(i, i + 500));
+      for (const l of (lines ?? []) as Row[]) {
+        const k = String(l.product_name ?? "").trim().toLowerCase();
+        const n = Math.trunc(Number(l.quantity ?? 0));
+        if (k && n > 0) out.set(k, (out.get(k) ?? 0) + n);
+      }
+    }
+  } catch {
+    /* best-selling falls back to the catalog order */
+  }
+  soldCache = { at: Date.now(), value: out };
+  return out;
 }
 
 /**
@@ -674,11 +872,16 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     // `description` and `images` are ~60% of the payload between them and are
     // only read on a product's own page, where loadProductDetail fetches them.
     // Listings need the primary image_url, which stays.
-    const COLUMNS =
+    // products.translations is 0088. Until that is applied on a database the
+    // column does not exist and asking for it fails the whole query, which
+    // would empty the shop - so a refusal naming it is asked again without.
+    const columnsWith = (productCols: string) =>
       "id,product_name,variant_title,sku,barcode,category,vendor,product_type," +
       "tags,price,compare_at_price,status,tracked,image_url,created_at," +
-      "updated_at,product_id,products(handle,title)," +
+      `updated_at,product_id,products(${productCols}),` +
       "inventory_levels(on_hand,committed,incoming)";
+    const WITH_TEXT = columnsWith("handle,title,seo_title,seo_description,translations");
+    const WITHOUT_TEXT = columnsWith("handle,title,seo_title,seo_description");
 
     const { count } = await supabase
       .from("inventory_items")
@@ -687,28 +890,36 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     // Pages are independent, so fetch them together instead of walking the
     // catalog one blocking round trip at a time.
     const pages = Math.max(1, Math.ceil((count ?? 0) / PAGE));
-    const results = await Promise.all(
-      Array.from({ length: pages }, (_, i) =>
-        supabase
-          .from("inventory_items")
-          .select(COLUMNS)
-          .order("created_at", { ascending: true })
-          .range(i * PAGE, i * PAGE + PAGE - 1),
-      ),
-    );
-    const all: Row[] = [];
-    for (const { data, error } of results) {
-      if (error) throw new Error(error.message);
-      all.push(...((data ?? []) as unknown as Row[]));
+    const fetchAll = async (columns: string): Promise<Row[]> => {
+      const results = await Promise.all(
+        Array.from({ length: pages }, (_, i) =>
+          supabase
+            .from("inventory_items")
+            .select(columns)
+            .order("created_at", { ascending: true })
+            .range(i * PAGE, i * PAGE + PAGE - 1),
+        ),
+      );
+      const all: Row[] = [];
+      for (const { data, error } of results) {
+        if (error) throw new Error(error.message);
+        all.push(...((data ?? []) as unknown as Row[]));
+      }
+      return all;
+    };
+    try {
+      rows = await fetchAll(WITH_TEXT);
+    } catch (e) {
+      if (!/translations/i.test((e as Error).message)) throw e;
+      rows = await fetchAll(WITHOUT_TEXT);
     }
-    rows = all;
   } catch {
     // The storefront must still render (empty) if the catalog query fails.
     return buildCatalog([], shop, mount);
   }
 
-  const [collectionDefs, menus] = await Promise.all([loadCollectionDefs(), loadMenus()]);
-  const value = buildCatalog(rows, shop, mount, collectionDefs, menus);
+  const [collectionDefs, menus, sold] = await Promise.all([loadCollectionDefs(), loadMenus(), loadSoldByTitle()]);
+  const value = buildCatalog(rows, shop, mount, collectionDefs, menus, sold);
   cache.set(mount, { at: Date.now(), value });
   return value;
 }
@@ -851,7 +1062,7 @@ async function fetchProductDetail(product: ProductDrop): Promise<ProductDetail> 
     const rows = (data ?? []) as Row[];
     if (!rows.length) return empty;
 
-    const description = String(rows.find((r) => str(r.description))?.description ?? "");
+    const description = descriptionHtml(String(rows.find((r) => str(r.description))?.description ?? ""));
     const gallery = imagesOf(rows);
     const title = String(product.title);
 

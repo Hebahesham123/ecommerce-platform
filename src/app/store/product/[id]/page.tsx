@@ -8,6 +8,8 @@ import { getStoreProduct, type StoreProduct, type StoreVariant } from "../../act
 import { useCart } from "../../cart";
 import { IcChevron } from "@/components/icons";
 import { track } from "@/lib/shopper-client";
+import { metaTrack } from "@/lib/meta-client";
+import { metaContentId } from "@/lib/meta-ids";
 
 /**
  * A path inside this shop, and nothing else.
@@ -105,7 +107,16 @@ export default function ProductPage({ params }: { params: Promise<{ id: string }
           imageUrl: res.data.image,
           value: res.data.priceMin,
         });
-        setVariant(res.data.variants.find((v) => v.available > 0) ?? res.data.variants[0]);
+        const first = res.data.variants.find((v) => v.available > 0) ?? res.data.variants[0];
+        setVariant(first);
+        // Meta: the product on screen, by SKU (the catalog's id).
+        metaTrack("ViewContent", {
+          content_type: "product",
+          content_ids: [first ? metaContentId(first.sku, first.id) : String(id)],
+          content_name: res.data.name,
+          value: Number(first?.price ?? res.data.priceMin ?? 0),
+          currency: "EGP",
+        });
       }
       setLoading(false);
     })();
@@ -300,11 +311,74 @@ export default function ProductPage({ params }: { params: Promise<{ id: string }
                 {ar ? "الوصف" : "Description"}
                 <IcChevron className="h-4 w-4 rotate-90 text-ink-soft" />
               </summary>
-              <p className="mt-2 text-sm leading-relaxed text-ink-muted">{product.description}</p>
+              <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-ink-muted">{product.description}</p>
             </details>
           )}
         </div>
       </div>
+
+      <AlsoLike productId={id} ar={ar} lang={lang} />
     </div>
+  );
+}
+
+type AlsoCard = {
+  id: string;
+  title: string;
+  vendor: string;
+  price: number;
+  compare_at_price: number | null;
+  featured_image: string | null;
+  variants: { id: string }[];
+};
+
+/**
+ * "You may also like": the products most like this one, from the same engine
+ * as the shop and the app (lib/similar-products, via the shop's
+ * recommendations endpoint). Hidden when there is nothing to show.
+ */
+function AlsoLike({ productId, ar, lang }: { productId: string; ar: boolean; lang: "ar" | "en" }) {
+  const [items, setItems] = useState<AlsoCard[]>([]);
+  useEffect(() => {
+    let live = true;
+    fetch(`/shop/recommendations/products?product_id=${encodeURIComponent(productId)}&limit=8`, {
+      headers: { accept: "application/json" },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (live && d && Array.isArray(d.products)) setItems(d.products as AlsoCard[]);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [productId]);
+  if (!items.length) return null;
+  return (
+    <section className="mt-10 border-t border-line pt-6">
+      <h2 className="mb-4 text-lg font-semibold text-ink">{ar ? "قد يعجبك أيضاً" : "You may also like"}</h2>
+      <div className="flex snap-x gap-3 overflow-x-auto pb-2">
+        {items.map((p) => {
+          const href = p.variants?.[0]?.id ? `/store/product/${p.variants[0].id}` : "#";
+          const sale = p.compare_at_price != null && p.compare_at_price > p.price;
+          return (
+            <Link key={p.id} href={href} className="w-[46%] max-w-[220px] shrink-0 snap-start sm:w-[220px]">
+              <span className="block aspect-square overflow-hidden rounded-2xl bg-surface-page">
+                {p.featured_image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={p.featured_image} alt={p.title} loading="lazy" className="h-full w-full object-cover" />
+                ) : null}
+              </span>
+              {p.vendor && <span className="mt-2 block text-[10px] uppercase tracking-widest text-ink-soft">{p.vendor}</span>}
+              <span className="line-clamp-2 block text-sm text-ink">{p.title}</span>
+              <span className="block text-sm font-semibold text-ink">
+                {egp(p.price / 100, lang)}
+                {sale && <s className="ms-1.5 font-normal text-ink-soft">{egp((p.compare_at_price ?? 0) / 100, lang)}</s>}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
   );
 }

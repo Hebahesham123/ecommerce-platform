@@ -61,20 +61,25 @@ const methodKey: Record<PayMethod, DictKey> = {
 
 export const labels = { lifecycleKey, paymentKey, fulfillmentKey, methodKey };
 
-// Tailwind classes per status (tone-mapped, soft backgrounds)
+// Status colours (see .chip in globals.css): one clear colour per status.
 export const tone = {
-  green: "bg-emerald-50 text-emerald-700",
-  amber: "bg-amber-50 text-amber-700",
-  blue: "bg-sky-50 text-sky-700",
-  violet: "bg-violet-50 text-violet-700",
-  rose: "bg-rose-50 text-rose-700",
-  slate: "bg-slate-100 text-slate-600",
+  green: "chip chip-green",
+  amber: "chip chip-amber",
+  yellow: "chip chip-yellow",
+  orange: "chip chip-orange",
+  blue: "chip chip-blue",
+  indigo: "chip chip-indigo",
+  violet: "chip chip-violet",
+  rose: "chip chip-rose",
+  slate: "chip chip-slate",
 };
 
+// Every status has its own colour, so a list can be read at a glance:
+// no two states of the same badge share a hue.
 export const lifecycleTone: Record<Lifecycle, string> = {
-  placed: tone.slate,
+  placed: tone.amber,
   confirmed: tone.blue,
-  packed: tone.violet,
+  packed: tone.indigo,
   shipped: tone.violet,
   completed: tone.green,
   cancelled: tone.rose,
@@ -83,14 +88,24 @@ export const paymentTone: Record<Payment, string> = {
   pending: tone.amber,
   authorized: tone.blue,
   paid: tone.green,
-  refunded: tone.slate,
+  refunded: tone.orange,
 };
 export const fulfillmentTone: Record<Fulfillment, string> = {
-  unfulfilled: tone.slate,
-  assigned: tone.blue,
-  out: tone.amber,
+  unfulfilled: tone.yellow,
+  assigned: tone.indigo,
+  out: tone.blue,
   delivered: tone.green,
   returned: tone.rose,
+};
+
+/** The same colours as solid strokes, for charts that count orders by status. */
+export const lifecycleHex: Record<Lifecycle, string> = {
+  placed: "#f59e0b",
+  confirmed: "#0ea5e9",
+  packed: "#6366f1",
+  shipped: "#8b5cf6",
+  completed: "#10b981",
+  cancelled: "#f43f5e",
 };
 
 /**

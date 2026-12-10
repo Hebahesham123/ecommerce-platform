@@ -4,6 +4,7 @@ import { Liquid } from "liquidjs";
 import {
   fromShopifyUri,
   handleOf,
+  shopImageUrl,
   isBuiltinPagePath,
   menuFor as pickMenu,
 } from "@/lib/theme-links";
@@ -79,6 +80,12 @@ export type RenderInput = {
    * here so the customizer can list hardcoded buttons.
    */
   collectLinks?: (links: FoundLink[]) => void;
+  /**
+   * The shopper's language. "ar" reads the theme's locales/ar.json for `t`
+   * (falling back key by key to the default locale) and marks the page
+   * <html lang="ar" dir="rtl">. Absent means English, as before.
+   */
+  locale?: "ar" | "en";
 };
 
 // ---- Small helpers ----------------------------------------------------------
@@ -129,6 +136,8 @@ function withVersion(url: string, version: string): string {
 function makeUrlResolver(assetBase: string, mount: string, version = "") {
   return (raw: string): string => {
     let u = raw.trim();
+    const shopImg = shopImageUrl(u);
+    if (shopImg) return shopImg;
     // A shopify:// pointer is ours to resolve, not an external URL.
     const fromUri = fromShopifyUri(u);
     if (fromUri) u = fromUri;
@@ -191,7 +200,7 @@ function rewriteUrls(html: string, assetBase: string, mount: string, version = "
 
 // ---- Client bridge ----------------------------------------------------------
 /** Keeps theme JS (fetch/XHR/dynamic forms) pointed at the mounted storefront. */
-function bridgeScript(mount: string, currency: string): string {
+function bridgeScript(mount: string, currency: string, locale = "en"): string {
   const m = JSON.stringify(mount);
   return `<script>(function(){var M=${m};
 function fix(u){try{if(typeof u!=="string"||!u)return u;
@@ -200,7 +209,7 @@ if(u.charAt(0)!=="/")return u;
 if(M&&u.indexOf(M+"/")===0)return u;
 if(/^\\/(cart|products|collections|search|checkout|recommendations|account|pages|blogs|policies)(?:[\\/?#.]|$)/i.test(u))return M+u;
 return u;}catch(e){return u;}}
-window.Shopify=window.Shopify||{};window.Shopify.shop="";window.Shopify.locale="en";
+window.Shopify=window.Shopify||{};window.Shopify.shop="";window.Shopify.locale=${JSON.stringify(locale)};
 window.Shopify.currency={active:${JSON.stringify(currency)},rate:"1.0"};
 window.Shopify.routes=window.Shopify.routes||{root:M+"/"};window.Shopify.designMode=false;
 window.Shopify.formatMoney=window.Shopify.formatMoney||function(c){return (Number(c)/100).toFixed(2);};
@@ -567,6 +576,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const shopName = input.shopName || catalog.shop.name || "Store";
 
   const asset = (name: unknown) =>
+    shopImageUrl(name) ??
     withVersion(`${assetBase}assets/${String(name ?? "").replace(/^\//, "")}`, assetVersion);
 
   // ---- Theme settings -------------------------------------------------------
@@ -588,13 +598,29 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     Object.keys(files).find((k) => /^locales\/en\.json$/.test(k)) ??
     Object.keys(files).find((k) => /^locales\/[\w-]+\.json$/.test(k) && !k.includes("schema"));
   const locale = tryJSON<any>(localeKey ? files[localeKey] : undefined) ?? {};
-  const translate = (key: unknown, ...args: any[]): string => {
-    const parts = String(key ?? "").split(".");
-    let cur: any = locale;
+  // The shopper's language. Arabic reads the theme's own locales/ar.json
+  // (Shopify names it so; "ar.default.json" when Arabic is the default) and
+  // falls back to the default file key by key, so a half-translated theme
+  // shows English for the rest rather than raw keys.
+  const shopperLocale = input.locale === "ar" ? "ar" : "en";
+  const arKey =
+    shopperLocale === "ar"
+      ? Object.keys(files).find((k) => /^locales\/ar(?:-[\w]+)?(?:\.default)?\.json$/i.test(k))
+      : undefined;
+  const localeAr = arKey && arKey !== localeKey ? tryJSON<any>(files[arKey]) : null;
+  const lookup = (root: any, parts: string[]): any => {
+    let cur: any = root;
     for (const p of parts) {
       if (cur && typeof cur === "object" && p in cur) cur = cur[p];
-      else return String(key ?? "");
+      else return undefined;
     }
+    return cur;
+  };
+  const translate = (key: unknown, ...args: any[]): string => {
+    const parts = String(key ?? "").split(".");
+    const fromAr = localeAr ? lookup(localeAr, parts) : undefined;
+    const cur: any = fromAr !== undefined ? fromAr : lookup(locale, parts);
+    if (cur === undefined) return String(key ?? "");
     let out = typeof cur === "string" ? cur : String(key ?? "");
     // liquidjs hands named filter arguments over as [key, value] pairs.
     const named: Record<string, unknown> = {};
@@ -818,7 +844,11 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
 
   const canonicalPath = `${mount}${route.path === "/" ? "/" : route.path}`;
   const pageTitleFor = (): string => {
-    if (route.type === "product" && route.product) return `${route.product.title} — ${shopName}`;
+    if (route.type === "product" && route.product) {
+      // The product's own SEO title when it has one, as Shopify does.
+      const seo = String((route.product as any).seo_title ?? "").trim();
+      return seo || `${route.product.title} — ${shopName}`;
+    }
     if (route.type === "collection" && route.collection) return `${route.collection.title} — ${shopName}`;
     if (route.type === "search") return `Search — ${shopName}`;
     if (route.type === "cart") return `Cart — ${shopName}`;
@@ -886,7 +916,10 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       host: "",
       origin: "",
       path: canonicalPath,
-      locale: { iso_code: "en", endonym_name: "English", primary: true, root_url: routes.root_url },
+      locale:
+        shopperLocale === "ar"
+          ? { iso_code: "ar", endonym_name: "العربية", primary: false, root_url: routes.root_url }
+          : { iso_code: "en", endonym_name: "English", primary: true, root_url: routes.root_url },
     },
     // Boxed so both `{{ template }}` / `template contains 'x'` and
     // `template.name` behave the way Shopify themes expect.
@@ -926,7 +959,10 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       filters: [],
     },
     localization: {
-      language: { iso_code: "en", endonym_name: "English", name: "English", primary: true },
+      language:
+        shopperLocale === "ar"
+          ? { iso_code: "ar", endonym_name: "العربية", name: "Arabic", primary: false }
+          : { iso_code: "en", endonym_name: "English", name: "English", primary: true },
       country: { iso_code: "EG", name: "Egypt", currency: { iso_code: currency, symbol: currency } },
       available_languages: [],
       available_countries: [],
@@ -935,7 +971,10 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     current_tags: [],
     current_page: route.page,
     page_title: pageTitleFor(),
-    page_description: catalog.shop.description,
+    page_description:
+      route.type === "product" && route.product && String((route.product as any).seo_description ?? "").trim()
+        ? String((route.product as any).seo_description).trim()
+        : catalog.shop.description,
     canonical_url: canonicalPath,
     powered_by_link: "",
     content_for_header: "",
@@ -1008,7 +1047,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const imgUrl = (v: any): string => {
     if (!v) return "";
     if (typeof v === "string")
-      return /^https?:\/\//.test(v) || v.startsWith("//") ? v : asset(v);
+      return /^https?:\/\//.test(v) || v.startsWith("//") ? v : shopImageUrl(v) ?? asset(v);
     return String(v.src || v.url || v.preview_image?.src || v || "");
   };
   const withinUrl = (url: any, col: any): string => {
@@ -1489,12 +1528,26 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const cssLinks = cssAssets
     .map((href) => `<link rel="stylesheet" href="${withVersion(href, assetVersion)}" media="all">`)
     .join("");
-  const headInject = `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${cssLinks}${bridgeScript(mount, currency)}${input.inspect ? inspectScript(mount) : ""}`;
+  const headInject = `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${cssLinks}${bridgeScript(mount, currency, shopperLocale)}${input.inspect ? inspectScript(mount) : ""}`;
   html = /<head[^>]*>/i.test(html)
     ? html.replace(/<head[^>]*>/i, (m) => `${m}${headInject}`)
     : /<html[^>]*>/i.test(html)
       ? html.replace(/<html[^>]*>/i, (m) => `${m}<head>${headInject}</head>`)
       : `${headInject}${html}`;
 
+  // An Arabic page is right-to-left from its first byte, not after the
+  // injected script flips it once the page has already been drawn.
+  if (shopperLocale === "ar") html = arabicHtmlTag(html);
+
   return html;
+}
+
+/** <html ...> with lang="ar" dir="rtl", whatever the theme wrote there. */
+function arabicHtmlTag(html: string): string {
+  return html.replace(/<html\b([^>]*)>/i, (_m, attrs: string) => {
+    const rest = String(attrs)
+      .replace(/\s(?:lang|dir)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/\s(?:lang|dir)(?=[\s>]|$)/gi, "");
+    return `<html lang="ar" dir="rtl"${rest}>`;
+  });
 }

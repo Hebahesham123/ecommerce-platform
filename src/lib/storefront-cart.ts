@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
 import type { Catalog, ProductDrop, VariantDrop } from "@/lib/storefront-data";
+import { priceDiscounts } from "@/lib/discount-engine";
 
 /**
  * A cookie-backed cart for theme-rendered pages.
@@ -147,6 +148,57 @@ export function buildCart(
   };
 }
 
+/**
+ * The cart with the store's automatic discounts taken off, as a Shopify cart
+ * shows them before checkout: the total comes down, and each discount is
+ * listed by name in discount_applications / cart_level_discount_applications
+ * (amounts in cents, like every price on the drop). Codes are applied at
+ * checkout; this is the no-code part. Checkout prices everything again on the
+ * server, so this is what to expect, never what is charged.
+ */
+export async function buildPricedCart(
+  lines: CartLine[],
+  catalog: Catalog,
+  mount: string,
+): Promise<CartDrop> {
+  const cart = buildCart(lines, catalog, mount);
+  const items = cart.items as Record<string, any>[];
+  if (!items.length) return cart;
+  try {
+    const priceLines = items.map((i) => ({
+      itemId: String(i.variant_id),
+      productName: String(i.product_title ?? ""),
+      price: Number(i.price) / 100,
+      quantity: Number(i.quantity),
+    }));
+    const subtotal = priceLines.reduce((s, l) => s + l.price * l.quantity, 0);
+    const priced = await priceDiscounts(null, { subtotal, items: priceLines });
+    if (priced.amount <= 0 && !priced.freeShipping) return cart;
+    const cents = Math.round(priced.amount * 100);
+    const applications = priced.applied.map((a) => ({
+      type: "automatic",
+      title: a.label,
+      description: a.label,
+      total_allocated_amount: Math.round(a.amount * 100),
+      value_type: "fixed_amount",
+      value: Math.round(a.amount * 100),
+      target_type: a.freeShipping ? "shipping_line" : "line_item",
+      target_selection: "all",
+      allocation_method: "across",
+    }));
+    return {
+      ...cart,
+      total_price: Math.max(0, Number(cart.total_price) - cents),
+      total_discount: Number(cart.total_discount) + cents,
+      cart_level_discount_applications: applications,
+      discount_applications: applications,
+    };
+  } catch {
+    // A cart that cannot be priced still shows; checkout prices it anyway.
+    return cart;
+  }
+}
+
 /** Shopify's /cart.js JSON shape (used by AJAX themes). */
 export function cartJson(cart: CartDrop): Record<string, unknown> {
   return {
@@ -180,6 +232,8 @@ export function cartJson(cart: CartDrop): Record<string, unknown> {
     original_total_price: cart.original_total_price,
     items_subtotal_price: cart.items_subtotal_price,
     total_discount: cart.total_discount,
+    cart_level_discount_applications: cart.cart_level_discount_applications ?? [],
+    discount_applications: cart.discount_applications ?? [],
     requires_shipping: cart.requires_shipping,
     currency: cart.currency,
   };

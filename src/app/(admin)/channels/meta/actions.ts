@@ -12,10 +12,11 @@ import {
   type Named,
 } from "@/lib/meta";
 import { appDataFrom } from "@/lib/meta-app-data";
-import { appCatalog, toProduct, type AppProduct } from "@/lib/api/catalog";
 import { invalidatePixelSnippet } from "@/lib/theme-render-service";
 import type { Channel } from "@/lib/channel";
 import { requireAdmin } from "@/lib/admin-guard";
+import { getMetaConfig, publicSiteUrl } from "@/lib/meta-config";
+import { catalogRows } from "@/lib/meta-catalog";
 
 export type MetaResult<T = void> =
   | { ok: true; data: T }
@@ -61,10 +62,11 @@ export async function getConnection(): Promise<MetaResult<MetaConnectionView>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const r = await loadRow();
+    const cfg = await getMetaConfig();
     return {
       ok: true,
       data: {
-        configured: metaAppConfigured(),
+        configured: metaAppConfigured({ appId: cfg.appId, appSecret: cfg.appSecret }),
         connected: Boolean(r?.connected),
         userName: (r?.fb_user_name as string) ?? null,
         businessName: (r?.business_name as string) ?? null,
@@ -74,7 +76,7 @@ export async function getConnection(): Promise<MetaResult<MetaConnectionView>> {
         catalogName: (r?.catalog_name as string) ?? null,
         pixelEnabled: r?.pixel_enabled !== false,
         capiEnabled: Boolean(r?.capi_enabled),
-        capiTokenSet: Boolean(r?.capi_token || r?.access_token),
+        capiTokenSet: Boolean(r?.capi_token || r?.system_token || r?.access_token),
         appDatasetId: (r?.app_dataset_id as string) ?? null,
         appCapiEnabled: Boolean(r?.app_capi_enabled),
         appCapiTokenSet: Boolean(r?.app_capi_token),
@@ -270,62 +272,33 @@ export async function disconnect(channel?: Channel | "all"): Promise<MetaResult>
   }
 }
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://your-store.example.com";
-
 /**
- * One product, as Facebook's catalogue wants it.
- *
- * Read from the storefront's own resolver, so what is advertised is what is
- * for sale: the same prices, the same stock, the same pictures. This used to
- * map a hardcoded list of six sample products with placeholder images, which
- * meant "Sync catalog" uploaded six things the shop does not sell.
+ * Push the catalog to Meta now: the same rows as the feed link
+ * (/api/catalog-feed, lib/meta-catalog), SKU ids grouped by product. The feed
+ * link, scheduled in Commerce Manager, keeps it current after that.
  */
-function productToCatalogItem(p: AppProduct): CatalogItem | null {
-  // A catalogue row with no price or no picture is rejected by Meta anyway,
-  // and a rejected row in a batch is a failure the merchant has to go read.
-  if (p.priceMin == null || !p.image) return null;
-  return {
-    id: p.handle || p.id,
-    title: p.name,
-    description: (p.description || `${p.name}${p.category ? ` — ${p.category}` : ""}`)
-      .replace(/<[^>]*>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 5000),
-    availability: p.available > 0 ? "in stock" : "out of stock",
-    condition: "new",
-    price: `${p.priceMin.toFixed(2)} EGP`,
-    link: `${SITE_URL}/store/product/${encodeURIComponent(p.id)}`,
-    image_link: p.image,
-    brand: p.vendor || "Beauty Bar",
-  };
-}
-
 export async function syncCatalog(): Promise<MetaResult<{ count: number }>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
-    const r = await loadRow();
-    const token = r?.access_token as string | undefined;
-    const catalogId = r?.catalog_id as string | undefined;
+    const cfg = await getMetaConfig();
+    const token = cfg.systemToken || cfg.oauthToken;
     if (!token) return { ok: false, error: "not_connected" };
-    if (!catalogId) return { ok: false, error: "no_catalog" };
+    if (!cfg.catalogId) return { ok: false, error: "no_catalog" };
 
-    const catalog = await appCatalog();
-    const items = catalog.products
-      .map(toProduct)
-      .map(productToCatalogItem)
-      .filter((i): i is CatalogItem => i !== null);
-    if (!items.length) return { ok: false, error: "nothing_to_sync" };
-    await catalogItemsBatch(catalogId, token, items);
+    const rows = await catalogRows(publicSiteUrl());
+    if (!rows.length) return { ok: false, error: "nothing_to_sync" };
+    for (let i = 0; i < rows.length; i += 500) {
+      await catalogItemsBatch(cfg.catalogId, token, rows.slice(i, i + 500) as unknown as CatalogItem[]);
+    }
 
     await supabase
       .from("meta_connection")
-      .update({ last_catalog_sync_at: new Date().toISOString(), last_sync_count: items.length })
+      .update({ last_catalog_sync_at: new Date().toISOString(), last_sync_count: rows.length })
       .eq("id", "default");
     revalidatePath("/channels/meta");
-    return { ok: true, data: { count: items.length } };
+    return { ok: true, data: { count: rows.length } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -352,7 +325,7 @@ export async function sendTestEvent(
     const token = (
       isApp
         ? (r?.app_capi_token as string)
-        : (r?.capi_token as string) || (r?.access_token as string)
+        : (r?.capi_token as string) || (r?.system_token as string) || (r?.access_token as string)
     ) as string | undefined;
     const pixelId = (isApp ? r?.app_dataset_id : r?.pixel_id) as string | undefined;
     const testCode = (r?.test_event_code as string) || undefined;
@@ -367,7 +340,7 @@ export async function sendTestEvent(
       // Meta rejects a website event with no source URL, and rejects an app
       // event that carries one. Sending the wrong shape fails silently in the
       // worst way: accepted, then dropped from attribution.
-      ...(isApp ? {} : { event_source_url: SITE_URL }),
+      ...(isApp ? {} : { event_source_url: publicSiteUrl() + "/shop" }),
       user_data: { em: [sha256("test@your-store.example.com")], client_user_agent: "cowork-admin-tester" },
       // An app event needs its device half or Meta drops it silently. There is
       // no device here — this is a button in a dashboard — so it carries the
