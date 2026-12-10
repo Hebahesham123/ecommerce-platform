@@ -19,12 +19,12 @@
  * Which leaves what is *not* derived. Comments, the note's before-and-after,
  * cancels, holds, invoices, restocks, the exchange line, and the tag, return
  * and courier-report lines are all real `order_events` rows — and that table
- * had nothing in front of it until 0089: no trigger, and 0043's policy handed
+ * had nothing in front of it until 0090: no trigger, and 0043's policy handed
  * `authenticated` every right on it, delete included.
  *
  * The screen and the server action both ask this one function, so they can
  * never disagree about which entries offer an edit. (Nothing deletes a
- * timeline entry — since 0089 that is true of the database too, by trigger,
+ * timeline entry — since 0090 that is true of the database too, by trigger,
  * not only of the code. See the note where deleteOrderEvent used to be.)
  */
 /**

@@ -1,4 +1,4 @@
--- 0089's append-only timeline, tried as the role the application connects as.
+-- 0090's append-only timeline, tried as the role the application connects as.
 --
 -- The migration's self-test proves the TRIGGER, as the owner, for whom no
 -- grant stands in the way. That is the right way to test a trigger and the
@@ -22,7 +22,7 @@ begin
      and tgname = 'order_events_no_delete'
      and not tgisinternal;
   if n <> 1 then
-    raise exception '0089: order_events_no_delete is not attached (found %)', n;
+    raise exception '0090: order_events_no_delete is not attached (found %)', n;
   end if;
 
   select count(*) into n from pg_trigger
@@ -30,10 +30,10 @@ begin
      and tgname = 'order_events_no_truncate'
      and not tgisinternal;
   if n <> 1 then
-    raise exception '0089: order_events_no_truncate is not attached (found %)', n;
+    raise exception '0090: order_events_no_truncate is not attached (found %)', n;
   end if;
 
-  raise notice '0089: both append-only triggers are on order_events';
+  raise notice '0090: both append-only triggers are on order_events';
 end $$;
 
 -- ---- and 0043's policy is gone ----------------------------------------------
@@ -47,12 +47,12 @@ begin
   select count(*) into n from pg_policies
    where schemaname = 'public' and tablename = 'order_events';
   if n > 0 then
-    raise exception '0089: order_events still has % policy/policies — RLS is meant to be on with none', n;
+    raise exception '0090: order_events still has % policy/policies — RLS is meant to be on with none', n;
   end if;
   if not (select relrowsecurity from pg_class where oid = 'public.order_events'::regclass) then
-    raise exception '0089: row-level security is not enabled on order_events';
+    raise exception '0090: row-level security is not enabled on order_events';
   end if;
-  raise notice '0089: RLS is on and there are no policies, as admin_audit has been since 0065';
+  raise notice '0090: RLS is on and there are no policies, as admin_audit has been since 0065';
 end $$;
 
 -- ---- a shopper cannot read the order's history ------------------------------
@@ -93,7 +93,7 @@ begin
   if leaked then raise exception 'anon or authenticated can read order_events'; end if;
   if closed then raise exception 'service_role cannot read order_events — the timeline would not load'; end if;
 
-  raise notice '0089: the timeline is closed to the browser keys and readable by the server';
+  raise notice '0090: the timeline is closed to the browser keys and readable by the server';
 end $$;
 
 -- ---- the server can write a line and cannot take one away -------------------
@@ -113,7 +113,7 @@ declare
 begin
   begin
     insert into store_orders (order_number, customer_name, phone)
-    values ('AFTER-0089', 'after.sql', '0000000000') returning id into v_oid;
+    values ('AFTER-0090', 'after.sql', '0000000000') returning id into v_oid;
 
     set local role service_role;
     insert into order_events (order_id, actor, type, message)
@@ -139,14 +139,14 @@ begin
     end;
     reset role;
 
-    raise exception using errcode = 'P0001', message = '__after_0089_rollback__';
+    raise exception using errcode = 'P0001', message = '__after_0090_rollback__';
   exception when others then
-    if sqlerrm <> '__after_0089_rollback__' then raise; end if;
+    if sqlerrm <> '__after_0090_rollback__' then raise; end if;
   end;
 
   if not ok_write then raise exception 'the server cannot write a timeline line — nothing would be recorded at all'; end if;
   if not ok_del   then raise exception 'a timeline entry can still be deleted by service_role'; end if;
   if not ok_edit  then raise exception 'service_role can no longer correct a line — the note and updateOrderEvent are walled off'; end if;
 
-  raise notice '0089: the server can add a line and cannot delete one, and a correction still goes through';
+  raise notice '0090: the server can add a line and cannot delete one, and a correction still goes through';
 end $$;

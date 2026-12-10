@@ -190,8 +190,8 @@ ok("restocking is the normal case and goes unsaid",
 // before-and-after, cancels, holds, invoices, restocks, the exchange line, and
 // the three this branch adds — and order_events had nothing in front of it:
 // no trigger, and 0043's policy handed `authenticated` every right including
-// delete. 0089 closes that.
-const mig = fs.readFileSync(path.join(ROOT, "supabase/migrations/0089_order_events_append_only.sql"), "utf8");
+// delete. 0090 closes that.
+const mig = fs.readFileSync(path.join(ROOT, "supabase/migrations/0090_order_events_append_only.sql"), "utf8");
 
 ok("the trigger refuses a delete", /before delete on public\.order_events/.test(mig));
 ok("…and a truncate", /before truncate on public\.order_events/.test(mig));
@@ -234,7 +234,7 @@ ok("no migration deletes a timeline row",
      fs.readdirSync(path.join(ROOT, "supabase/migrations"))
        .map((f) => fs.readFileSync(path.join(ROOT, "supabase/migrations", f), "utf8"))
        .join("\n")
-       // 0089's own self-test deliberately tries to, and requires a refusal.
+       // 0090's own self-test deliberately tries to, and requires a refusal.
        .replace(/delete from order_events where id = v_eid;/g, ""),
    ));
 ok("…and neither does the application",

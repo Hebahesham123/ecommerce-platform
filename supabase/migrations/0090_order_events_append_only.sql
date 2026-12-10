@@ -1,5 +1,5 @@
 -- =============================================================================
--- 0089 — a timeline entry cannot be deleted
+-- 0090 — a timeline entry cannot be deleted
 --
 -- THE REPORT, in her words: "I make fulfilled, a comment appears; when I
 -- delete the fulfilled, the comment is deleted. I didn't want it."
@@ -116,7 +116,7 @@ declare
   ok_cascade   boolean := false;
 begin
   begin
-    v_num := 'SELFTEST-0089-' || substr(gen_random_uuid()::text, 1, 8);
+    v_num := 'SELFTEST-0090-' || substr(gen_random_uuid()::text, 1, 8);
     insert into store_orders (order_number, customer_name, phone, subtotal, total)
     values (v_num, 'self-test', '0000000000', 100, 100)
     returning id into v_oid;
@@ -153,18 +153,18 @@ begin
     delete from store_orders where id = v_oid;
     ok_cascade := not exists (select 1 from order_events where order_id = v_oid);
 
-    raise exception using errcode = 'P0001', message = '__0089_rollback__';
+    raise exception using errcode = 'P0001', message = '__0090_rollback__';
   exception when others then
-    if sqlerrm <> '__0089_rollback__' then raise; end if;
+    if sqlerrm <> '__0090_rollback__' then raise; end if;
   end;
 
-  if not ok_written   then raise exception '0089 self-test FAILED: a timeline line could not be written at all'; end if;
-  if not ok_no_delete then raise exception '0089 self-test FAILED: a timeline entry can still be deleted'; end if;
-  if not ok_no_trunc  then raise exception '0089 self-test FAILED: the whole timeline can still be truncated'; end if;
-  if not ok_update    then raise exception '0089 self-test FAILED: a comment can no longer be corrected — the note and updateOrderEvent are walled off'; end if;
-  if not ok_cascade   then raise exception '0089 self-test FAILED: deleting an order no longer removes its timeline'; end if;
+  if not ok_written   then raise exception '0090 self-test FAILED: a timeline line could not be written at all'; end if;
+  if not ok_no_delete then raise exception '0090 self-test FAILED: a timeline entry can still be deleted'; end if;
+  if not ok_no_trunc  then raise exception '0090 self-test FAILED: the whole timeline can still be truncated'; end if;
+  if not ok_update    then raise exception '0090 self-test FAILED: a comment can no longer be corrected — the note and updateOrderEvent are walled off'; end if;
+  if not ok_cascade   then raise exception '0090 self-test FAILED: deleting an order no longer removes its timeline'; end if;
 
-  raise notice '0089 self-test passed: a timeline entry cannot be deleted or truncated, a correction still goes through, and an order can still be deleted';
+  raise notice '0090 self-test passed: a timeline entry cannot be deleted or truncated, a correction still goes through, and an order can still be deleted';
 end $$;
 
 commit;
