@@ -262,6 +262,8 @@ export type TranslateCopyInput = {
    * have no SEO fields here, pass false.
    */
   fillSeo?: boolean;
+  /** Per AI call (default 60 s); the dashboard passes less to stay inside one request. */
+  timeoutMs?: number;
 };
 
 /**
@@ -307,7 +309,7 @@ export async function translateProductCopy(input: TranslateCopyInput): Promise<L
       prompt: prompt + note,
       json: true,
       maxTokens: 2400,
-      timeoutMs: 60_000,
+      timeoutMs: input.timeoutMs ?? 60_000,
     });
   // The brand counts as source too: "Original Penguin" is a name, not a claim.
   const source = [input.vendor ?? "", src.title, src.description, src.seoTitle, src.seoDescription].join("\n");

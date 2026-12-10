@@ -13,14 +13,18 @@ import { fileURLToPath, pathToFileURL } from "url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = path.join(ROOT, "node_modules", ".cache", "check-translation-prompt");
 fs.mkdirSync(tmp, { recursive: true });
-const out = path.join(tmp, "ai-copy-rules.mjs");
-fs.writeFileSync(
-  out,
-  ts.transpileModule(fs.readFileSync(path.join(ROOT, "src/lib/ai-copy-rules.ts"), "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-  }).outputText,
-);
-const R = await import(pathToFileURL(out).href);
+// The pure modules, compiled next door; "@/lib/x" imports point at each other.
+for (const n of ["ai-copy-rules", "content-translations", "translation-backfill"]) {
+  fs.writeFileSync(
+    path.join(tmp, `${n}.mjs`),
+    ts.transpileModule(
+      fs.readFileSync(path.join(ROOT, `src/lib/${n}.ts`), "utf8").replace(/from\s+"@\/lib\/([a-z0-9-]+)"/g, (_m, m) => `from "./${m}.mjs"`),
+      { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+    ).outputText,
+  );
+}
+const R = await import(pathToFileURL(path.join(tmp, "ai-copy-rules.mjs")).href);
+const B = await import(pathToFileURL(path.join(tmp, "translation-backfill.mjs")).href);
 
 // Both prompts must go through copyRulesFor, or the rules below never reach the model.
 const content = fs.readFileSync(path.join(ROOT, "src/lib/ai-content.ts"), "utf8");
@@ -108,9 +112,6 @@ ok(`a long model seoDescription is cut to ${R.SEO_DESCRIPTION_MAX}`, seo2.seoDes
 const seo3 = R.fillSeo({ title: "T", description: "D", seoTitle: "Kept title", seoDescription: "Kept description" });
 ok("SEO the model wrote is kept", seo3.seoTitle === "Kept title" && seo3.seoDescription.startsWith("Kept description"));
 ok("translateProductCopy fills SEO instead of blanking it", /fillSeo\(\{ title, description, seoTitle: t\.seoTitle, seoDescription: t\.seoDescription \}\)/.test(content));
-const backfill = fs.readFileSync(path.join(ROOT, "scripts/translate-products.mjs"), "utf8");
-ok("backfill: earlier translations get missing SEO via fillSeo", /seoTodo\.push/.test(backfill) && /fillSeo\(\{ title: t\.title/.test(backfill));
-ok("backfill: collections do not ask for SEO", /description: c\.description \?\? "", fillSeo: false/.test(backfill));
 
 // ---- 7. glossary, and rule examples are not text to copy (round 2) -------------
 for (const term of ["الجزء العلوي من الحذاء", "النعل الخارجي", "تدرج الألوان"]) ok(`glossary has ${term}`, R.copyRulesFor("ar").includes(term));
@@ -134,8 +135,137 @@ for (const [src, want] of problems) {
   const okAll = got.length === want.length && want.every((w, i) => got[i].includes(w));
   ok(`sourceProblems(${JSON.stringify(src)}) = [${want}]`, okAll, `got [${got.join(" | ")}]`);
 }
-ok("backfill: --include-flagged, and flagged products skipped without it",
-   /flag\("include-flagged"\)/.test(backfill) && /if \(!INCLUDE_FLAGGED\) continue;/.test(backfill));
+// ---- 9. the shared backfill (src/lib/translation-backfill.ts) ---------------------
+// The script and the dashboard page both run it, so it is tested by what it
+// does, against an in-memory database.
+const db = (tables) => {
+  const writes = [];
+  const from = (name) => {
+    const filters = [];
+    let patch = null;
+    const rows = () => tables[name].filter((r) => filters.every((f) => f(r)));
+    const q = {
+      select: () => q,
+      order: () => q,
+      eq: (k, v) => (filters.push((r) => r[k] === v), q),
+      in: (k, vs) => (filters.push((r) => vs.includes(r[k])), q),
+      update: (v) => ((patch = v), q),
+      range: async (a, b) => ({ data: rows().slice(a, b + 1), error: null }),
+      maybeSingle: async () => ({ data: rows()[0] ? structuredClone(rows()[0]) : null, error: null }),
+      then: (res, rej) => {
+        if (patch) {
+          for (const r of rows()) Object.assign(r, patch);
+          writes.push({ table: name, patch });
+        }
+        return Promise.resolve({ data: rows(), error: null }).then(res, rej);
+      },
+    };
+    return q;
+  };
+  return { from, writes };
+};
+const P = (id, title, extra = {}) => ({ id, handle: `h-${id.slice(0, 4)}`, title, seo_title: "", seo_description: "", translations: {}, ...extra });
+const ID = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
+const store = () => ({
+  products: [
+    P(ID(1), "Black Tote Bag"),
+    P(ID(2), "Silk Scarf", { translations: { ar: { title: "إيشارب حرير", description: "إيشارب ناعم.\n• حرير طبيعي", seo_description: "Typed by hand" } } }),
+    P(ID(3), "Perfume [TBD] 100 ml / 50ml"),
+    P(ID(4), ""),
+  ],
+  inventory_items: [
+    { product_id: ID(1), description: "A roomy tote. • Gold zip • Inner pocket", vendor: "Brand" },
+    { product_id: ID(3), description: "", vendor: null },
+  ],
+  collections: [
+    { id: ID(5), handle: "bags", title: "Bags", description: "All our bags", translations: {} },
+    { id: ID(6), handle: "shoes", title: "Shoes", description: "", translations: { ar: { title: "أحذية" } } },
+  ],
+});
+const fakeTranslate = (calls, onCall) => async (input) => {
+  calls.push(input);
+  await onCall?.(input);
+  return { title: `عنوان ${input.title}`, description: "وصف.\n• ميزة", seoTitle: "", seoDescription: "" };
+};
+
+{
+  const t = store();
+  const sb = db(t);
+  const plan = await B.planProducts(sb);
+  ok("plan: a clean untranslated product is to translate", plan.todo.map((x) => x.id).join() === ID(1), plan.todo.map((x) => x.name).join());
+  ok("plan: a translated one is counted, not listed", plan.translated === 1 && !plan.todo.some((x) => x.id === ID(2)));
+  ok("plan: a translation missing SEO is listed for the SEO fill", plan.seoMissing.map((x) => x.id).join() === ID(2));
+  ok("plan: a product with source problems is flagged and left out", plan.flagged.length === 1 && plan.flagged[0].id === ID(3) && plan.flagged[0].problems.length === 3,
+     JSON.stringify(plan.flagged.map((f) => f.problems)));
+  ok("plan: a product with no text is counted as empty", plan.empty === 1);
+  const withFlagged = await B.planProducts(sb, { includeFlagged: true });
+  ok("plan: includeFlagged puts it back in the list", withFlagged.todo.some((x) => x.id === ID(3)));
+  ok("plan: no writes", sb.writes.length === 0);
+}
+{
+  const t = store();
+  const sb = db(t);
+  const calls = [];
+  const r = await B.translateProduct(sb, ID(1), fakeTranslate(calls));
+  ok("translateProduct: ok, with the title it got", r.status === "ok" && r.title === "عنوان Black Tote Bag" && r.to === "ar", JSON.stringify(r));
+  ok("translateProduct: the source description's features reach the AI one per line",
+     calls[0]?.description === "A roomy tote.\n• Gold zip\n• Inner pocket" || calls[0]?.description === "A roomy tote. • Gold zip • Inner pocket", JSON.stringify(calls[0]?.description));
+  ok("translateProduct: saved under translations.ar", t.products[0].translations.ar?.title === "عنوان Black Tote Bag");
+
+  const before = JSON.stringify(t.products[1].translations);
+  const c2 = [];
+  const r2 = await B.translateProduct(sb, ID(2), fakeTranslate(c2));
+  ok("translateProduct: an existing translation is never overwritten (no AI call)", r2.status === "skipped" && r2.reason === "already_translated" && !c2.length && JSON.stringify(t.products[1].translations) === before);
+
+  const c3 = [];
+  const r3 = await B.translateProduct(sb, ID(3), fakeTranslate(c3));
+  ok("translateProduct: a flagged product is skipped without includeFlagged (no AI call)", r3.status === "skipped" && !c3.length);
+  const r3b = await B.translateProduct(sb, ID(3), fakeTranslate(c3), { includeFlagged: true });
+  ok("translateProduct: and translated with it", r3b.status === "ok" && c3.length === 1);
+  ok("translateProduct: passes the request's AI timeout on", (await B.translateProduct(db(store()), ID(1), fakeTranslate(c3), { timeoutMs: 1234 })) && c3.at(-1).timeoutMs === 1234);
+}
+{
+  const t = store();
+  const sb = db(t);
+  // Someone saves a translation in the editor while the AI is working.
+  const r = await B.translateProduct(sb, ID(1), fakeTranslate([], async () => {
+    t.products[0].translations = { ar: { title: "كتبتها بيدي" } };
+  }));
+  ok("translateProduct: text typed meanwhile wins", r.status === "skipped" && r.reason === "translated_meanwhile" && t.products[0].translations.ar.title === "كتبتها بيدي");
+}
+{
+  const t = store();
+  const sb = db(t);
+  const plan = await B.planProducts(sb);
+  const res = await B.fillMissingSeo(sb, plan.seoMissing);
+  const ar = t.products[1].translations.ar;
+  ok("fillMissingSeo: fills the empty SEO title from the translation", res[0]?.status === "ok" && ar.seo_title === "إيشارب حرير", JSON.stringify(ar));
+  ok("fillMissingSeo: keeps the SEO someone typed", ar.seo_description === "Typed by hand");
+  ok("fillMissingSeo: the translation itself is unchanged", ar.title === "إيشارب حرير" && ar.description === "إيشارب ناعم.\n• حرير طبيعي");
+  ok("fillMissingSeo: respects its limit", (await B.fillMissingSeo(db(store()), plan.seoMissing, 0)).length === 0);
+}
+{
+  const t = store();
+  const sb = db(t);
+  const plan = await B.planCollections(sb);
+  ok("collections: plan lists the untranslated one only", plan.todo.map((x) => x.id).join() === ID(5) && plan.translated === 1);
+  const calls = [];
+  const r = await B.translateCollection(sb, ID(5), fakeTranslate(calls));
+  ok("collections: translated and saved, without asking for SEO", r.status === "ok" && calls[0].fillSeo === false && t.collections[0].translations.ar?.title === "عنوان Bags");
+  const r2 = await B.translateCollection(sb, ID(6), fakeTranslate(calls));
+  ok("collections: an existing translation is never overwritten", r2.status === "skipped" && t.collections[1].translations.ar.title === "أحذية");
+}
+
+// The script and the page run this module rather than copies of it.
+const backfill = fs.readFileSync(path.join(ROOT, "scripts/translate-products.mjs"), "utf8");
+const actions = fs.readFileSync(path.join(ROOT, "src/app/(admin)/products/translations/actions.ts"), "utf8");
+ok("the script runs the shared module", /await imp\("translation-backfill"\)/.test(backfill) && !/cleanProductTranslations\(/.test(backfill));
+ok("the script still has --include-flagged", /flag\("include-flagged"\)/.test(backfill) && /includeFlagged: INCLUDE_FLAGGED/.test(backfill));
+ok("the page's actions run the shared module", /from "@\/lib\/translation-backfill"/.test(actions));
+ok("each page request translates one item", /export async function translateOne\(kind: "products" \| "collections", id: string/.test(actions));
+ok("the page's AI timeout keeps two calls under the proxy's 120 s", (() => { const m = actions.match(/AI_TIMEOUT_MS = ([\d_]+)/); return m && 2 * Number(m[1].replace(/_/g, "")) < 120_000; })());
+const exported = [...actions.matchAll(/export async function (\w+)\([^)]*\)[^\n]*\{\s*\n\s*(.*)/g)];
+ok("every page action starts with requireAdmin()", exported.length === 4 && exported.every((m) => /^await requireAdmin\(\);/.test(m[2])), exported.map((m) => m[1]).join());
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
