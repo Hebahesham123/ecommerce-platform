@@ -1,5 +1,7 @@
 "use client";
 
+import { ProductThumb, ThumbStack } from "@/components/product-thumb";
+
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useI18n, egp } from "@/lib/i18n";
@@ -340,12 +342,7 @@ export default function RequestForm({
                           soldOut ? "cursor-not-allowed" : "cursor-pointer"
                         }`}
                       >
-                        <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-page">
-                          {l.imageUrl && (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={l.imageUrl} alt="" className="h-full w-full object-cover" />
-                          )}
-                        </div>
+                        <ProductThumb src={l.imageUrl} title={l.productName} size={64} />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium text-ink">{l.productName}</div>
                           {l.variantTitle && <div className="text-xs text-ink-soft">{l.variantTitle}</div>}
@@ -399,12 +396,7 @@ export default function RequestForm({
                     return (
                       <li key={v.id}>
                         <label className="flex cursor-pointer items-center gap-3 py-2.5">
-                          <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-page">
-                            {v.image && (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={v.image} alt="" className="h-full w-full object-cover" />
-                            )}
-                          </div>
+                          <ProductThumb src={v.image} title={v.label} size={56} />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-sm font-medium text-ink">{v.label}</div>
                             <div className="text-xs text-ink-soft">{egp(v.price, lang)}</div>
@@ -517,6 +509,12 @@ export default function RequestForm({
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line">
             {mine.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm">
+                <ThumbStack
+                  size={40}
+                  items={r.lines
+                    .filter((l) => l.direction === "return")
+                    .map((l) => ({ src: l.imageUrl, title: l.productName }))}
+                />
                 <span className="font-semibold text-ink" dir="ltr">{r.reference}</span>
                 <span className="text-ink-muted">{kindLabel[r.kind][ar ? "ar" : "en"]}</span>
                 <span className="text-xs text-ink-soft" dir="ltr">#{r.orderNumber}</span>
