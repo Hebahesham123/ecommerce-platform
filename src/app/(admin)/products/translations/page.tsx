@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/page-header";
 import { Badge, Card } from "@/components/ui";
 import { IcProducts } from "@/components/icons";
 import type { ItemResult, PlanItem } from "@/lib/translation-backfill";
-import type { FixAction } from "@/lib/source-fix";
+import type { FixAction, Seg } from "@/lib/source-fix";
 import {
   fillSeoBatch,
   getTranslationReport,
@@ -59,6 +59,14 @@ function reasonText(r: string | undefined, ar: boolean): string {
     variants_differ: [
       "لم يُحفظ: تنويعاته تختلف عن بيانات المنتج، والحفظ كان سيستبدل وصفها. يحتاج migration 0089.",
       "Not saved: its variants differ from the product, and saving would replace their description. Needs migration 0089.",
+    ],
+    variants_differ_title: [
+      "العنوان لم يتغيّر: تنويعاته تختلف عن بيانات المنتج (الماركة/النوع/الحالة/الوسوم/الاسم)، وحفظ العنوان كان سينسخها عليها. صحّحي العنوان من المحرر.",
+      "Title kept: its variants differ from the product (vendor/type/status/tags/name), and saving the title would copy those onto them. Fix the title in the editor.",
+    ],
+    too_much: [
+      "لم يُحذف: الجملة التي فيها القوس أكثر من 60% من الوصف. عدّليه يدوياً.",
+      "Not deleted: the sentence holding the bracket is more than 60% of the description. Edit it by hand.",
     ],
   };
   if (!r) return "";
@@ -431,9 +439,66 @@ function FlaggedList({ kind, items, ar, title }: { kind: Kind; items: PlanItem[]
 
 const ACTIONS: { id: FixAction; ar: string; en: string }[] = [
   { id: "unbracket", ar: "إزالة الأقواس مع إبقاء النص", en: "Remove brackets, keep text" },
-  { id: "delete_line", ar: "حذف السطر كله", en: "Delete the whole line" },
+  { id: "delete_sentence", ar: "حذف الجملة", en: "Delete the sentence" },
   { id: "replace", ar: "استبدال بـ…", en: "Replace with…" },
 ];
+/** Names of actions no longer offered, for fixes already in the list. */
+const OLD_ACTIONS: Record<string, [string, string]> = { delete_line: ["حذف السطر كله", "Delete the whole line"] };
+
+/** Changed places only: removed text in red, added in green, a little context around. */
+function Hunks({ hunks }: { hunks: Seg[][] }) {
+  return (
+    <div className="space-y-1">
+      {hunks.map((h, i) => (
+        <div key={i} className="whitespace-pre-wrap break-words rounded border border-line bg-white p-2 text-xs leading-5" dir="auto">
+          {h.map((s, j) =>
+            s.t === "del" ? (
+              <del key={j} className="rounded bg-red-100 text-red-800">
+                {s.s}
+              </del>
+            ) : s.t === "add" ? (
+              <ins key={j} className="rounded bg-emerald-100 text-emerald-800 no-underline">
+                {s.s}
+              </ins>
+            ) : (
+              <span key={j} className="text-ink-soft">
+                {s.s}
+              </span>
+            ),
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Products left out (or changed only in part), counted by reason, each with its reason. */
+function ReasonList({ items, ar, title, tone }: { items: { id: string; name: string; reason: string }[]; ar: boolean; title: string; tone: string }) {
+  const counts = new Map<string, number>();
+  for (const k of items) counts.set(k.reason, (counts.get(k.reason) ?? 0) + 1);
+  return (
+    <div className={`mb-2 rounded-lg border p-2 text-xs ${tone}`}>
+      <div className="mb-1 font-medium">{title}</div>
+      <ul className="mb-1 ps-4">
+        {[...counts].map(([r, n]) => (
+          <li key={r}>
+            <b>{n}</b> — {reasonText(r, ar)}
+          </li>
+        ))}
+      </ul>
+      <ul className="max-h-48 overflow-auto border-t border-current/10 pt-1 ps-4">
+        {items.map((k) => (
+          <li key={k.id}>
+            <Link href={editorHref("products", { id: k.id, handle: "" })} className="text-brand hover:underline">
+              {k.name}
+            </Link>
+            <span className="text-ink-muted"> — {reasonText(k.reason, ar)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function FixPanel({ ar, onChanged }: { ar: boolean; onChanged: () => void }) {
   const [groups, setGroups] = useState<FixGroups | null>(null);
@@ -502,15 +567,15 @@ function FixPanel({ ar, onChanged }: { ar: boolean; onChanged: () => void }) {
     onChanged();
   }
 
-  const actionName = (a: FixAction) => ACTIONS.find((x) => x.id === a)?.[ar ? "ar" : "en"] ?? a;
+  const actionName = (a: string) => ACTIONS.find((x) => x.id === a)?.[ar ? "ar" : "en"] ?? OLD_ACTIONS[a]?.[ar ? 0 : 1] ?? a;
 
   return (
     <Card className="p-4">
       <h2 className="mb-1 text-base font-semibold text-ink">{ar ? "إصلاح النص الأصلي دفعة واحدة" : "Fix source text in bulk"}</h2>
       <p className="mb-3 text-xs text-ink-soft">
         {ar
-          ? "المنتجات التي فيها نص بين أقواس، مجمّعة حسب النص. الإصلاح يغيّر اسم المنتج ووصفه (وكل تنويعاته) لمنتجات المجموعة فقط، ويُسجَّل ويمكن التراجع عنه."
-          : "Products with bracketed text, grouped by that text. A fix changes the name and description (and every variant's copy) of that group's products only, is recorded, and can be undone."}
+          ? "المنتجات التي فيها نص بين أقواس، مجمّعة حسب النص (المجموعات المتشابهة متجاورة). الإصلاح يغيّر اسم المنتج ووصف كل تنويعة لمنتجات المجموعة فقط، ويُسجَّل ويمكن التراجع عنه. «حذف الجملة» يحذف أصغر جزء فيه القوس فقط: بند «• » أو الجملة."
+          : "Products with bracketed text, grouped by that text (similar groups next to each other). A fix changes the name and each variant's description of that group's products only, is recorded, and can be undone. \"Delete the sentence\" removes only the smallest piece holding the bracket: its \"• \" item or its sentence."}
       </p>
       {error && <p className="mb-3 text-sm text-red-700">{errorText(error, ar)}</p>}
       {note && <p className={`mb-3 text-sm ${note.ok ? "text-emerald-700" : "text-red-700"}`}>{note.text}</p>}
@@ -520,7 +585,8 @@ function FixPanel({ ar, onChanged }: { ar: boolean; onChanged: () => void }) {
         <div className="space-y-3">
           {groups.groups.length === 0 && <p className="text-sm text-ink-soft">{ar ? "لا يوجد نص بين أقواس." : "No bracketed text."}</p>}
           {groups.groups.map((g) => (
-            <div key={g.key} className="rounded-lg border border-line p-3">
+            <div key={g.key} className={`rounded-lg border border-line p-3 ${g.related ? "-mt-1 ms-6 border-dashed" : ""}`}>
+              {g.related && <div className="mb-1 text-[11px] text-ink-muted">{ar ? "↳ قريبة من المجموعة السابقة (مجموعة منفصلة)" : "↳ similar to the group above (a separate group)"}</div>}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <code className="rounded bg-slate-50 px-2 py-1 text-sm" dir="ltr">
                   {g.sample}
@@ -576,38 +642,56 @@ function FixPanel({ ar, onChanged }: { ar: boolean; onChanged: () => void }) {
                           ? `${actionName(open.action)}: سيتغيّر ${preview.changing} من ${preview.total} منتج.`
                           : `${actionName(open.action)}: ${preview.changing} of ${preview.total} product(s) will change.`}
                       </p>
+                      <p className="mb-2 text-xs text-ink-muted">
+                        {preview.scoped
+                          ? ar
+                            ? "migration 0089 مطبّق: الوصف يُكتب في كل تنويعة على حدة، ولا يُكتب صف المنتج إلا إذا تغيّر العنوان."
+                            : "Migration 0089 is applied: descriptions are written on each variant; the product row only when the title changes."
+                          : ar
+                            ? "migration 0089 غير مطبّق: يُكتب صف المنتج، ولا يُغيَّر منتج تختلف تنويعاته عنه."
+                            : "Migration 0089 is not applied: the product row is written, and products whose variants differ from it are left out."}
+                      </p>
                       {preview.samples.map((x) => (
                         <div key={x.id} className="mb-3">
-                          <div className="mb-1 text-xs font-medium text-ink">{x.name}</div>
-                          <div className="grid gap-2 md:grid-cols-2">
-                            <div>
-                              <div className="text-[11px] text-ink-muted">{ar ? "قبل" : "Before"}</div>
-                              <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded border border-line bg-white p-2 text-xs" dir="auto">
-                                {x.before.title !== x.after.title ? `${x.before.title}\n\n` : ""}
-                                {x.before.description}
-                              </pre>
-                            </div>
-                            <div>
-                              <div className="text-[11px] text-ink-muted">{ar ? "بعد" : "After"}</div>
-                              <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded border border-emerald-200 bg-white p-2 text-xs" dir="auto">
-                                {x.before.title !== x.after.title ? `${x.after.title}\n\n` : ""}
-                                {x.after.description}
-                              </pre>
-                            </div>
+                          <div className="mb-1 text-xs font-medium text-ink">
+                            <Link href={editorHref("products", { id: x.id, handle: "" })} className="hover:underline">
+                              {x.name}
+                            </Link>
+                            <span className="ms-2 font-normal text-ink-muted">
+                              {ar ? `وصف ${x.variants} تنويعة` : `${x.variants} variant description(s)`}
+                              {x.productRow ? (ar ? " + صف المنتج" : " + product row") : ""}
+                            </span>
                           </div>
+                          {x.title.length > 0 && (
+                            <div className="mb-1">
+                              <div className="text-[11px] text-ink-muted">{ar ? "العنوان" : "Title"}</div>
+                              <Hunks hunks={x.title} />
+                            </div>
+                          )}
+                          {x.description.length > 0 && (
+                            <div>
+                              <div className="text-[11px] text-ink-muted">{ar ? "الوصف (الأجزاء التي تتغيّر فقط)" : "Description (changed parts only)"}</div>
+                              <Hunks hunks={x.description} />
+                            </div>
+                          )}
+                          {x.note && <div className="mt-1 text-[11px] text-amber-700">{reasonText(x.note, ar)}</div>}
                         </div>
                       ))}
                       {preview.skipped.length > 0 && (
-                        <details className="mb-2 text-xs text-ink-soft">
-                          <summary className="cursor-pointer">{ar ? `${preview.skipped.length} لن يتغيّر` : `${preview.skipped.length} will not change`}</summary>
-                          <ul className="mt-1 ps-4">
-                            {preview.skipped.map((k) => (
-                              <li key={k.id}>
-                                {k.name}: {reasonText(k.reason, ar)}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
+                        <ReasonList
+                          items={preview.skipped}
+                          ar={ar}
+                          tone="border-red-200 bg-red-50/50 text-red-900"
+                          title={ar ? `${preview.skipped.length} لن يتغيّر:` : `${preview.skipped.length} will not change:`}
+                        />
+                      )}
+                      {preview.partial.length > 0 && (
+                        <ReasonList
+                          items={preview.partial}
+                          ar={ar}
+                          tone="border-amber-200 bg-amber-50/50 text-amber-900"
+                          title={ar ? `${preview.partial.length} يتغيّر وصفه فقط:` : `${preview.partial.length} change in part:`}
+                        />
                       )}
                       <div className="flex gap-2">
                         <button className="btn-primary h-8 px-3 text-xs" disabled={busy || !preview.changing} onClick={apply}>
