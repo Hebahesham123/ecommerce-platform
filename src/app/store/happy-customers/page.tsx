@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { localTitle, storeLocale } from "@/lib/store-locale";
 
-export const metadata = { title: "Happy customers" };
+export const generateMetadata = () => localTitle("Happy customers", "عملاء سعداء");
 
 // Reads whatever is featured right now, so a pick on the dashboard shows here
 // immediately rather than after a rebuild.
@@ -45,7 +46,8 @@ function Stars({ value }: { value: number }) {
 }
 
 export default async function HappyCustomersPage() {
-  const rows = await featuredReviews();
+  const [rows, locale] = await Promise.all([featuredReviews(), storeLocale()]);
+  const ar = locale === "ar";
 
   const cards = rows.map((r) => {
     const ratings = [num(r.product_rating), num(r.shipping_rating), num(r.support_rating)].filter(
@@ -56,10 +58,10 @@ export default async function HappyCustomersPage() {
       : null;
     return {
       id: String(r.id),
-      name: String(r.reviewer_name ?? "Anonymous"),
+      name: String(r.reviewer_name ?? (ar ? "مجهول" : "Anonymous")),
       comment: (r.comment as string) ?? null,
       overall,
-      date: new Date(String(r.created_at)).toLocaleDateString("en-GB", {
+      date: new Date(String(r.created_at)).toLocaleDateString(ar ? "ar-EG" : "en-GB", {
         month: "short",
         year: "numeric",
       }),
@@ -67,25 +69,25 @@ export default async function HappyCustomersPage() {
   });
 
   return (
-    <div className="py-10">
+    <div className="py-10" dir={ar ? "rtl" : "ltr"}>
       <div className="mx-auto max-w-2xl text-center">
-        <h1 className="text-3xl font-bold tracking-tight text-ink">Happy customers</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-ink">{ar ? "عملاء سعداء" : "Happy customers"}</h1>
         <p className="mt-2 text-sm text-ink-muted">
-          Real words from people who shopped with us.
+          {ar ? "كلام حقيقي من ناس اشتروا مننا." : "Real words from people who shopped with us."}
         </p>
       </div>
 
       {cards.length === 0 ? (
         <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-line p-10 text-center">
           <p className="text-sm text-ink-muted">
-            No featured reviews yet — they appear here once we pick them.
+            {ar ? "لا توجد تقييمات مختارة بعد — ستظهر هنا بمجرد اختيارها." : "No featured reviews yet — they appear here once we pick them."}
           </p>
           <Link
             href="/shop/reviews"
             target="_top"
             className="btn-primary mt-5 inline-flex px-5 py-2.5"
           >
-            Leave a review
+            {ar ? "اكتب تقييمك" : "Leave a review"}
           </Link>
         </div>
       ) : (
@@ -121,7 +123,7 @@ export default async function HappyCustomersPage() {
               target="_top"
               className="btn-outline inline-flex px-5 py-2.5"
             >
-              Share your experience
+              {ar ? "شاركنا تجربتك" : "Share your experience"}
             </Link>
           </div>
         </>

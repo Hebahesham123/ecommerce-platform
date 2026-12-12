@@ -21,15 +21,26 @@
 export type Locale = "ar" | "en";
 export const LOCALES: readonly Locale[] = ["ar", "en"];
 
+/**
+ * Kept with a machine translation (translation-backfill):
+ *   source_hash  the original text (title + description) it was made from;
+ *                when the original changes, the translation is out of date;
+ *   ai_hash      the text exactly as the AI wrote it; when it no longer
+ *                matches, someone edited the translation, and it is never
+ *                replaced by a new machine translation.
+ * Translations without them (typed by hand, or older) are never "out of date".
+ */
+export type TranslationStamp = { source_hash?: string; ai_hash?: string };
+
 export type ProductText = {
   title?: string;
   description?: string;
   seo_title?: string;
   seo_description?: string;
-};
+} & TranslationStamp;
 export type ProductTranslations = Partial<Record<Locale, ProductText>>;
 
-export type CollectionText = { title?: string; description?: string };
+export type CollectionText = { title?: string; description?: string } & TranslationStamp;
 export type CollectionTranslations = Partial<Record<Locale, CollectionText>>;
 
 /** The longest each field may be stored. Same limits the SEO save already uses. */
@@ -38,15 +49,43 @@ export const TEXT_LIMITS = { title: 255, description: 20000, seo_title: 120, seo
 const PRODUCT_KEYS = ["title", "description", "seo_title", "seo_description"] as const;
 const COLLECTION_KEYS = ["title", "description"] as const;
 
-function cleanFields<K extends keyof typeof TEXT_LIMITS>(raw: unknown, keys: readonly K[]): Partial<Record<K, string>> | null {
+const STAMP = /^[0-9a-f]{8,16}$/;
+
+function cleanFields<K extends keyof typeof TEXT_LIMITS>(raw: unknown, keys: readonly K[]): (Partial<Record<K, string>> & TranslationStamp) | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
-  const out: Partial<Record<K, string>> = {};
+  const out: Partial<Record<K, string>> & TranslationStamp = {};
   for (const k of keys) {
     const v = typeof o[k] === "string" ? (o[k] as string).trim().slice(0, TEXT_LIMITS[k]) : "";
-    if (v) out[k] = v;
+    if (v) (out as Record<string, string>)[k] = v;
   }
-  return Object.keys(out).length ? out : null;
+  if (!Object.keys(out).length) return null;
+  // The stamps only ever go with text.
+  for (const k of ["source_hash", "ai_hash"] as const) if (typeof o[k] === "string" && STAMP.test(o[k] as string)) out[k] = o[k] as string;
+  return out;
+}
+
+/** A short, stable hash (FNV-1a, 32 bits, 8 hex digits). Not for security: only "did it change?". */
+export function shortHash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+const norm = (v: unknown) => String(v ?? "").replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").trim();
+
+/** The hash of the original text a translation is made from (title + description). */
+export function sourceHash(title: unknown, description: unknown): string {
+  return shortHash(`${norm(title)}\n${norm(description)}`);
+}
+
+/** The hash of a translation's text, stamps left out: equal while nobody has edited it. */
+export function textHash(t: ProductText | CollectionText | null | undefined): string {
+  const o = (t ?? {}) as Record<string, unknown>;
+  return shortHash(["title", "description", "seo_title", "seo_description"].map((k) => norm(o[k])).join("\u0000"));
 }
 
 /** Whatever is stored (possibly partial, wrong types, other languages) → the shape above, empties dropped. */

@@ -14,6 +14,10 @@
  *   into the other language.
  * - A translation made before SEO was written gets its empty SEO fields
  *   filled from it, without the AI.
+ * - Every machine translation keeps the hash of the original it was made
+ *   from (source_hash) and of the text the AI wrote (ai_hash). When the
+ *   original changes it is "out of date" and can be made again - but only
+ *   while nobody has edited it; an edited one is listed, never replaced.
  *
  * No server-only imports: the database client and the translate function are
  * passed in, so the script can compile and run this file on its own.
@@ -21,7 +25,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LocalizedProductCopy, TranslateCopyInput } from "@/lib/ai-content";
 import { fillSeo, sourceProblems } from "@/lib/ai-copy-rules";
-import { cleanCollectionTranslations, cleanProductTranslations, originalLangOf } from "@/lib/content-translations";
+import {
+  cleanCollectionTranslations,
+  cleanProductTranslations,
+  originalLangOf,
+  sourceHash,
+  textHash,
+  type CollectionText,
+  type ProductText,
+} from "@/lib/content-translations";
 
 type Lang = "ar" | "en";
 type Translate = (input: TranslateCopyInput) => Promise<LocalizedProductCopy | null>;
@@ -47,7 +59,23 @@ export type Plan = {
   seoMissing: PlanItem[];
   /** Products only: no description in the product row or any variant. */
   noDescription: PlanItem[];
+  /** Machine translations whose original changed since, still as the AI wrote them: can be made again. */
+  stale: PlanItem[];
+  /** Out of date too, but edited by hand since: listed, never replaced. */
+  staleEdited: PlanItem[];
 };
+
+/** Is this stored translation out of date, and was it edited since the AI wrote it? Untouched without a source_hash. */
+export function staleness(t: (ProductText | CollectionText) | undefined, srcHash: string): "fresh" | "stale" | "stale_edited" {
+  if (!t?.source_hash || t.source_hash === srcHash) return "fresh";
+  return t.ai_hash && t.ai_hash === textHash(t) ? "stale" : "stale_edited";
+}
+
+/** A machine translation as it is saved: cleaned, with its two stamps. */
+function stamped<T extends ProductText | CollectionText>(text: T, srcHash: string, clean: (raw: unknown) => Partial<Record<Lang, T>>): T {
+  const t = clean({ ar: text }).ar ?? ({} as T);
+  return { ...t, source_hash: srcHash, ai_hash: textHash(t) };
+}
 
 export type ItemResult = {
   id: string;
@@ -59,6 +87,8 @@ export type ItemResult = {
   reason?: string;
   /** The title it got, in `to`. */
   title?: string;
+  /** What was saved, for the audit log. */
+  written?: ProductText | CollectionText;
 };
 
 const str = (v: unknown) => (v == null ? "" : String(v));
@@ -189,7 +219,7 @@ export async function planProducts(sb: SupabaseClient, opts: PlanOptions = {}): 
     throw e;
   }
   const sources = await productSources(sb, products.map((p) => p.id));
-  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [], noDescription: [] };
+  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [], noDescription: [], stale: [], staleEdited: [] };
   for (const p of products) {
     plan.checked++;
     const s = withRowDescription(sources.get(p.id), p);
@@ -205,6 +235,9 @@ export async function planProducts(sb: SupabaseClient, opts: PlanOptions = {}): 
     if (tr?.title || tr?.description) {
       plan.translated++;
       if (!tr.seo_title || !tr.seo_description) plan.seoMissing.push(item);
+      const st = staleness(tr, sourceHash(p.title, s.description));
+      if (st === "stale") plan.stale.push(item);
+      else if (st === "stale_edited") plan.staleEdited.push(item);
       continue;
     }
     if (!str(p.title).trim() && !s.description) {
@@ -232,6 +265,31 @@ export async function translateProduct(
   translate: Translate,
   opts: { includeFlagged?: boolean; timeoutMs?: number } = {},
 ): Promise<ItemResult> {
+  return productTranslation(sb, id, translate, opts, false);
+}
+
+/**
+ * Make an out-of-date machine translation again: only when the original
+ * changed since it was made AND the translation is still exactly as the AI
+ * wrote it. One edited by hand is skipped ("edited_by_hand"), as is one that
+ * changes while the AI works.
+ */
+export async function retranslateProduct(
+  sb: SupabaseClient,
+  id: string,
+  translate: Translate,
+  opts: { includeFlagged?: boolean; timeoutMs?: number } = {},
+): Promise<ItemResult> {
+  return productTranslation(sb, id, translate, opts, true);
+}
+
+async function productTranslation(
+  sb: SupabaseClient,
+  id: string,
+  translate: Translate,
+  opts: { includeFlagged?: boolean; timeoutMs?: number },
+  redo: boolean,
+): Promise<ItemResult> {
   const { data: p, error } = await sb.from("products").select(PRODUCT_COLS).eq("id", id).maybeSingle<ProductRow>();
   if (error) return { id, handle: "", name: "", to: "ar", status: "failed", reason: missingColumn(error.message) ? MIGRATION_MISSING : error.message };
   if (!p) return { id, handle: "", name: "", to: "ar", status: "skipped", reason: "not_found" };
@@ -239,8 +297,14 @@ export async function translateProduct(
   const from = originalLangOf(p.title ?? "", s.description) as Lang;
   const to: Lang = from === "ar" ? "en" : "ar";
   const base = { id, handle: str(p.handle), name: str(p.title).trim() || str(p.handle), to };
-  if (cleanProductTranslations(p.translations)[to]?.title || cleanProductTranslations(p.translations)[to]?.description)
-    return { ...base, status: "skipped", reason: "already_translated" };
+  const srcHash = sourceHash(p.title, s.description);
+  const had = cleanProductTranslations(p.translations)[to];
+  if (!redo && (had?.title || had?.description)) return { ...base, status: "skipped", reason: "already_translated" };
+  if (redo) {
+    const st = staleness(had, srcHash);
+    if (st === "fresh") return { ...base, status: "skipped", reason: "up_to_date" };
+    if (st === "stale_edited") return { ...base, status: "skipped", reason: "edited_by_hand" };
+  }
   if (!str(p.title).trim() && !s.description) return { ...base, status: "skipped", reason: "nothing_to_translate" };
   const problems = productProblems(p, s);
   if (problems.length && !opts.includeFlagged) return { ...base, status: "skipped", reason: problems.join("; ") };
@@ -262,16 +326,21 @@ export async function translateProduct(
   // Re-read just before writing, so text typed in the editor meanwhile wins.
   const { data: now } = await sb.from("products").select("translations").eq("id", id).maybeSingle<{ translations: unknown }>();
   const current = cleanProductTranslations(now?.translations ?? p.translations);
-  if (current[to]?.title || current[to]?.description) return { ...base, status: "skipped", reason: "translated_meanwhile" };
+  const changed = redo
+    ? textHash(current[to]) !== textHash(had) || current[to]?.source_hash !== had?.source_hash
+    : Boolean(current[to]?.title || current[to]?.description);
+  if (changed) return { ...base, status: "skipped", reason: "translated_meanwhile" };
   // Again: the variants may have been edited while the AI worked.
   if (!(await productRowWriteIsSafe(sb, id))) return { ...base, status: "skipped", reason: VARIANTS_DIFFER };
-  const next = {
-    ...current,
-    [to]: { title: out.title, description: out.description, seo_title: out.seoTitle, seo_description: out.seoDescription },
-  };
+  const text = stamped<ProductText>(
+    { title: out.title, description: out.description, seo_title: out.seoTitle, seo_description: out.seoDescription },
+    srcHash,
+    cleanProductTranslations,
+  );
+  const next = { ...current, [to]: text };
   const { error: werr } = await sb.from("products").update({ translations: cleanProductTranslations(next) }).eq("id", id);
   if (werr) return { ...base, status: "failed", reason: werr.message };
-  return { ...base, status: "ok", title: out.title };
+  return { ...base, status: "ok", title: out.title, written: text };
 }
 
 /**
@@ -298,7 +367,10 @@ export async function fillMissingSeo(sb: SupabaseClient, items: PlanItem[], limi
       continue;
     }
     const seo = fillSeo({ title: cur.title ?? "", description: cur.description ?? "", seoTitle: cur.seo_title ?? "", seoDescription: cur.seo_description ?? "" });
-    const next = { ...current, [it.to]: { ...cur, seo_title: cur.seo_title || seo.seoTitle, seo_description: cur.seo_description || seo.seoDescription } };
+    const filled: ProductText = { ...cur, seo_title: cur.seo_title || seo.seoTitle, seo_description: cur.seo_description || seo.seoDescription };
+    // Filling SEO is not an edit: a translation still as the AI wrote it stays so.
+    if (cur.ai_hash && cur.ai_hash === textHash(cur)) filled.ai_hash = textHash(cleanProductTranslations({ ar: filled }).ar);
+    const next = { ...current, [it.to]: filled };
     const { error: werr } = await sb.from("products").update({ translations: cleanProductTranslations(next) }).eq("id", it.id);
     results.push(werr ? { ...base, status: "failed", reason: werr.message } : { ...base, status: "ok", title: seo.seoTitle });
   }
@@ -318,7 +390,7 @@ export async function planCollections(sb: SupabaseClient, opts: PlanOptions = {}
     if (missingColumn(e)) throw new Error(MIGRATION_MISSING);
     throw e;
   }
-  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [], noDescription: [] };
+  const plan: Plan = { checked: 0, translated: 0, empty: 0, otherLang: 0, todo: [], flagged: [], seoMissing: [], noDescription: [], stale: [], staleEdited: [] };
   for (const c of rows) {
     plan.checked++;
     const from = originalLangOf(c.title ?? "", c.description ?? "") as Lang;
@@ -331,6 +403,9 @@ export async function planCollections(sb: SupabaseClient, opts: PlanOptions = {}
     const tr = cleanCollectionTranslations(c.translations)[to];
     if (tr?.title || tr?.description) {
       plan.translated++;
+      const st = staleness(tr, sourceHash(c.title, c.description));
+      if (st === "stale") plan.stale.push(item);
+      else if (st === "stale_edited") plan.staleEdited.push(item);
       continue;
     }
     if (!str(c.title).trim()) {
@@ -354,14 +429,40 @@ export async function translateCollection(
   translate: Translate,
   opts: { includeFlagged?: boolean; timeoutMs?: number } = {},
 ): Promise<ItemResult> {
+  return collectionTranslation(sb, id, translate, opts, false);
+}
+
+/** Make an out-of-date collection translation again; the same rules as retranslateProduct. */
+export async function retranslateCollection(
+  sb: SupabaseClient,
+  id: string,
+  translate: Translate,
+  opts: { includeFlagged?: boolean; timeoutMs?: number } = {},
+): Promise<ItemResult> {
+  return collectionTranslation(sb, id, translate, opts, true);
+}
+
+async function collectionTranslation(
+  sb: SupabaseClient,
+  id: string,
+  translate: Translate,
+  opts: { includeFlagged?: boolean; timeoutMs?: number },
+  redo: boolean,
+): Promise<ItemResult> {
   const { data: c, error } = await sb.from("collections").select(COLLECTION_COLS).eq("id", id).maybeSingle<CollectionRow>();
   if (error) return { id, handle: "", name: "", to: "ar", status: "failed", reason: missingColumn(error.message) ? MIGRATION_MISSING : error.message };
   if (!c) return { id, handle: "", name: "", to: "ar", status: "skipped", reason: "not_found" };
   const from = originalLangOf(c.title ?? "", c.description ?? "") as Lang;
   const to: Lang = from === "ar" ? "en" : "ar";
   const base = { id, handle: str(c.handle), name: str(c.title).trim() || str(c.handle), to };
+  const srcHash = sourceHash(c.title, c.description);
   const had = cleanCollectionTranslations(c.translations)[to];
-  if (had?.title || had?.description) return { ...base, status: "skipped", reason: "already_translated" };
+  if (!redo && (had?.title || had?.description)) return { ...base, status: "skipped", reason: "already_translated" };
+  if (redo) {
+    const st = staleness(had, srcHash);
+    if (st === "fresh") return { ...base, status: "skipped", reason: "up_to_date" };
+    if (st === "stale_edited") return { ...base, status: "skipped", reason: "edited_by_hand" };
+  }
   if (!str(c.title).trim()) return { ...base, status: "skipped", reason: "nothing_to_translate" };
   const problems = sourceProblems([c.title, c.description].filter(Boolean).join("\n"));
   if (problems.length && !opts.includeFlagged) return { ...base, status: "skipped", reason: problems.join("; ") };
@@ -370,9 +471,13 @@ export async function translateCollection(
   if (!out || !out.title) return { ...base, status: "failed", reason: "no_answer" };
   const { data: now } = await sb.from("collections").select("translations").eq("id", id).maybeSingle<{ translations: unknown }>();
   const current = cleanCollectionTranslations(now?.translations ?? c.translations);
-  if (current[to]?.title || current[to]?.description) return { ...base, status: "skipped", reason: "translated_meanwhile" };
-  const next = { ...current, [to]: { title: out.title, description: out.description } };
+  const changed = redo
+    ? textHash(current[to]) !== textHash(had) || current[to]?.source_hash !== had?.source_hash
+    : Boolean(current[to]?.title || current[to]?.description);
+  if (changed) return { ...base, status: "skipped", reason: "translated_meanwhile" };
+  const text = stamped<CollectionText>({ title: out.title, description: out.description }, srcHash, cleanCollectionTranslations);
+  const next = { ...current, [to]: text };
   const { error: werr } = await sb.from("collections").update({ translations: cleanCollectionTranslations(next) }).eq("id", id);
   if (werr) return { ...base, status: "failed", reason: werr.message };
-  return { ...base, status: "ok", title: out.title };
+  return { ...base, status: "ok", title: out.title, written: text };
 }
