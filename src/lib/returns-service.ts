@@ -14,6 +14,7 @@ import {
 } from "@/lib/returns";
 import type { ActionResult } from "@/lib/orders";
 import { normalizeChannel, type Channel } from "@/lib/channel";
+import { fillReturnImages } from "@/lib/return-images";
 
 /**
  * Returns and exchanges, with the shopper stated rather than assumed.
@@ -140,6 +141,7 @@ export async function listReturnableOrdersFor(
       // An order with nothing left to send back is only noise on the page.
       .filter((o) => o.lines.some((l) => l.returnable > 0));
 
+    await fillReturnImages(supabase, out.flatMap((o) => o.lines));
     return { ok: true, data: out };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -330,7 +332,9 @@ export async function listMyRequestsFor(
       .order("created_at", { ascending: false })
       .limit(50);
     if (error) return { ok: false, error: error.message };
-    return { ok: true, data: (data ?? []).map(mapRequestRow) };
+    const requests = (data ?? []).map(mapRequestRow);
+    await fillReturnImages(supabase, requests.flatMap((r) => r.lines));
+    return { ok: true, data: requests };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -395,6 +399,7 @@ export async function returnableLinesForOrder(
         returnable: Math.max(0, n(it.quantity) - already),
       };
     });
+    await fillReturnImages(supabase, lines);
     return { ok: true, data: lines };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -414,7 +419,9 @@ export async function listReturnsForOrder(
       .eq("order_number", orderNumber)
       .order("created_at", { ascending: false });
     if (error) return { ok: false, error: error.message };
-    return { ok: true, data: (data ?? []).map(mapRequestRow) };
+    const requests = (data ?? []).map(mapRequestRow);
+    await fillReturnImages(supabase, requests.flatMap((r) => r.lines));
+    return { ok: true, data: requests };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

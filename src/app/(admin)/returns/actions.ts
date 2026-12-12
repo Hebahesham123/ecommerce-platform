@@ -5,6 +5,7 @@ import { mapRequestRow, type ReturnRequest, type RequestStatus } from "@/lib/ret
 import type { ActionResult } from "../../store/actions";
 import { currentActor } from "@/lib/audit";
 import { requireAdmin } from "@/lib/admin-guard";
+import { fillReturnImages } from "@/lib/return-images";
 
 /** Every return and exchange request, newest first. */
 export async function listReturnRequests(): Promise<ActionResult<ReturnRequest[]>> {
@@ -25,7 +26,9 @@ export async function listReturnRequests(): Promise<ActionResult<ReturnRequest[]
       }
       return { ok: false, error: error.message };
     }
-    return { ok: true, data: (data ?? []).map(mapRequestRow) };
+    const requests = (data ?? []).map(mapRequestRow);
+    await fillReturnImages(supabase, requests.flatMap((r) => r.lines));
+    return { ok: true, data: requests };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -85,7 +88,9 @@ export async function setRequestStatus(
       .eq("id", id)
       .single();
     if (readErr) return { ok: false, error: readErr.message };
-    return { ok: true, data: mapRequestRow(data) };
+    const request = mapRequestRow(data);
+    await fillReturnImages(supabase, request.lines);
+    return { ok: true, data: request };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
