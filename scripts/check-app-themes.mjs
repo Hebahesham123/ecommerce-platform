@@ -205,19 +205,29 @@ const probe = read("scripts/migration-test/0094/after.sql");
 {
   const names = [...listActions.matchAll(/export async function (\w+)/g)].map((m) => m[1]);
   ok("the themes screen has actions to check", names.length >= 10, names.join(","));
-  const unguarded = names.filter((n) => {
-    const at = listActions.indexOf(`export async function ${n}`);
-    const body = listActions.slice(at, at + 400);
-    return !/await requireAdmin\(\)/.test(body);
-  });
+  /*
+   * One function's body, and not a word of the next one's.
+   *
+   * A fixed window of characters was the first version of this and it passed
+   * while the guard was deleted: the window ran past the end of the short
+   * function into the next one, which had a requireAdmin() of its own. So the
+   * body ends where the next export begins.
+   */
+  const bodyOf = (src, name) => {
+    const at = src.indexOf(`export async function ${name}`);
+    if (at < 0) return "";
+    const next = src.indexOf("export async function ", at + 1);
+    return src.slice(at, next < 0 ? src.length : next);
+  };
+
+  const unguarded = names.filter((n) => !/await requireAdmin\(\)/.test(bodyOf(listActions, n)));
   ok("EVERY action on the themes screen guards on requireAdmin()",
      unguarded.length === 0, "unguarded: " + unguarded.join(", "));
 
   const editorNames = [...editorActions.matchAll(/export async function (\w+)/g)].map((m) => m[1]);
-  const editorUnguarded = editorNames.filter((n) => {
-    const at = editorActions.indexOf(`export async function ${n}`);
-    return !/await requireAdmin\(\)/.test(editorActions.slice(at, at + 400));
-  });
+  const editorUnguarded = editorNames.filter(
+    (n) => !/await requireAdmin\(\)/.test(bodyOf(editorActions, n)),
+  );
   ok("so does every action on the editor", editorUnguarded.length === 0,
      "unguarded: " + editorUnguarded.join(", "));
 
@@ -232,10 +242,19 @@ const probe = read("scripts/migration-test/0094/after.sql");
 // A phone that sends no id must get the default app. This is the fallback that
 // keeps every build already installed working.
 {
-  ok("the storefront works out which app from x-app-id",
-     /x-app-id/.test(request) && /searchParams\.get\("app"\)/.test(request));
+  /*
+   * The call, not the word.
+   *
+   * `/x-app-id/` was the first version of this and it passed with the header
+   * read deleted, because the comment above it says "x-app-id" too. A test
+   * that a comment can satisfy is not a test.
+   */
+  ok("the storefront reads the header a generated project sends",
+     /request\.headers\.get\("x-app-id"\)/.test(request));
+  ok("and the query parameter the browser preview sends",
+     /searchParams\.get\("app"\)/.test(request));
   ok("an id that is not there is null, and null means the default app",
-     /return null/.test(request) && /resolveBrand/.test(service));
+     /return null/.test(request) && /resolveBrand\(brands, appId\)/.test(service));
 
   for (const [name, file] of [
     ["app-theme", "src/app/api/storefront/app-theme/route.ts"],
@@ -277,8 +296,10 @@ const probe = read("scripts/migration-test/0094/after.sql");
      /known\.has\(type\)/.test(service));
   ok("an unapplied migration still falls back rather than going dark",
      /function missingColumn/.test(service) && /PRE_0026_COLUMNS/.test(service));
+  // The expression, not the name: declaring LEGACY_BRAND and never falling
+  // back to it is a store whose app has no theme to read.
   ok("a store without app_brands still has one app",
-     /LEGACY_BRAND/.test(service) && /notMigrated\(/.test(service));
+     /list\.length \? list : \[LEGACY_BRAND\]/.test(service) && /notMigrated\(/.test(service));
   ok("a store with no saved blocks is still seeded from the website",
      /seedFromWebsite\(/.test(service));
 }
