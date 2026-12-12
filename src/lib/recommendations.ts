@@ -53,7 +53,15 @@ function rulesOf(block: Block | undefined) {
   return rules;
 }
 
-export async function recommendationsFor(phone: string | null): Promise<Recommendations> {
+/**
+ * `appId` is which app is asking, because the rules below are a block in the
+ * theme — so a second brand pairing its own collections differently gets its
+ * own answer rather than the first brand's.
+ */
+export async function recommendationsFor(
+  phone: string | null,
+  appId?: string | null,
+): Promise<Recommendations> {
   if (!phone || !isSupabaseConfigured()) return NONE;
 
   try {
@@ -69,7 +77,7 @@ export async function recommendationsFor(phone: string | null): Promise<Recommen
     if (!kept.length) return NONE;
 
     const [theme, catalog, { data: lines }] = await Promise.all([
-      getAppTheme(),
+      getAppTheme(appId),
       appCatalog(),
       supabase
         .from("store_order_items")

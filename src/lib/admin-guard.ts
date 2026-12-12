@@ -57,6 +57,25 @@ export async function adminUser(): Promise<string> {
 }
 
 /**
+ * The same question, asked where a refusal is not the answer.
+ *
+ * requireAdmin throws, which is right for an action: there is nothing sensible
+ * to return. A public endpoint that merely *reads something extra* for a
+ * signed-in admin wants the question answered rather than the request ended —
+ * `/api/storefront/theme?theme=<draft>` shows a draft to the dashboard and the
+ * live theme to everyone else, and a shopper asking for a draft id should get
+ * the shop, not a 403.
+ *
+ * It is the same three conditions as requireAdmin and deliberately in the same
+ * file, so there is still one place that decides who is an admin.
+ */
+export async function isAdminRequest(): Promise<boolean> {
+  if (process.env.VERCEL) return false;
+  if (await adminUser()) return true;
+  return process.env.NODE_ENV === "development";
+}
+
+/**
  * The first line of every admin action.
  *
  * Returns who is acting, so an action that wants to record it does not have to

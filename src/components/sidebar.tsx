@@ -147,7 +147,10 @@ const groups: Group[] = [
       { href: "/app/notifications", key: "nav_app_notifications", icon: IcBell },
       { href: "/app/reels", key: "nav_app_reels", icon: IcVideo },
       { href: "/lives", key: "nav_lives", icon: IcVideo },
-      { href: "/app/theme", key: "nav_app_theme", icon: IcTheme },
+      // The list, not the editor: there is more than one app and more than one
+      // theme now, so the first screen is the one that says which. /app/theme
+      // still opens the default app's live theme for anyone with a bookmark.
+      { href: "/app/themes", key: "nav_app_theme", icon: IcTheme },
       { href: "/app/connect", key: "nav_app_connect", icon: IcCode },
       { href: "/app-preview", key: "nav_app_preview", icon: IcEye },
     ],

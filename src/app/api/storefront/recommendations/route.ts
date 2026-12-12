@@ -1,4 +1,5 @@
 import { recommendationsFor, type Recommendations } from "@/lib/recommendations";
+import { askedAppId } from "@/lib/app-theme-request";
 import { aiRelatedProducts } from "@/lib/ai-recommend";
 import { localizeCards, requestLang, toCard } from "@/lib/api/catalog";
 import { ok, viewerOf } from "@/lib/api/http";
@@ -40,6 +41,6 @@ export async function GET(request: Request) {
     }
   }
 
-  const recs = await recommendationsFor(viewerOf(request));
+  const recs = await recommendationsFor(viewerOf(request), askedAppId(request));
   return ok({ ...recs, products: await localizeCards(recs.products, lang).catch(() => recs.products) });
 }

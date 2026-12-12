@@ -1,4 +1,5 @@
 import type { AppTheme } from "./app-theme";
+import type { AppIdentity } from "./app-brands";
 import type { GeneratedFile } from "./app-theme-codegen";
 
 /**
@@ -106,8 +107,12 @@ function packageJson(theme: AppTheme): GeneratedFile {
  * publishing: it is how Apple and Google know this app is this app, and a new
  * one is a new listing with none of the reviews or the installs.
  */
-function appJson(theme: AppTheme): GeneratedFile {
-  const id = bundleId(theme.settings.storeName);
+function appJson(theme: AppTheme, app?: AppIdentity): GeneratedFile {
+  // The brand's own id when she has typed one, which is the only way two apps
+  // from one store can both be published: derived ids come from the store name
+  // and two brands of the same shop can easily share it. Derived is still the
+  // answer for a brand nobody has typed one for, exactly as before.
+  const id = app?.bundleId?.trim() || bundleId(theme.settings.storeName);
   return json("app.json", {
     expo: {
       name: theme.settings.storeName || "Shop",
@@ -278,10 +283,10 @@ so if the shop moves to another domain, download the folder again.
 }
 
 /** Everything that turns the generated screens into a runnable project. */
-export function projectFiles(theme: AppTheme, baseUrl: string): GeneratedFile[] {
+export function projectFiles(theme: AppTheme, baseUrl: string, app?: AppIdentity): GeneratedFile[] {
   return [
     packageJson(theme),
-    appJson(theme),
+    appJson(theme, app),
     easJson(),
     entry(),
     babelConfig(),
