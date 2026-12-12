@@ -14,6 +14,7 @@ import { isMailerReady } from "@/lib/mailer";
 import { phoneVariants } from "@/lib/phone";
 import { normalizeChannel, type Channel } from "@/lib/channel";
 import { queuePendingEntry } from "@/lib/accounting/post-order";
+import { validateDiscount } from "@/lib/discount-engine";
 import { isEditableEntry, placedMessage, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
 import { noteChange } from "@/lib/order-note";
 import { writeAudit, currentActor } from "@/lib/audit";
@@ -44,6 +45,9 @@ export type OrderLine = {
   price: number;
   quantity: number;
   fulfilledQuantity: number;
+  /** Unit price before a line discount (0093), and what gave it. */
+  originalPrice: number | null;
+  discountLabel: string | null;
 };
 export type OrderPaymentRow = {
   id: string;
@@ -197,6 +201,8 @@ export async function getOrderDetail(orderNumber: string): Promise<ActionResult<
           price: n(li.price),
           quantity: n(li.quantity),
           fulfilledQuantity: n(li.fulfilled_quantity),
+          originalPrice: li.original_price != null && n(li.original_price) > n(li.price) ? n(li.original_price) : null,
+          discountLabel: li.original_price != null && n(li.original_price) > n(li.price) ? sn(li.discount_label) : null,
         })),
         payments: ((payments ?? []) as Row[]).map((p): OrderPaymentRow => ({
           id: s(p.id),
@@ -1182,6 +1188,9 @@ export type OrderEditLine = {
   productName?: string;
   price: number;
   quantity: number;
+  /** A line discount: the unit price before it, and its name. */
+  originalPrice?: number | null;
+  discountLabel?: string | null;
 };
 
 export type OrderEditResult = {
@@ -1249,6 +1258,7 @@ export async function editOrder(
     const res = (data ?? {}) as Row;
     const changes = Array.isArray(res.changes) ? (res.changes as unknown[]).map(s) : [];
     const reason = (input.reason || "").trim().slice(0, 200);
+    changes.push(...(await recordLineDiscounts(supabase, s(before.id), input.lines ?? [])));
 
     let entry: TimelineEntry | null = null;
     if (changes.length) {
@@ -1294,6 +1304,87 @@ export async function editOrder(
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
+}
+
+/**
+ * Keep each line's discount next to it (0093): the price before and the code
+ * or rule that took it down. The price itself was already saved by order_edit;
+ * this only labels it, so a missing column (0093 not applied) costs the
+ * label, never the edit.
+ */
+async function recordLineDiscounts(
+  supabase: ReturnType<typeof getServerSupabase>,
+  orderId: string,
+  lines: OrderEditLine[],
+): Promise<string[]> {
+  const notes: string[] = [];
+  try {
+    const { data: rows } = await supabase
+      .from("store_order_items")
+      .select("id,item_id,product_name,price,original_price,discount_label")
+      .eq("order_id", orderId);
+    const current = (rows ?? []) as Row[];
+    const taken = new Set<string>();
+    for (const l of lines) {
+      const discounted = l.originalPrice != null && Number(l.originalPrice) > Number(l.price);
+      const want = {
+        original_price: discounted ? Math.round(Number(l.originalPrice) * 100) / 100 : null,
+        discount_label: discounted ? String(l.discountLabel ?? "").slice(0, 80) || null : null,
+      };
+      // An existing line by its id; a new one by its product and price.
+      const row = l.id
+        ? current.find((r) => s(r.id) === l.id)
+        : current.find((r) => !taken.has(s(r.id)) && s(r.item_id) === s(l.itemId) && Math.abs(n(r.price) - Number(l.price)) < 0.005);
+      if (!row) continue;
+      taken.add(s(row.id));
+      const same = (row.original_price == null ? null : n(row.original_price)) === want.original_price && (sn(row.discount_label) ?? null) === want.discount_label;
+      if (same) continue;
+      const { error } = await supabase.from("store_order_items").update(want).eq("id", s(row.id));
+      if (error) break;
+      notes.push(
+        want.original_price != null
+          ? `discount on ${s(row.product_name)}: ${want.discount_label ?? ""} (${want.original_price} → ${n(l.price)})`
+          : `discount removed from ${s(row.product_name)}`,
+      );
+    }
+  } catch {
+    /* labels are a nicety; the edit is saved */
+  }
+  return notes;
+}
+
+export type LineDiscountQuote = { unitPrice: number; label: string; amountEach: number };
+
+/**
+ * What a discount code takes off one line of an order, by the same rules as
+ * checkout (its products or collections, minimums, dates, usage) but counted
+ * on this line alone. The code is not redeemed: it is a price the merchant
+ * chose to give.
+ */
+export async function quoteLineDiscountCode(
+  orderNumber: string,
+  line: { itemId?: string | null; productName: string; unitPrice: number; quantity: number },
+  code: string,
+): Promise<ActionResult<LineDiscountQuote>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  const qty = Math.max(1, Math.trunc(Number(line.quantity) || 1));
+  const unit = Math.max(0, Number(line.unitPrice) || 0);
+  if (!(unit > 0)) return { ok: false, error: "no_price" };
+  const { data: order } = await getServerSupabase().from("store_orders").select("phone").eq("order_number", orderNumber).maybeSingle();
+  const verdict = await validateDiscount(code, {
+    subtotal: unit * qty,
+    items: [{ itemId: s(line.itemId), productName: line.productName, price: unit, quantity: qty }],
+    phone: order?.phone ? s(order.phone) : null,
+  });
+  if (!verdict.ok) return { ok: false, error: `discount_${verdict.reason}` };
+  const off = Math.min(unit * qty, Math.max(0, verdict.amount));
+  if (!(off > 0)) return { ok: false, error: "discount_no_matching_items" };
+  const each = Math.round((off / qty) * 100) / 100;
+  return {
+    ok: true,
+    data: { unitPrice: Math.max(0, Math.round((unit - each) * 100) / 100), label: verdict.code.toUpperCase(), amountEach: each },
+  };
 }
 
 /** Replace the order's tags. */
