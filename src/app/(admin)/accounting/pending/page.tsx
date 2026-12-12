@@ -19,6 +19,7 @@ const SOURCE_LABEL: Record<string, string> = {
   payment: "دفع",
   card: "بطاقة",
   manual: "يدوي",
+  refund: "مردودات (رد للعميل)",
 };
 
 export default function PendingPage() {
@@ -115,10 +116,10 @@ export default function PendingPage() {
                   <tr key={e.id}>
                     <td className="whitespace-nowrap text-slate-500">{fmtTime(e.createdAt)}</td>
                     <td className="font-semibold text-slate-700">{e.orderNumber ? `#${e.orderNumber}` : "—"}</td>
-                    <td>{SOURCE_LABEL[e.source] ?? e.source}</td>
+                    <td className={e.source === "refund" ? "font-semibold text-red-600" : undefined}>{SOURCE_LABEL[e.source] ?? e.source}</td>
                     <td><Badge color="blue">{collectionMethodLabel(e.method, true)}</Badge></td>
                     <td>{e.courierName ?? "—"}</td>
-                    <td className="num font-semibold">{fmtMoney(e.amount)}</td>
+                    <td className={`num font-semibold ${e.source === "refund" ? "text-red-600" : ""}`}>{e.source === "refund" ? "−" : ""}{fmtMoney(e.amount)}</td>
                     {tab === "pending" && (
                       <td>
                         <div className="flex gap-1">

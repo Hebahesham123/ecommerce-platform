@@ -19,6 +19,10 @@ import {
   getOrderConversion,
   getMailerStatus,
   createOrderReturn,
+  completeOrderReturn,
+  cancelOrderReturn,
+  previewReturnCompletion,
+  type ReturnCompletionPreview,
   editOrder,
   updateOrderCustomer,
   addOrderComment,
@@ -60,6 +64,7 @@ import {
   StatusPill,
   type StatusMeta,
   PaymentModal,
+  PAY_METHODS,
   FulfillModal,
   TimelineRow,
 } from "./order-ui";
@@ -77,6 +82,8 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
   const ar = lang === "ar";
   const [d, setD] = useState<OrderDetail | null>(null);
   const [returns, setReturns] = useState<ReturnRequest[]>([]);
+  /** The return / exchange being completed (its dialog is open). */
+  const [completing, setCompleting] = useState<ReturnRequest | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [conv, setConv] = useState<OrderConversion | null>(null);
   const [shipment, setShipment] = useState<Shipment | null>(null);
@@ -222,6 +229,20 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             what was taken off the order — which is how the shop reads an order
             out loud over the phone.
           */}
+          {/* Returns & exchanges: in progress first, with the items' pictures. */}
+          {returns.length > 0 && (
+            <ReturnsCard
+              returns={returns}
+              ar={ar}
+              lang={lang}
+              onComplete={(r) => setCompleting(r)}
+              onCancel={async (r) => {
+                if (!window.confirm(ar ? `إلغاء ${r.reference}؟ لم يتغير شيء بعد في المخزون أو المبلغ.` : `Cancel ${r.reference}? Nothing has moved in stock or money yet.`)) return;
+                await run(() => cancelOrderReturn(r.id), ar ? `أُلغي ${r.reference}` : `${r.reference} cancelled`);
+              }}
+            />
+          )}
+
           <FulfillmentCards
             d={d}
             loading={loading}
@@ -452,43 +473,6 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             </div>
           )}
 
-          {/* Returns & exchanges — internal workflow. */}
-          {returns.length > 0 && (
-            <div className="rounded-2xl border border-line bg-surface">
-              <div className="flex items-center gap-2 border-b border-line px-4 py-3 text-sm font-semibold text-ink">
-                <IcRedo className="h-4 w-4 text-ink-soft" /> {ar ? "المرتجعات والاستبدالات" : "Returns & exchanges"}
-              </div>
-              <ul className="divide-y divide-line">
-                {returns.map((r) => (
-                  <li key={r.id} className="px-4 py-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-ink" dir="ltr">{r.reference}</span>
-                        <span className="text-xs text-ink-muted">{kindLabel[r.kind][ar ? "ar" : "en"]}</span>
-                        <StatusPill label={statusLabel[r.status][ar ? "ar" : "en"]} tone={r.status === "completed" ? "success" : r.status === "rejected" || r.status === "cancelled" ? "critical" : "warning"} />
-                      </div>
-                      <div className="text-xs text-ink-muted">
-                        {r.refundAmount > 0 && <span className="text-rose-600">{ar ? "استرجاع" : "Refund"} {egp(r.refundAmount, lang)}</span>}
-                        {r.extraAmount > 0 && <span className="text-emerald-700">{ar ? "مستحق" : "Due"} {egp(r.extraAmount, lang)}</span>}
-                      </div>
-                    </div>
-                    <div className="mt-1.5 space-y-0.5">
-                      {r.lines.map((li) => (
-                        <div key={li.id} className="flex items-center justify-between text-xs text-ink-soft">
-                          <span>
-                            <span className={li.direction === "replacement" ? "text-emerald-700" : "text-rose-600"}>{li.direction === "replacement" ? (ar ? "بديل" : "New") : (ar ? "مرتجع" : "Back")}</span>{" "}
-                            {li.productName}{li.variantTitle ? ` · ${li.variantTitle}` : ""}
-                          </span>
-                          <span>× {num(li.quantity, lang)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
           {/* Timeline — staff comments: never printed. */}
           <div className="no-print">
             <TimelineCard
@@ -644,6 +628,26 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
           }}
         />
       )}
+      {completing && (
+        <CompleteReturnModal
+          request={completing}
+          ar={ar}
+          lang={lang}
+          onClose={() => setCompleting(null)}
+          onDone={async (res) => {
+            const ref = completing.reference;
+            setCompleting(null);
+            const parts = [
+              `${ref} ${ar ? "اكتمل" : "completed"}`,
+              res.refunded > 0 ? `${ar ? "استرجاع" : "refunded"} ${egp(res.refunded, lang)}` : null,
+              res.owed > 0 ? `${ar ? "مستحق على العميل" : "customer owes"} ${egp(res.owed, lang)}` : null,
+              `${ar ? "إجمالي الطلب" : "order total"} ${egp(res.total, lang)}`,
+            ].filter(Boolean);
+            flashOk(parts.join(" · "));
+            await load();
+          }}
+        />
+      )}
       {modal === "return" && d && (
         <ReturnModal
           orderNumber={orderNumber}
@@ -653,13 +657,11 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
           onDone={async (summary) => {
             setModal(null);
             const kindWord = summary.kind === "exchange" ? (ar ? "استبدال" : "Exchange") : (ar ? "إرجاع" : "Return");
-            const parts = [
-              `${kindWord} ${summary.reference}`,
-              summary.refunded > 0 ? `${ar ? "استرجاع" : "refunded"} ${egp(summary.refunded, lang)}` : null,
-              summary.extraDue > 0 ? `${ar ? "مستحق" : "due"} ${egp(summary.extraDue, lang)}` : null,
-              `${ar ? "أُعيد للمخزون" : "restocked"} ${num(summary.returnCount, lang)}`,
-            ].filter(Boolean);
-            flashOk(parts.join(" · "));
+            flashOk(
+              ar
+                ? `${kindWord} ${summary.reference} قيد التنفيذ · أكمليه عند وصول القطع`
+                : `${kindWord} ${summary.reference} in progress · complete it when the items are back`,
+            );
             await load();
           }}
         />
@@ -2066,9 +2068,8 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
   orderNumber: string; ar: boolean; lang: "ar" | "en"; onClose: () => void; onDone: (summary: OrderReturnSummary) => void;
 }) {
   const [kind, setKind] = useState<"return" | "exchange">("return");
-  // Defaults to true: that is what completing a return always did, so an
-  // unchanged form behaves exactly as before.
-  const [backToStock, setBackToStock] = useState(true);
+  // Restocking is chosen when the request is completed (CompleteReturnModal).
+  const backToStock = true;
   const [lines, setLines] = useState<ReturnableLine[]>([]);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [reason, setReason] = useState("");
@@ -2105,8 +2106,6 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
   const returnedValue = lines.reduce((s, l) => s + (qty[l.orderItemId] ?? 0) * l.price, 0);
   const replacementValue = repl.reduce((s, r) => s + r.qty * (r.item.price ?? 0), 0);
   const diff = replacementValue - returnedValue;
-  const refundPreview = kind === "return" ? returnedValue : diff < 0 ? -diff : 0;
-  const extraPreview = kind === "exchange" && diff > 0 ? diff : 0;
   const chosenCount = lines.reduce((s, l) => s + (qty[l.orderItemId] ?? 0), 0);
 
   function addRepl(it: InventoryItem) {
@@ -2214,41 +2213,241 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
             <label className="block"><span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "ملاحظة" : "Note"}</span><input value={note} onChange={(e) => setNote(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600" /></label>
           </div>
 
-          {/* Only about the goods coming back. Replacements are deducted
-              either way — they are leaving whatever state these are in. */}
-          <label className="flex items-start gap-2 text-sm text-ink">
-            <input
-              type="checkbox"
-              checked={backToStock}
-              onChange={(e) => setBackToStock(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-line accent-brand-600"
-            />
-            <span>
-              {ar ? "إعادة المرتجع للمخزون" : "Put the returned items back into stock"}
-              <span className="block text-xs text-ink-soft">
-                {ar
-                  ? "ألغي التحديد إذا كانت القطع مفتوحة أو تالفة ولا تصلح للبيع."
-                  : "Uncheck if they came back opened or damaged and can't be sold."}
-              </span>
-            </span>
-          </label>
-
           <div className="space-y-1.5 rounded-xl bg-surface-page px-3 py-2.5 text-sm">
             <SummaryRow label={ar ? "قيمة المُرتجع" : "Returned value"} value={egp(returnedValue, lang)} muted />
             {kind === "exchange" && <SummaryRow label={ar ? "قيمة البديل" : "Replacement value"} value={egp(replacementValue, lang)} muted />}
-            {refundPreview > 0 && <SummaryRow label={ar ? "استرجاع للعميل" : "Refund to customer"} value={egp(refundPreview, lang)} bold />}
-            {extraPreview > 0 && <SummaryRow label={ar ? "مستحق على العميل" : "Customer owes"} value={egp(extraPreview, lang)} bold />}
+            {kind === "exchange" && diff !== 0 && (
+              <SummaryRow label={diff > 0 ? (ar ? "الفرق على العميل" : "Difference, customer pays") : (ar ? "الفرق للعميل" : "Difference, back to customer")} value={egp(Math.abs(diff), lang)} bold />
+            )}
+            <p className="pt-1 text-xs text-ink-soft">
+              {ar
+                ? "المبلغ الفعلي يُحسب عند الإكمال من المدفوع والخصم."
+                : "The exact money is settled on completion, from what was paid and the discount."}
+            </p>
           </div>
 
           {err && <p className="text-xs text-rose-600">{orderErrorText(err, ar)}</p>}
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-line px-5 py-3.5">
-          <span className="text-xs text-ink-soft">{ar ? "سيُعاد للمخزون فور التأكيد." : "Restocks on confirm."}</span>
+          <span className="text-xs text-ink-soft">{ar ? "لا يتغير المخزون ولا المبلغ حتى الإكمال." : "Stock and money don't change until you complete it."}</span>
           <div className="flex gap-2">
             <button onClick={onClose} className="btn-outline h-9 px-3 text-sm">{ar ? "إلغاء" : "Cancel"}</button>
-            <button onClick={submit} disabled={busy || chosenCount <= 0} className="btn-primary h-9 px-4 text-sm disabled:opacity-50">{busy ? "…" : kind === "return" ? (ar ? "تأكيد الإرجاع" : "Confirm return") : (ar ? "تأكيد الاستبدال" : "Confirm exchange")}</button>
+            <button onClick={submit} disabled={busy || chosenCount <= 0} className="btn-primary h-9 px-4 text-sm disabled:opacity-50">{busy ? "…" : kind === "return" ? (ar ? "إنشاء إرجاع" : "Create return") : (ar ? "إنشاء استبدال" : "Create exchange")}</button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Returns and exchanges on this order: in progress first, each item with its picture. */
+function ReturnsCard({ returns, ar, lang, onComplete, onCancel }: {
+  returns: ReturnRequest[];
+  ar: boolean;
+  lang: "ar" | "en";
+  onComplete: (r: ReturnRequest) => void;
+  onCancel: (r: ReturnRequest) => void;
+}) {
+  const open = (r: ReturnRequest) => r.status === "pending" || r.status === "approved";
+  const sorted = [...returns].sort((a, b) => Number(open(b)) - Number(open(a)));
+  return (
+    <div className="rounded-2xl border border-line bg-surface">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-3 text-sm font-semibold text-ink">
+        <IcRedo className="h-4 w-4 text-ink-soft" /> {ar ? "المرتجعات والاستبدالات" : "Returns & exchanges"}
+      </div>
+      <ul className="divide-y divide-line">
+        {sorted.map((r) => {
+          const isOpen = open(r);
+          const word = r.kind === "exchange" ? (ar ? "استبدال" : "Exchange") : (ar ? "إرجاع" : "Return");
+          const label = isOpen
+            ? ar ? `${word} قيد التنفيذ` : `${word} in progress`
+            : statusLabel[r.status][ar ? "ar" : "en"];
+          return (
+            <li key={r.id} className={`px-4 py-3 ${isOpen ? "bg-amber-50/40" : ""}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <StatusPill label={label} tone={isOpen ? "warning" : r.status === "completed" ? "success" : "critical"} />
+                  <span className="text-xs text-ink-muted" dir="ltr">{r.reference}</span>
+                </div>
+                {isOpen ? (
+                  <div className="flex gap-2">
+                    <button onClick={() => onCancel(r)} className="btn-ghost h-8 px-2.5 text-xs text-ink-muted">{ar ? "إلغاء" : "Cancel"}</button>
+                    <button onClick={() => onComplete(r)} className="btn-primary h-8 px-3 text-xs">{ar ? "استلام وإكمال" : "Receive & complete"}</button>
+                  </div>
+                ) : r.completedAt ? (
+                  <span className="text-xs text-ink-soft">{new Date(r.completedAt).toLocaleDateString(ar ? "ar-EG" : "en-GB", { day: "numeric", month: "short" })}</span>
+                ) : null}
+              </div>
+              <div className="mt-2 space-y-1.5">
+                {r.lines.map((li) => (
+                  <div key={li.id} className="flex items-center gap-3">
+                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-page">
+                      {li.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={li.imageUrl} alt="" className="h-full w-full object-cover" />
+                      ) : null}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="line-clamp-1 text-sm text-ink">{li.productName}</div>
+                      <div className="text-xs text-ink-soft">
+                        <span className={li.direction === "replacement" ? "text-emerald-700" : "text-rose-600"}>
+                          {li.direction === "replacement" ? (ar ? "يُرسل بدلاً منه" : "Going out") : (ar ? "راجع" : "Coming back")}
+                        </span>
+                        {li.variantTitle ? ` · ${li.variantTitle}` : ""}
+                      </div>
+                    </div>
+                    <div className="text-end text-xs text-ink-muted">
+                      <div>{egp(li.price, lang)} × {num(li.quantity, lang)}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * The goods are back: complete the request. Shows what the order will total
+ * afterwards, what the customer has paid, and the refund (or what she will
+ * still owe), worked out by the server the same way the database applies it.
+ */
+function CompleteReturnModal({ request, ar, lang, onClose, onDone }: {
+  request: ReturnRequest;
+  ar: boolean;
+  lang: "ar" | "en";
+  onClose: () => void;
+  onDone: (res: { refunded: number; owed: number; total: number }) => void;
+}) {
+  const [p, setP] = useState<ReturnCompletionPreview | null>(null);
+  const [restock, setRestock] = useState(true);
+  const [recordRefund, setRecordRefund] = useState(true);
+  const [method, setMethod] = useState("cash");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const token = useRef(`ret-${request.id}-${Date.now()}`);
+  const hasReturns = request.lines.some((l) => l.direction === "return");
+
+  useEffect(() => {
+    previewReturnCompletion(request.id).then((r) => {
+      if (r.ok) {
+        setP(r.data);
+        const known = PAY_METHODS.some((m) => m.value === r.data.paymentMethod);
+        setMethod(known ? r.data.paymentMethod : "cash");
+      } else setErr(r.error);
+    });
+  }, [request.id]);
+
+  async function confirm() {
+    setBusy(true);
+    setErr(null);
+    const res = await completeOrderReturn(request.id, {
+      restock,
+      refund: p && p.refundDue > 0 && recordRefund ? { method } : null,
+      token: token.current,
+    });
+    setBusy(false);
+    if (res.ok) onDone(res.data);
+    else setErr(res.error);
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-2xl bg-surface" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <div className="text-base font-semibold text-ink">
+            {request.kind === "exchange" ? (ar ? "إكمال الاستبدال" : "Complete exchange") : (ar ? "إكمال الإرجاع" : "Complete return")}{" "}
+            <span className="text-sm font-normal text-ink-muted" dir="ltr">{request.reference}</span>
+          </div>
+          <button onClick={onClose} className="btn-ghost h-8 w-8 p-0"><IcX className="h-4 w-4" /></button>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <div className="space-y-1.5">
+            {request.lines.map((li) => (
+              <div key={li.id} className="flex items-center gap-3 rounded-lg bg-surface-page px-3 py-2">
+                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-line bg-surface">
+                  {li.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={li.imageUrl} alt="" className="h-full w-full object-cover" />
+                  ) : null}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="line-clamp-1 text-sm text-ink">{li.productName}</div>
+                  <div className={`text-xs ${li.direction === "replacement" ? "text-emerald-700" : "text-rose-600"}`}>
+                    {li.direction === "replacement" ? (ar ? "يُرسل بدلاً منه" : "Going out") : (ar ? "راجع" : "Coming back")} · × {num(li.quantity, lang)}
+                  </div>
+                </div>
+                <div className="text-sm text-ink-muted">{egp(li.price * li.quantity, lang)}</div>
+              </div>
+            ))}
+          </div>
+
+          {hasReturns && (
+            <label className="flex items-start gap-2 text-sm text-ink">
+              <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-line accent-brand-600" />
+              <span>
+                {ar ? "إعادة القطع الراجعة للمخزون" : "Put the returned items back into stock"}
+                <span className="block text-xs text-ink-soft">
+                  {ar ? "ألغي التحديد إذا رجعت مفتوحة أو تالفة ولا تصلح للبيع." : "Uncheck if they came back opened or damaged and can't be sold."}
+                </span>
+              </span>
+            </label>
+          )}
+
+          {!p ? (
+            <div className="h-24 animate-pulse rounded-xl bg-surface-page" />
+          ) : (
+            <div className="space-y-1.5 rounded-xl bg-surface-page px-3 py-2.5 text-sm">
+              <SummaryRow label={ar ? "إجمالي الطلب الآن" : "Order total now"} value={egp(p.totalBefore, lang)} muted />
+              <SummaryRow label={ar ? "إجمالي الطلب بعد الإكمال" : "Order total after"} value={egp(p.totalAfter, lang)} bold />
+              <SummaryRow label={ar ? "مدفوع حتى الآن" : "Paid so far"} value={egp(p.paid, lang)} muted />
+              {p.refundDue > 0 && <SummaryRow label={ar ? "يُرد للعميل" : "To refund"} value={egp(p.refundDue, lang)} bold />}
+              {p.owedAfter > 0 && <SummaryRow label={ar ? "متبقي على العميل" : "Customer will owe"} value={egp(p.owedAfter, lang)} bold />}
+              {p.refundDue === 0 && p.owedAfter === 0 && (
+                <p className="text-xs text-ink-soft">{ar ? "لا يوجد مبلغ يُرد ولا مستحق." : "Nothing to refund and nothing owed."}</p>
+              )}
+            </div>
+          )}
+
+          {p && p.refundDue > 0 && (
+            <div className="space-y-2 rounded-xl border border-line px-3 py-2.5">
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input type="checkbox" checked={recordRefund} onChange={(e) => setRecordRefund(e.target.checked)} className="h-4 w-4 rounded border-line accent-brand-600" />
+                {ar ? `تسجيل رد ${egp(p.refundDue, lang)} الآن` : `Record the ${egp(p.refundDue, lang)} refund now`}
+              </label>
+              {recordRefund && (
+                <select value={method} onChange={(e) => setMethod(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm">
+                  {PAY_METHODS.map((m) => (
+                    <option key={m.value} value={m.value}>{ar ? m.ar : m.en}</option>
+                  ))}
+                </select>
+              )}
+              <p className="text-xs text-ink-soft">
+                {ar
+                  ? "يُسجَّل على الطلب ويُرسل للمحاسب: مدين مردودات المبيعات / دائن الخزينة أو البنك."
+                  : "Recorded on the order and sent to the accountant: Debit sales returns / Credit cash or bank."}
+              </p>
+            </div>
+          )}
+          {p && p.owedAfter > 0 && (
+            <p className="text-xs text-ink-soft">
+              {ar ? "حصّلي المتبقي من «تحصيل دفعة» على الطلب." : "Collect the rest with “Collect payment” on the order."}
+            </p>
+          )}
+
+          {err && <p className="text-xs text-rose-600">{orderErrorText(err, ar)}</p>}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
+          <button onClick={onClose} className="btn-outline h-9 px-3 text-sm">{ar ? "ليس الآن" : "Not now"}</button>
+          <button onClick={confirm} disabled={busy || !p} className="btn-primary h-9 px-4 text-sm disabled:opacity-50">
+            {busy ? "…" : ar ? "إكمال" : "Complete"}
+          </button>
         </div>
       </div>
     </div>
