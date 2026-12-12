@@ -19,6 +19,7 @@ import {
   getOrderConversion,
   getMailerStatus,
   createOrderReturn,
+  quoteLineDiscountCode,
   completeOrderReturn,
   cancelOrderReturn,
   previewReturnCompletion,
@@ -888,6 +889,8 @@ function FulfillmentCards({
                 sku={li.sku}
                 imageUrl={li.imageUrl}
                 price={li.price}
+                originalPrice={li.originalPrice}
+                discountLabel={li.discountLabel}
                 quantity={remainingOf(li)}
                 lang={lang}
                 ar={ar}
@@ -1029,6 +1032,8 @@ function FulfillmentCard({
               sku={line?.sku ?? null}
               imageUrl={line?.imageUrl ?? null}
               price={line?.price ?? 0}
+              originalPrice={line?.originalPrice ?? null}
+              discountLabel={line?.discountLabel ?? null}
               quantity={fi.quantity}
               lang={lang}
               ar={ar}
@@ -1099,8 +1104,10 @@ function FulfillmentCard({
 
 /** One product row, shared by all three kinds of card. */
 function LineRow({
-  name, variantTitle, sku, imageUrl, price, quantity, lang, ar, struck, footnote, hidePrice,
+  name, variantTitle, sku, imageUrl, price, quantity, lang, ar, struck, footnote, hidePrice, originalPrice, discountLabel,
 }: {
+  originalPrice?: number | null;
+  discountLabel?: string | null;
   name: string;
   variantTitle: string | null;
   sku: string | null;
@@ -1134,7 +1141,13 @@ function LineRow({
           <div className="text-ink-muted">×{num(quantity, lang)}</div>
         ) : (
           <>
-            <div className="text-ink-muted">{egp(price, lang)} × {num(quantity, lang)}</div>
+            <div className="text-ink-muted">
+              {originalPrice != null && originalPrice > price && <span className="me-1 text-xs text-ink-soft line-through">{egp(originalPrice, lang)}</span>}
+              {egp(price, lang)} × {num(quantity, lang)}
+            </div>
+            {originalPrice != null && originalPrice > price && discountLabel && (
+              <div className="text-[11px] font-medium text-emerald-700" dir="auto">{discountLabel}</div>
+            )}
             <div className="font-semibold text-ink">{egp(price * quantity, lang)}</div>
           </>
         )}
@@ -1513,6 +1526,9 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
     price: number;
     quantity: number;
     fulfilled: number;
+    /** A line discount: the unit price before it, and its name. */
+    originalPrice: number | null;
+    discountLabel: string | null;
   };
 
   const [lines, setLines] = useState<Draft[]>(() =>
@@ -1524,8 +1540,16 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
       price: li.price,
       quantity: li.quantity,
       fulfilled: li.fulfilledQuantity,
+      originalPrice: li.originalPrice,
+      discountLabel: li.discountLabel,
     })),
   );
+  // The line whose discount box is open, and what is typed in it.
+  const [discFor, setDiscFor] = useState<string | null>(null);
+  const [discKind, setDiscKind] = useState<"code" | "percentage" | "fixed">("code");
+  const [discValue, setDiscValue] = useState("");
+  const [discErr, setDiscErr] = useState<string | null>(null);
+  const [discBusy, setDiscBusy] = useState(false);
   // The order stores the EGP it was given (order_edit takes a number), so an
   // existing order opens as the amount it already carries. The percentage is
   // a way of arriving at that number while the lines are still moving - pick
@@ -1593,10 +1617,47 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
           price: it.price ?? 0,
           quantity: 1,
           fulfilled: 0,
+          originalPrice: null,
+          discountLabel: null,
         },
       ];
     });
     setSearch("");
+  }
+
+  function openDiscount(key: string) {
+    setDiscFor((cur) => (cur === key ? null : key));
+    setDiscKind("code");
+    setDiscValue("");
+    setDiscErr(null);
+  }
+  function removeDiscount(l: Draft) {
+    patch(l.key, { price: l.originalPrice ?? l.price, originalPrice: null, discountLabel: null });
+  }
+  async function applyDiscount(l: Draft) {
+    const base = l.originalPrice ?? l.price;
+    const qty = Math.max(1, l.quantity);
+    const v = discValue.trim();
+    if (!v) return;
+    setDiscErr(null);
+    if (discKind === "code") {
+      setDiscBusy(true);
+      const r = await quoteLineDiscountCode(orderNumber, { itemId: l.itemId ?? null, productName: l.name, unitPrice: base, quantity: qty }, v);
+      setDiscBusy(false);
+      if (!r.ok) return setDiscErr(orderErrorText(r.error, ar));
+      patch(l.key, { price: r.data.unitPrice, originalPrice: base, discountLabel: r.data.label });
+    } else {
+      const amount = Number(v);
+      if (!(amount > 0) || (discKind === "percentage" && amount > 100)) return setDiscErr(ar ? "قيمة غير صحيحة" : "Not a valid value");
+      const unit = discKind === "percentage" ? base * (1 - amount / 100) : base - amount;
+      patch(l.key, {
+        price: Math.max(0, Math.round(unit * 100) / 100),
+        originalPrice: base,
+        discountLabel: discKind === "percentage" ? `${amount}%` : ar ? `−${amount} ج.م للقطعة` : `−${amount} EGP each`,
+      });
+    }
+    setDiscFor(null);
+    setDiscValue("");
   }
 
   async function submit() {
@@ -1605,7 +1666,15 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
     const res = await editOrder(orderNumber, {
       lines: lines
         .filter((l) => l.id || l.quantity > 0)
-        .map((l) => ({ id: l.id, itemId: l.itemId, productName: l.name, price: l.price, quantity: l.quantity })),
+        .map((l) => ({
+          id: l.id,
+          itemId: l.itemId,
+          productName: l.name,
+          price: l.price,
+          quantity: l.quantity,
+          originalPrice: l.originalPrice != null && l.originalPrice > l.price ? l.originalPrice : null,
+          discountLabel: l.originalPrice != null && l.originalPrice > l.price ? l.discountLabel : null,
+        })),
       discount: capped,
       reason,
     });
@@ -1642,7 +1711,8 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
       <div className="space-y-3 px-4 py-3">
         <div className="space-y-2">
           {lines.map((l) => (
-            <div key={l.key} className="flex items-center gap-2 rounded-xl border border-line px-2 py-2">
+            <div key={l.key} className="rounded-xl border border-line px-2 py-2">
+            <div className="flex items-center gap-2">
               <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-page">
                 {l.imageUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -1651,12 +1721,27 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
               </div>
               <div className="min-w-0 flex-1">
                 <div className="line-clamp-1 text-sm text-ink">{l.name}</div>
+                {l.originalPrice != null && l.originalPrice > l.price && (
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="text-ink-soft line-through">{egp(l.originalPrice, lang)}</span>
+                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700" dir="auto">{l.discountLabel}</span>
+                    <button onClick={() => removeDiscount(l)} className="text-ink-soft hover:text-rose-600" aria-label={ar ? "إزالة الخصم" : "Remove discount"}>
+                      <IcX className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
                 {l.fulfilled > 0 && (
                   <div className="text-[11px] text-amber-600">
                     {ar ? `شُحن ${num(l.fulfilled, lang)}` : `${l.fulfilled} already shipped`}
                   </div>
                 )}
               </div>
+              <button
+                onClick={() => openDiscount(l.key)}
+                className={`h-8 shrink-0 rounded-lg border px-2 text-xs ${discFor === l.key ? "border-brand-600 text-brand-700" : "border-line text-ink-muted hover:text-ink"}`}
+              >
+                {ar ? "خصم" : "Discount"}
+              </button>
               <label className="shrink-0">
                 <span className="sr-only">{ar ? "السعر" : "Price"}</span>
                 <input
@@ -1688,6 +1773,37 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
               >
                 <IcTrash className="h-4 w-4" />
               </button>
+            </div>
+            {discFor === l.key && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-surface-page p-2">
+                <select
+                  value={discKind}
+                  onChange={(e) => { setDiscKind(e.target.value as "code" | "percentage" | "fixed"); setDiscErr(null); }}
+                  className="h-8 rounded-lg border border-line bg-surface px-2 text-xs"
+                >
+                  <option value="code">{ar ? "كود خصم" : "Discount code"}</option>
+                  <option value="percentage">{ar ? "نسبة %" : "Percentage %"}</option>
+                  <option value="fixed">{ar ? "مبلغ من كل قطعة" : "Amount off each"}</option>
+                </select>
+                <input
+                  value={discValue}
+                  onChange={(e) => setDiscValue(discKind === "code" ? e.target.value.toUpperCase() : e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") applyDiscount(l); }}
+                  placeholder={discKind === "code" ? "SUMMER10" : discKind === "percentage" ? "10" : "500"}
+                  type={discKind === "code" ? "text" : "number"}
+                  className="h-8 w-32 rounded-lg border border-line bg-surface px-2 text-sm outline-none focus:border-brand-600"
+                  dir="ltr"
+                  autoFocus
+                />
+                <button onClick={() => applyDiscount(l)} disabled={discBusy || !discValue.trim()} className="btn-primary h-8 px-3 text-xs disabled:opacity-50">
+                  {discBusy ? "…" : ar ? "تطبيق" : "Apply"}
+                </button>
+                <span className="text-[11px] text-ink-soft">
+                  {ar ? `على ${egp(l.originalPrice ?? l.price, lang)} للقطعة` : `on ${egp(l.originalPrice ?? l.price, lang)} each`}
+                </span>
+                {discErr && <span className="w-full text-xs text-rose-600">{discErr}</span>}
+              </div>
+            )}
             </div>
           ))}
         </div>
