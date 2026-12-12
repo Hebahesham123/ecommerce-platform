@@ -352,21 +352,46 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       ),
     },
     {
+      key: "date",
+      header: t("col_date"),
+      rank: "secondary",
+      cell: (o) => {
+        // Shopify: "Today at 3:42 PM", "Dec 10 at 2:30 PM".
+        const w = fmtWhen(o.createdAt || o.date);
+        return <span className="text-ink-muted">{w.day}{w.time ? (ar ? ` ${w.time}` : ` at ${w.time}`) : ""}</span>;
+      },
+    },
+    {
+      key: "customer",
+      header: t("col_customer"),
+      rank: "secondary",
+      // Shopify shows the name only; the phone is a hover away.
+      cell: (o) => (
+        <span className="text-ink" title={o.phone || undefined}>
+          {o.customer || <span className="text-ink-soft">{ar ? "بدون عميل" : "No customer"}</span>}
+        </span>
+      ),
+    },
+    ...(lockChannel
+      ? []
+      : [
+          {
+            key: "channel",
+            header: t("col_channel"),
+            rank: "secondary" as const,
+            cell: (o: (typeof pg.items)[number]) => <ChannelBadge value={o.channel} />,
+          },
+        ]),
+    {
       key: "total",
       header: t("col_total"),
       rank: "primary",
       align: "end",
-      cell: (o) => <span className="font-semibold text-ink">{egp(o.total, lang)}</span>,
-    },
-    {
-      key: "status",
-      header: ar ? "الحالة" : "Status",
-      rank: "secondary",
-      cell: (o) => <LifecycleBadge v={o.lifecycle} />,
+      cell: (o) => <span className="text-ink">{egp(o.total, lang)}</span>,
     },
     {
       key: "payment",
-      header: t("col_payment"),
+      header: ar ? "حالة الدفع" : "Payment status",
       rank: "primary",
       cell: (o) => {
         const m = paymentMeta(String(o.payment));
@@ -384,45 +409,8 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       },
     },
     {
-      key: "date",
-      header: t("col_date"),
-      rank: "secondary",
-      cell: (o) => {
-        const w = fmtWhen(o.createdAt || o.date);
-        return (
-          <span className="whitespace-nowrap">
-            <span className="text-ink-muted">{w.day}</span>
-            <span className="ms-1.5 text-xs text-ink-soft">{w.time}</span>
-          </span>
-        );
-      },
-    },
-    {
-      key: "customer",
-      header: t("col_customer"),
-      rank: "secondary",
-      cell: (o) => (
-        <span className="flex min-w-0 items-center gap-2.5">
-          <span
-            aria-hidden
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-50 text-xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-600"
-          >
-            {(o.customer || "?").trim().charAt(0).toUpperCase()}
-          </span>
-          <span className="whitespace-nowrap">
-            <span className="font-medium text-ink">{o.customer}</span>
-            {o.phone && (
-              <span className="ms-2 text-xs text-ink-soft" dir="ltr">
-                {o.phone}
-              </span>
-            )}
-          </span>
-        </span>
-      ),
-    },
-    {
       key: "fulfillment",
-      header: t("col_fulfillment"),
+      header: ar ? "حالة التنفيذ" : "Fulfillment status",
       rank: "secondary",
       cell: (o) => {
         const m = fulfillMeta(String(o.fulfillment));
@@ -443,10 +431,23 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       key: "items",
       header: ar ? "الأصناف" : "Items",
       rank: "secondary",
-      align: "end",
       cell: (o) => (
         <span className="text-ink-muted">
-          {num(o.itemsCount, lang)} <span className="text-ink-soft">{ar ? "صنف" : "items"}</span>
+          {num(o.itemsCount, lang)} {ar ? "صنف" : o.itemsCount === 1 ? "item" : "items"}
+        </span>
+      ),
+      hideBelow: "lg",
+    },
+    {
+      key: "destination",
+      header: ar ? "التوصيل" : "Delivery",
+      rank: "secondary",
+      cell: (o) => (
+        <span className="flex items-center gap-2">
+          <span className="min-w-0 text-ink-muted">
+            {[o.city, o.governorate].filter(Boolean).join(", ") || "—"}
+          </span>
+          {o.flag && <StatusPill label={flagLabel(o.flag)} tone={flagPill[o.flag]} />}
         </span>
       ),
       hideBelow: "lg",
@@ -469,29 +470,11 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       hideBelow: "lg",
     },
     {
-      key: "destination",
-      header: t("col_governorate"),
+      key: "status",
+      header: ar ? "حالة الطلب" : "Order status",
       rank: "secondary",
-      cell: (o) => (
-        <span className="flex items-center gap-2">
-          <span className="min-w-0 text-ink-muted">
-            {[o.city, o.governorate].filter(Boolean).join(", ") || "—"}
-          </span>
-          {o.flag && <StatusPill label={flagLabel(o.flag)} tone={flagPill[o.flag]} />}
-        </span>
-      ),
-      hideBelow: "lg",
+      cell: (o) => <LifecycleBadge v={o.lifecycle} />,
     },
-    ...(lockChannel
-      ? []
-      : [
-          {
-            key: "channel",
-            header: t("col_channel"),
-            rank: "secondary" as const,
-            cell: (o: (typeof pg.items)[number]) => <ChannelBadge value={o.channel} />,
-          },
-        ]),
   ];
 
   return (
