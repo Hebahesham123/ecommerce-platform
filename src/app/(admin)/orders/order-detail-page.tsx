@@ -2085,8 +2085,13 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
   useEffect(() => {
     (async () => {
       const res = await getReturnableLines(orderNumber);
-      if (res.ok) setLines(res.data.filter((l) => l.returnable > 0));
-      else setErr(res.error);
+      if (res.ok) {
+        const open = res.data.filter((l) => l.returnable > 0);
+        setLines(open);
+        // Each line starts at how many of it this order has to give back;
+        // lower it, or set it to 0, for what is not coming back.
+        setQty(Object.fromEntries(open.map((l) => [l.orderItemId, l.returnable])));
+      } else setErr(res.error);
       setLoading(false);
     })();
   }, [orderNumber]);
@@ -2164,7 +2169,21 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
                       <div className="line-clamp-1 text-sm text-ink">{l.productName}</div>
                       <div className="text-xs text-ink-soft">{egp(l.price, lang)} · {ar ? `متاح ${num(l.returnable, lang)}` : `${l.returnable} returnable`}</div>
                     </div>
-                    <input type="number" min={0} max={l.returnable} value={qty[l.orderItemId] ?? 0} onChange={(e) => setQty((q) => ({ ...q, [l.orderItemId]: Math.max(0, Math.min(Number(e.target.value) || 0, l.returnable)) }))} className="w-16 rounded-lg border border-line bg-surface px-2 py-1.5 text-center text-sm" />
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex items-center rounded-lg border border-line bg-surface">
+                        <button type="button" onClick={() => setQty((q) => ({ ...q, [l.orderItemId]: Math.max(0, (q[l.orderItemId] ?? 0) - 1) }))} disabled={(qty[l.orderItemId] ?? 0) <= 0} className="h-8 w-8 text-ink-muted disabled:opacity-30" aria-label="−">−</button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={l.returnable}
+                          value={qty[l.orderItemId] ?? 0}
+                          onChange={(e) => setQty((q) => ({ ...q, [l.orderItemId]: Math.max(0, Math.min(Math.floor(Number(e.target.value)) || 0, l.returnable)) }))}
+                          className="w-10 bg-transparent py-1.5 text-center text-sm outline-none"
+                        />
+                        <button type="button" onClick={() => setQty((q) => ({ ...q, [l.orderItemId]: Math.min(l.returnable, (q[l.orderItemId] ?? 0) + 1) }))} disabled={(qty[l.orderItemId] ?? 0) >= l.returnable} className="h-8 w-8 text-ink-muted disabled:opacity-30" aria-label="+">+</button>
+                      </div>
+                      <span className="text-xs text-ink-soft">/ {num(l.returnable, lang)}</span>
+                    </div>
                   </div>
                 ))}
               </div>
