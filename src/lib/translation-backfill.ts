@@ -88,7 +88,7 @@ export const VARIANTS_DIFFER = "variants_differ";
 
 const scoped = new WeakMap<object, { yes: boolean; at: number }>();
 /** Is 0089 applied? Per client: remembered once true, asked again at most once a minute while false. */
-async function syncIsScoped(sb: SupabaseClient): Promise<boolean> {
+export async function syncIsScoped(sb: SupabaseClient): Promise<boolean> {
   const seen = scoped.get(sb);
   if (seen && (seen.yes || Date.now() - seen.at < 60_000)) return seen.yes;
   let yes = false;

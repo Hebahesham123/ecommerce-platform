@@ -311,20 +311,54 @@ ok("every page action starts with requireAdmin()", exported.length === 6 && expo
   const u = F.fixText(desc, halter, "unbracket");
   ok("unbracket: the line loses its brackets", u.includes("Style: Halter neck / Cross-back"), u);
   ok("unbracket: other lines are byte for byte the same", u.includes("•  Padded   cups") && u.includes("[Insert your store's return policy for Egypt]"));
-  const d = F.fixText(desc, halter, "delete_line");
-  ok("delete_line: only the line with the bracket goes", d === "Bikini set.\n\n•  Padded   cups\n[Insert your store's return policy for Egypt]", JSON.stringify(d));
   const r = F.fixText(desc, halter, "replace", "Halter neck");
   ok("replace: the bracket becomes the typed text", r.includes("Style: Halter neck\n"), JSON.stringify(r));
-  ok("a text without the group is returned unchanged", F.fixText("Plain [Other]", halter, "delete_line") === "Plain [Other]");
-  ok("CRLF text keeps CRLF", F.fixText("a\r\n[Halter neck/Cross-back]\r\nb", halter, "delete_line") === "a\r\nb");
+  ok("a text without the group is returned unchanged", F.fixText("Plain [Other]", halter, "delete_sentence") === "Plain [Other]");
+  ok("CRLF text keeps CRLF", F.fixText("a\r\n[Halter neck/Cross-back]\r\nb", halter, "delete_sentence") === "a\r\nb");
+
+  // delete_sentence: the smallest piece holding the bracket, never more.
+  const full = "halter neck/cross-back/one-shoulder/cut-out sides";
+  const swim =
+    "Elegant one-piece swimsuit for summer. Material: 82% Nylon, 18% Spandex Padding: Padded Colors available: [Black,White] Design details: [Halter neck / Cross-back / One-shoulder / Cut-out sides] for a trendy, chic look. Perfect for beach days and pool parties. • Quality: soft, quick-dry fabric that keeps its shape. • Features: removable pads, adjustable straps. • Fit: true to size.";
+  const s1 = F.fixTextChecked(swim, full, "delete_sentence");
+  ok(
+    "one-line description: only the sentence before the first bullet goes",
+    s1.text === "Elegant one-piece swimsuit for summer. Perfect for beach days and pool parties. • Quality: soft, quick-dry fabric that keeps its shape. • Features: removable pads, adjustable straps. • Fit: true to size." && !s1.tooMuch,
+    JSON.stringify(s1),
+  );
+  const inBullet = "Swimsuit for summer. • Quality: soft fabric. • Design: [Halter neck / Cross-back ] for a chic look. Lined. • Fit: true to size.";
+  const s2 = F.fixText(inBullet, halter, "delete_sentence");
+  ok("inline bullets: only the \"• \" segment holding it goes", s2 === "Swimsuit for summer. • Quality: soft fabric. • Fit: true to size.", JSON.stringify(s2));
+  const s3 = F.fixText("Soft fabric. Design: [Halter neck / Cross-back ] look! Lined. Sizes S-XL", halter, "delete_sentence");
+  ok("no bullets: the sentence, through its . ! or ?", s3 === "Soft fabric. Lined. Sizes S-XL", JSON.stringify(s3));
+  const s4 = F.fixText("Bikini set.\n\nStyle: [Halter neck / Cross-back ]\nPadded cups.", halter, "delete_sentence");
+  ok("a line that is only that sentence goes, with no double blank line", s4 === "Bikini set.\n\nPadded cups.", JSON.stringify(s4));
+  const s5 = F.fixText("Price 9.5 EGP [Halter neck/Cross-back] here. Next one.", halter, "delete_sentence");
+  ok("a decimal point is not a sentence end", s5 === "Next one.", JSON.stringify(s5));
+  const tm = F.fixTextChecked("Halter swimsuit with [Halter neck / Cross-back ] and many more details to read. Lined.", halter, "delete_sentence");
+  ok("more than 60% of the description: tooMuch", tm.tooMuch === true, JSON.stringify(tm));
+  ok("unbracket and replace are never tooMuch", !F.fixTextChecked("[Halter neck/Cross-back]", halter, "replace", "").tooMuch);
   const policy = F.bracketKey("Insert your store's return policy for Egypt");
   const html = "<p>Soft fabric.</p><p>[Insert your store's return policy for Egypt]</p><ul><li>Gold zip</li></ul>";
-  const h = F.fixText(html, policy, "delete_line");
-  ok("delete_line in one-line HTML removes only that element", h === "<p>Soft fabric.</p><ul><li>Gold zip</li></ul>", h);
-  const li = F.fixText("<ul><li>Gold zip</li><li>Colour: [Black,White]</li></ul>", F.bracketKey("Black,White"), "delete_line");
-  ok("delete_line in HTML: a list item", li === "<ul><li>Gold zip</li></ul>", li);
-  const t = F.fixText("Bikini [Halter neck / Cross-back ]", halter, "delete_line", "", true);
+  const h = F.fixText(html, policy, "delete_sentence");
+  ok("HTML: an element left empty goes with its tags", h === "<p>Soft fabric.</p><ul><li>Gold zip</li></ul>", h);
+  const h2 = F.fixText("<p>Soft fabric. Colour: [Black,White] in stock. Lined.</p><p>Other.</p>", F.bracketKey("Black,White"), "delete_sentence");
+  ok("HTML: only the sentence inside its element", h2 === "<p>Soft fabric. Lined.</p><p>Other.</p>", h2);
+  const li = F.fixText("<ul><li>Gold zip</li><li>Colour: [Black,White]</li></ul>", F.bracketKey("Black,White"), "delete_sentence");
+  ok("HTML: a list item", li === "<ul><li>Gold zip</li></ul>", li);
+  const t = F.fixText("Bikini [Halter neck / Cross-back ]", halter, "delete_sentence", "", true);
   ok("a title is never deleted, only the bracket", t === "Bikini", t);
+
+  // The preview shows only the changed places.
+  const long = "A".repeat(400) + " Design: [Halter neck / Cross-back ] look. " + "B".repeat(400);
+  const hk = F.changeHunks(long, F.fixText(long, halter, "delete_sentence"));
+  const del = hk.flatMap((x) => x.filter((g) => g.t === "del").map((g) => g.s)).join("");
+  ok("hunks: one, with the removed text marked", hk.length === 1 && del.includes("[Halter neck / Cross-back ]"), JSON.stringify(hk));
+  ok("hunks: at most 120 characters of context each side", hk[0].filter((g) => g.t === "same").every((g) => g.s.length <= 121), JSON.stringify(hk[0].map((g) => [g.t, g.s.length])));
+  const hu = F.changeHunks("Colors: [Black,White] ok", "Colors: Black, White ok");
+  ok("hunks: removed and added text both shown", hu[0].some((g) => g.t === "del") && hu[0].some((g) => g.t === "add"), JSON.stringify(hu));
+  ok("hunks: none when nothing changes", F.changeHunks("same", "same").length === 0);
+  ok("related groups share a family, and stay separate groups", F.bracketFamily(halter) === F.bracketFamily(full) && halter !== full);
   ok("handleOf matches the database's handleize", F.handleOf(" Bikini [Halter neck / Cross-back ] ") === "bikini-halter-neck-cross-back" && F.handleOf("Bikini Halter neck / Cross-back") === "bikini-halter-neck-cross-back");
 }
 {
@@ -335,11 +369,54 @@ ok("every page action starts with requireAdmin()", exported.length === 6 && expo
   const p2 = await B.planProducts(db(t));
   ok("noDescription: a product row description counts as a description", !p2.noDescription.some((x) => x.id === ID(2)));
 }
+{
+  // What a fix writes, with and without 0089 (products_sync_is_scoped()).
+  const key = F.bracketKey("Halter neck / Cross-back ");
+  const desc = "Swimsuit in soft fabric. Design: [Halter neck / Cross-back ] look. Lined and quick-dry with adjustable straps.";
+  const row = { handle: "bikini", title: "Bikini", description: desc, vendor: "A", product_type: "Swim", status: "active", tags: ["x"] };
+  const v = (id, extra = {}) => ({ id, product_name: "Bikini", description: desc, vendor: "A", product_type: "Swim", status: "active", tags: ["x"], ...extra });
+  const FIXED = "Swimsuit in soft fabric. Lined and quick-dry with adjustable straps.";
+  const prod = (variants, r = row) => ({ item: { id: "p1", name: "Bikini" }, row: r, variants });
+
+  const differ = prod([v("v1"), v("v2", { vendor: "B", description: "Other text for this variant. Design: [Halter neck / Cross-back ] look. Lined and quick-dry." })]);
+  const c1 = F.changeFor(differ, key, "delete_sentence", "", true);
+  ok("0089: a description fix is not blocked by variants that differ", !("reason" in c1) && c1.productRow === false, JSON.stringify(c1));
+  ok(
+    "0089: the products row is left as is, each variant gets its own fixed text",
+    c1.after.description === desc && c1.after.variants[0].description === FIXED && c1.after.variants[1].description === "Other text for this variant. Lined and quick-dry.",
+    JSON.stringify(c1.after),
+  );
+  ok("without 0089: as before, variants that differ are left out", F.changeFor(differ, key, "delete_sentence", "", false).reason === "variants_differ");
+
+  const titled = (vendor) => prod([v("v1", { vendor, product_name: "Bikini [Halter neck / Cross-back ]" })], { ...row, title: "Bikini [Halter neck / Cross-back ]" });
+  const c3 = F.changeFor(titled("B"), key, "delete_sentence", "", true);
+  ok(
+    "0089, title changes, variants differ: title kept, descriptions still fixed",
+    !("reason" in c3) && c3.note === "variants_differ_title" && c3.productRow === false && c3.after.title === c3.before.title && c3.after.variants[0].description === FIXED,
+    JSON.stringify(c3),
+  );
+  const c4 = F.changeFor(titled("A"), key, "delete_sentence", "", true);
+  ok(
+    "0089, title changes, variants agree: the row's title is written, not its description",
+    !("reason" in c4) && c4.productRow === true && c4.after.title === "Bikini" && c4.after.description === desc,
+    JSON.stringify(c4),
+  );
+  const rowOnly = prod([v("v1", { description: null })]);
+  const c5 = F.changeFor(rowOnly, key, "delete_sentence", "", true);
+  ok("0089, no variant has a description: the row's description is fixed", !("reason" in c5) && c5.productRow === true && c5.after.description === FIXED, JSON.stringify(c5));
+  ok("0089: the row's description counts only when no variant has one", !F.keysOf(prod([v("v1", { description: "Plain." })]), true).has(key) && F.keysOf(prod([v("v1", { description: "Plain." })]), false).has(key));
+  const big = prod([v("v1", { description: "Halter swimsuit with [Halter neck / Cross-back ] and many more details to read. Lined." })]);
+  ok("more than 60%: the product is refused as too_much", F.changeFor(big, key, "delete_sentence", "", true).reason === "too_much");
+}
 const fixActions = fs.readFileSync(path.join(ROOT, "src/app/(admin)/products/translations/fix-actions.ts"), "utf8");
 const fexported = [...fixActions.matchAll(/export async function (\w+)\([^)]*\)[^\n]*\{\s*\n\s*(.*)/g)];
 ok("every fix action starts with requireAdmin()", fexported.length === 5 && fexported.every((m) => /^await requireAdmin\(\);/.test(m[2])), fexported.map((m) => m[1]).join());
 ok("a fix is recorded before anything is written", fixActions.indexOf('.from("admin_audit")\n      .insert') < fixActions.indexOf("await writeTexts(c.id"));
-ok("a title change that would move the address is left out", /handleOf\(title\) !== str\(l\.row\.handle\)/.test(fixActions));
+const sourceFix = fs.readFileSync(path.join(ROOT, "src/lib/source-fix.ts"), "utf8");
+ok("a title change that would move the address is left out", /handleOf\(title\) !== str\(l\.row\.handle\)/.test(sourceFix));
+ok("the plan asks products_sync_is_scoped() first", /const scoped = await syncIsScoped\(/.test(fixActions) && /changeFor\(l, key, action, replacement, scoped\)/.test(fixActions));
+ok("the products row gets only the columns that change", /if \(to\.description !== from\.description\) patch\.description/.test(fixActions) && /update\(patch\)/.test(fixActions));
+ok("delete_line is no longer accepted", !/"delete_line"/.test(fixActions.match(/function validFix[\s\S]*?\n\}/)[0]));
 ok("writes check the text is still what was read", /\.eq\("title", from\.title\)/.test(fixActions) && /q\.eq\("description", was\)/.test(fixActions));
 
 console.log(`\n${pass} passed, ${fail} failed`);
