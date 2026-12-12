@@ -93,7 +93,7 @@ export async function listReturnableOrdersFor(
       // to return the same unit twice by opening a second request.
       supabase
         .from("return_request_items")
-        .select("order_item_id,quantity,direction,return_requests!inner(order_id,status)")
+        .select("order_item_id,quantity,direction,return_requests!inner(order_id,status,order_applied_at)")
         .eq("direction", "return")
         .in("return_requests.order_id", orderIds),
     ]);
@@ -104,6 +104,9 @@ export async function listReturnableOrdersFor(
       const status = String(req?.status ?? "");
       // Rejected and cancelled requests release their hold.
       if (status === "rejected" || status === "cancelled") continue;
+      // Already applied to the order (0090): those units are off its lines
+      // already, so counting them again would hide what is still returnable.
+      if (req?.order_applied_at) continue;
       const key = String(row.order_item_id ?? "");
       if (!key) continue;
       spoken.set(key, (spoken.get(key) ?? 0) + n(row.quantity));
@@ -368,7 +371,7 @@ export async function returnableLinesForOrder(
         .eq("order_id", orderId),
       supabase
         .from("return_request_items")
-        .select("order_item_id,quantity,direction,return_requests!inner(order_id,status)")
+        .select("order_item_id,quantity,direction,return_requests!inner(order_id,status,order_applied_at)")
         .eq("direction", "return")
         .eq("return_requests.order_id", orderId),
     ]);
@@ -379,6 +382,9 @@ export async function returnableLinesForOrder(
       const req = row.return_requests as Row | null;
       const status = String(req?.status ?? "");
       if (status === "rejected" || status === "cancelled") continue;
+      // Already applied to the order (0090): those units are off its lines
+      // already, so counting them again would hide what is still returnable.
+      if (req?.order_applied_at) continue;
       const key = String(row.order_item_id ?? "");
       if (!key) continue;
       spoken.set(key, (spoken.get(key) ?? 0) + n(row.quantity));
