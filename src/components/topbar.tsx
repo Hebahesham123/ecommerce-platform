@@ -103,15 +103,7 @@ export function Topbar() {
             <IcBell />
             <span className="absolute end-2 top-2 h-2 w-2 rounded-full bg-brand ring-2 ring-surface" />
           </button>
-          <div className="ms-2 flex h-[70px] items-center gap-2.5 border-s border-line bg-surface-page/60 px-3">
-            <div className="hidden text-end leading-tight sm:block">
-              <div className="text-sm font-semibold text-ink">{t("greeting")}</div>
-              <div className="text-[11px] text-ink-soft">{t("nav_settings")}</div>
-            </div>
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-ink text-sm font-semibold text-surface">
-              H
-            </div>
-          </div>
+          <UserMenu greeting={t("greeting")} settingsLabel={t("nav_settings")} ar={lang === "ar"} />
         </div>
       </header>
 
@@ -130,5 +122,58 @@ export function Topbar() {
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * The account corner: who is signed in, Settings, and Log out. Log out goes to
+ * /logout, which makes the browser forget the dashboard password (see
+ * src/app/logout/route.ts).
+ */
+function UserMenu({ greeting, settingsLabel, ar }: { greeting: string; settingsLabel: string; ar: boolean }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div className="relative ms-2">
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="flex h-[70px] items-center gap-2.5 border-s border-line bg-surface-page/60 px-3 hover:bg-surface-page"
+      >
+        <div className="hidden text-end leading-tight sm:block">
+          <div className="text-sm font-semibold text-ink">{greeting}</div>
+          <div className="text-[11px] text-ink-soft">{settingsLabel}</div>
+        </div>
+        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-ink text-sm font-semibold text-surface">H</div>
+      </button>
+      {open && (
+        <div
+          role="menu"
+          onClick={(e) => e.stopPropagation()}
+          className="absolute end-2 top-[66px] z-50 w-48 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-pop"
+        >
+          <a href="/settings" role="menuitem" className="block px-4 py-2.5 text-sm text-ink hover:bg-surface-page">
+            {settingsLabel}
+          </a>
+          <a href="/logout" role="menuitem" className="block border-t border-line px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-surface-page">
+            {ar ? "تسجيل الخروج" : "Log out"}
+          </a>
+        </div>
+      )}
+    </div>
   );
 }
