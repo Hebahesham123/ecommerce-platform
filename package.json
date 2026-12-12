@@ -41,7 +41,8 @@
     "check:sections": "node scripts/check-section-visibility.mjs",
     "check:note": "node scripts/check-order-note.mjs",
     "check:fulfillment": "node scripts/check-fulfillment.mjs",
-    "check:discount": "node scripts/check-discount.mjs"
+    "check:discount": "node scripts/check-discount.mjs",
+    "check:otp": "node scripts/check-otp.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1187.0",
