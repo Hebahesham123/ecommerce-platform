@@ -38,6 +38,7 @@ const dict = {
   nav_orders: { ar: "الطلبات", en: "Orders" },
   nav_products: { ar: "المنتجات", en: "Products" },
   nav_customers: { ar: "العملاء", en: "Customers" },
+  nav_segments: { ar: "الشرائح", en: "Segments" },
   nav_couriers: { ar: "الشحن والمندوبين", en: "Couriers" },
   nav_payments: { ar: "تكامل الدفع", en: "Payment integration" },
   nav_inbox: { ar: "المحادثات", en: "Inbox" },
