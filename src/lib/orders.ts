@@ -23,6 +23,7 @@ import { sendOrderPurchase } from "@/lib/meta-purchase";
 import { sendGa4Purchase } from "@/lib/ga4";
 import type { Channel } from "@/lib/channel";
 import { repriceLines } from "@/lib/cart-pricing";
+import { expandBundleLines } from "@/lib/bundles";
 import { invalidateCatalog } from "@/lib/storefront-data";
 
 /**
@@ -261,7 +262,11 @@ export async function placeOrderCore(
         ? { ok: true, lines: payload.items }
         : await repriceLines(payload.items);
     if (!repriced.ok) return { ok: false, error: repriced.error };
-    const items = repriced.lines;
+    // A bundle becomes its components (lib/bundles), so stock, fulfillment and
+    // returns all work on the real pieces.
+    const expanded = await expandBundleLines(repriced.lines);
+    if (!expanded.ok) return { ok: false, error: expanded.error };
+    const items = expanded.lines;
 
     const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
 

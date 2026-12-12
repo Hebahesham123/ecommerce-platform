@@ -571,6 +571,7 @@ const dict = {
 
   // ---- Collections (merchandising groups rendered by the theme) ----
   nav_collections: { ar: "التصنيفات", en: "Collections" },
+  nav_bundles: { ar: "الباقات", en: "Bundles" },
   collections_subtitle: {
     ar: "جمّع منتجاتك في تصنيفات تظهر مباشرة في القالب",
     en: "Group products into collections your theme renders live",
