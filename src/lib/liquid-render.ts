@@ -117,7 +117,7 @@ function escapeHtml(s: unknown): string {
 const EXTERNAL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#|\?)/i;
 const THEME_ASSET_RE = /^\/(assets|cdn|files|media|fonts|images|img|css|js|static)\//i;
 const STOREFRONT_RE =
-  /^\/(collections|products|cart|search|checkout|account|pages|blogs|policies|apps|recommendations)(?:[/?#]|$)/i;
+  /^\/(collections|products|cart|search|checkout|account|pages|blogs|policies|apps|recommendations|localization)(?:[/?#]|$)/i;
 
 
 
@@ -208,12 +208,12 @@ function fix(u){try{if(typeof u!=="string"||!u)return u;
 if(/^(?:[a-z][a-z0-9+.-]*:|\\/\\/)/i.test(u))return u;
 if(u.charAt(0)!=="/")return u;
 if(M&&u.indexOf(M+"/")===0)return u;
-if(/^\\/(cart|products|collections|search|checkout|recommendations|account|pages|blogs|policies)(?:[\\/?#.]|$)/i.test(u))return M+u;
+if(/^\\/(cart|products|collections|search|checkout|recommendations|account|pages|blogs|policies|localization)(?:[\\/?#.]|$)/i.test(u))return M+u;
 return u;}catch(e){return u;}}
 window.Shopify=window.Shopify||{};window.Shopify.shop="";window.Shopify.locale=${JSON.stringify(locale)};
 window.Shopify.currency={active:${JSON.stringify(currency)},rate:"1.0"};
 window.Shopify.routes=window.Shopify.routes||{root:M+"/"};window.Shopify.designMode=false;
-window.Shopify.formatMoney=window.Shopify.formatMoney||function(c){return (Number(c)/100).toFixed(2);};
+window.Shopify.formatMoney=window.Shopify.formatMoney||${locale === "ar" ? `function(c){var n=Math.round(Number(c)||0),d=n%100===0?0:2;return (n/100).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});}` : `function(c){return (Number(c)/100).toFixed(2);}`};
 // Anything that changes the cart has to trigger a re-read of the badge below.
 // Themes add to the cart over AJAX (bundle widgets, quick-add, sticky "add to
 // cart"), and those never fire a form submit — without this the count sits at
@@ -650,6 +650,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   // ---- Routes ---------------------------------------------------------------
   const routes = {
     root_url: `${mount}/`,
+    localization_url: `${mount}/localization`,
     account_url: `${mount}/account`,
     account_login_url: `${mount}/account/login`,
     account_logout_url: `${mount}/account/logout`,
@@ -878,6 +879,20 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     return pool.slice(0, 4);
   })();
 
+  // ---- Languages -------------------------------------------------------------
+  // The theme's own selector lists these and posts locale_code to
+  // routes.localization_url (or follows root_url, which sets the language and
+  // comes back; storefront-handler handles both).
+  // root_url: the language being shown is the shop itself (as on Shopify, so
+  // links a theme builds from request.locale.root_url need no detour); the
+  // other one is <mount>/<code>, which switches and comes back.
+  const langRoot = (code: "en" | "ar") => (code === shopperLocale ? routes.root_url : `${mount}/${code}`);
+  const languages = {
+    en: { iso_code: "en", endonym_name: "English", name: "English", primary: true, root_url: langRoot("en") },
+    ar: { iso_code: "ar", endonym_name: "العربية", name: "Arabic", primary: false, root_url: langRoot("ar") },
+  };
+  const currentLanguage = shopperLocale === "ar" ? languages.ar : languages.en;
+
   const globals: Record<string, unknown> = {
     // A global `link_list` / `collection` setting must reach the theme as the
     // object it expects, not the stored handle.
@@ -913,10 +928,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       host: "",
       origin: "",
       path: canonicalPath,
-      locale:
-        shopperLocale === "ar"
-          ? { iso_code: "ar", endonym_name: "العربية", primary: false, root_url: routes.root_url }
-          : { iso_code: "en", endonym_name: "English", primary: true, root_url: routes.root_url },
+      locale: currentLanguage,
     },
     // Boxed so both `{{ template }}` / `template contains 'x'` and
     // `template.name` behave the way Shopify themes expect.
@@ -956,12 +968,9 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       filters: [],
     },
     localization: {
-      language:
-        shopperLocale === "ar"
-          ? { iso_code: "ar", endonym_name: "العربية", name: "Arabic", primary: false }
-          : { iso_code: "en", endonym_name: "English", name: "English", primary: true },
+      language: currentLanguage,
       country: { iso_code: "EG", name: "Egypt", currency: { iso_code: currency, symbol: currency } },
-      available_languages: [],
+      available_languages: [languages.en, languages.ar],
       available_countries: [],
       market: { handle: "main", id: "main" },
     },
@@ -1216,7 +1225,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
           : kind === "cart"
             ? routes.cart_url
             : kind === "localization"
-              ? routes.root_url
+              ? routes.localization_url
               : "#";
       return `<form method="post" action="${action}" accept-charset="UTF-8" class="shopify-form shopify-form--${kind}"><input type="hidden" name="form_type" value="${escapeHtml(kind)}"><input type="hidden" name="utf8" value="✓">`;
     },

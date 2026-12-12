@@ -472,7 +472,41 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   ok("translate: 403 and 429", /403\)/.test(tr) && /429\)/.test(tr) && /Retry-After/.test(tr));
   ok("translate: only translatable strings are sent, the rest come back as they were", /q\.filter\(translatable\)/.test(tr) && /got\.get\(s\) \?\? s/.test(tr));
   ok("translate: the script is injected per page with machineTranslationAllowed(path)", /localizationScript\(mount, keepAsIs, machineTranslationAllowed\(path\)\)/.test(handler));
-  ok("translate: without translation the script keeps the toggle and RTL and stops", /\$\{translate \? "" : "return;\\n"\}var CK=/.test(handler));
+  ok("translate: without translation the script keeps language, RTL and prices, and sends nothing", /var TR=\$\{translate \? "true" : "false"\}/.test(handler) && /function queue\(ts\)\{if\(!TR\|\|/.test(handler));
+
+  // Behind Caddy -> Varnish -> web, and under the configured store address (fix/lang-switch).
+  const site = "https://www.shop.example";
+  ok("translate: the configured store address is accepted when Host says something else", G.fromOwnPage(H({ origin: "https://www.shop.example", host: "web:3000" }), url, site));
+  ok("translate: www. and no-www are the same site", G.fromOwnPage(H({ origin: "https://shop.example", host: "www.shop.example" }), url) && G.fromOwnPage(H({ origin: "https://www.shop.example", "x-forwarded-host": "shop.example" }), url));
+  ok("translate: a default port is not a difference", G.fromOwnPage(H({ origin: "https://shop.example", host: "shop.example:443" }), url));
+  ok("translate: the configured address does not open the door to others", !G.fromOwnPage(H({ origin: "https://evil.example", host: "web:3000" }), url, site) && !G.fromOwnPage(H({ origin: "https://shop.example.evil.example", host: "shop.example" }), url, site));
+  ok("translate: the handler passes NEXT_PUBLIC_SITE_URL and logs a refusal", /fromOwnPage\(req\.headers, req\.url, process\.env\.NEXT_PUBLIC_SITE_URL\)/.test(tr) && /console\.warn\("\[translate\] refused/.test(tr));
+  ok("translate: the page waits after a refusal instead of retrying on every change", /st===429\?61000:15000/.test(handler) && /if\(\+\+fails>3\)return/.test(handler) && /timer=setTimeout\(flush,Math\.max\(300,pauseUntil-Date\.now\(\)\)\)/.test(handler));
+  ok("translate: strings are gathered, at most 40 per request", /need\.slice\(i,i\+40\)/.test(handler) && !/fetch\(M\+'\/translate'[^]*fetch\(M\+'\/translate'/.test(handler));
+  ok("translate: text around a price is translated, the price left alone", /PR=\/\(\[0-9\]\[0-9,\.\]\*\\\\s\?\\\\u062c/.test(handler) && /function wants\(s\)/.test(handler));
+  ok("translate: button values and placeholders are translated too", /input\[type=submit\]\[value\],input\[type=button\]\[value\],\[placeholder\]/.test(handler));
+}
+
+// ---- 15. the theme's own language selector (fix/lang-switch) ----------------------------
+{
+  const handler = fs.readFileSync(path.join(ROOT, "src/lib/storefront-handler.ts"), "utf8");
+  const lr = fs.readFileSync(path.join(ROOT, "src/lib/liquid-render.ts"), "utf8");
+  ok("language: {% form 'localization' %} posts to /localization", /kind === "localization"\s*\? routes\.localization_url/.test(lr) && /localization_url: `\$\{mount\}\/localization`/.test(lr));
+  ok("language: available_languages lists English and Arabic", /available_languages: \[languages\.en, languages\.ar\]/.test(lr));
+  for (const [k, iso, endo] of [["en", "en", "English"], ["ar", "ar", "العربية"]])
+    ok(`language: ${k} has iso_code, endonym_name, name, primary and root_url`, new RegExp(`${k}: \\{ iso_code: "${iso}", endonym_name: "${endo}", name: "[A-Za-z]+", primary: (true|false), root_url: langRoot\\("${k}"\\) \\}`).test(lr));
+  ok("language: the language shown links to the shop, the other one to <mount>/<code>", /const langRoot = \(code: "en" \| "ar"\) => \(code === shopperLocale \? routes\.root_url : `\$\{mount\}\/\$\{code\}`\)/.test(lr));
+  ok("language: localization.language and request.locale are the shopper's", /language: currentLanguage,/.test(lr) && /locale: currentLanguage,/.test(lr));
+  ok("language: theme JS posting to /localization reaches the shop", /policies\|apps\|recommendations\|localization\)/.test(lr) && /blogs\|policies\|localization\)\(\?:/.test(lr));
+  const post = handler.slice(handler.indexOf("const localizationAtRoot"), handler.indexOf("const lines = readCart(req);", handler.indexOf("const localizationAtRoot")));
+  ok("language: a localization form sent to the shop root also switches", /form_type"\) \?\? ""\) === "localization"/.test(post) && /path === "\/localization" \|\| localizationAtRoot/.test(post));
+  ok("language: locale_code ar/en sets the cookie, back to the same site only", /locale_code/.test(post) && /return localeRedirect\(loc, back\)/.test(post) && /u\.host === new URL\(req\.url\)\.host/.test(post));
+  ok("language: <mount>/ar and <mount>/en set the language and stay in the shop", /path\.match\(\/\^\\\/\(ar\|en\)\(\\\/\.\*\)\?\$\/\)/.test(handler) && /replace\(\/\^\[\\\\\/\]\+\/, "\/"\)/.test(handler));
+  ok("language: the switch response is never cached", /function localeRedirect[^]*?"Cache-Control": "no-store"/.test(handler));
+  ok("language: a theme selector is recognised by the localization form, <localization-form> or locale_code", /THEME_LANGUAGE_SELECTOR =\s*'form\.shopify-form--localization,localization-form,\[name="locale_code"\]/.test(handler));
+  ok("language: no floating toggle when the theme has a selector", /function toggle\(\)\{var b=document\.getElementById\('sf-lang-toggle'\);if\(document\.querySelector\(SEL\)\)\{if\(b\)b\.remove\(\);return\}/.test(handler));
+  ok("language: the fallback toggle moves above fixed bars at the bottom", /function place\(b\)/.test(handler) && /position;if\(p==='fixed'\|\|p==='sticky'\)/.test(handler) && /place\(b\);window\.addEventListener\('resize'/.test(handler));
+  ok("language: clicking ar/en in the theme's selector switches", /closest\('\[data-value\],\[data-locale\],\[data-language\],\[hreflang\]'\)/.test(handler) && /if\(v!==L\)setLoc\(v\)/.test(handler));
 }
 
 // ---- 12. stale translations (source_hash / ai_hash) -----------------------------------
@@ -614,11 +648,42 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   const same = [0, 5, 99900, 123456, 1234567890, -500, "2500", null].every((v) => M.formatMoney(v, "EGP", "en") === `EGP ${old(v)}` && M.formatAmount(v, "en") === old(v));
   ok("money: English is exactly as before", same && M.formatMoney(123400, "EGP") === "EGP 1,234.00");
   ok("money: English without trailing zeros as before", M.formatMoney(123400, "EGP", "en", false) === "EGP 1234" && M.formatMoney(123450, "EGP", "en", false) === "EGP 1,234.50");
-  const arWant = `${(1234).toLocaleString("ar-EG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م`;
-  ok("money: Arabic as the checkout shows it (ar-EG digits, ج.م after)", M.formatMoney(123400, "EGP", "ar") === arWant && /[٠-٩]/.test(arWant), M.formatMoney(123400, "EGP", "ar"));
+  for (const [minor, want] of [[899900, "8,999 ج.م"], [1500000, "15,000 ج.م"], [149983, "1,499.83 ج.م"], [123450, "1,234.50 ج.م"], [5, "0.05 ج.م"], [0, "0 ج.م"]])
+    ok(`money: Arabic ${minor} -> ${want}`, M.formatMoney(minor, "EGP", "ar") === want && M.formatMoney(minor, "EGP", "ar", false) === want, M.formatMoney(minor, "EGP", "ar"));
+  ok("money: Arabic amount alone: Western digits, no .00", M.formatAmount(899900, "ar") === "8,999" && M.formatAmount(149983, "ar") === "1,499.83" && !/[٠-٩]/.test(M.formatAmount(123456789, "ar")));
+  // Whatever the theme or its JavaScript printed, an Arabic page shows one form.
+  for (const [src, want] of [
+    ["٨٬٩٩٩٫٠٠ EGP", "8,999 ج.م"],
+    ["٨,٩٩٩,٠٠ EGP", "8,999 ج.م"],
+    ["EGP 8,999.00", "8,999 ج.م"],
+    ["8,999.00 ج.م", "8,999 ج.م"],
+    ["Save EGP 1,000.00", "Save 1,000 ج.م"],
+    ["1,499.83 EGP per month for 6 months", "1,499.83 ج.م per month for 6 months"],
+    ["LE 15000", "15,000 ج.م"],
+    ["8.999,00 EGP", "8,999 ج.م"],
+    ["12.5 EGP", "12.50 ج.م"],
+    ["E£250", "250 ج.م"],
+    ["Was EGP 10,000.00 now EGP 8,999.00", "Was 10,000 ج.م now 8,999 ج.م"],
+    ["SALE 50%", "SALE 50%"],
+    ["Order 12345", "Order 12345"],
+    ["Ships in 3 days", "Ships in 3 days"],
+    ["1,234 ج.م", "1,234 ج.م"],
+  ])
+    ok(`money: on the page ${JSON.stringify(src)} -> ${JSON.stringify(want)}`, M.arabicPriceText(src) === want, M.arabicPriceText(src));
+  ok("money: the page rewrite is stable (running it twice changes nothing)", ["EGP 8,999.00", "٨٬٩٩٩٫٠٠ EGP", "1,499.83 EGP"].every((x) => M.arabicPriceText(M.arabicPriceText(x)) === M.arabicPriceText(x)));
+  // It is embedded in the page script as source, so it must stand alone.
+  const fnSrc = M.arabicPriceText.toString();
+  const alone = new Function(`return (${fnSrc});`)();
+  ok("money: the page copy of the rewrite works on its own", alone("EGP 8,999.00") === "8,999 ج.م");
   ok("money: theme money_format per language", M.moneyFormatString("EGP", "en") === "EGP {{amount}}" && M.moneyFormatString("EGP", "ar") === "{{amount}} ج.م");
   const lr = fs.readFileSync(path.join(ROOT, "src/lib/liquid-render.ts"), "utf8");
   ok("money: the Liquid filters use it with the shopper's locale", /const money = \(v: unknown\) => formatMoney\(v, currency, moneyLocale\)/.test(lr) && /money_without_trailing_zeros: \(v\) => formatMoney\(v, currency, moneyLocale, false\)/.test(lr));
+  ok("money: money_without_currency is the same amount", /money_without_currency: amount,/.test(lr) && /const amount = \(v: unknown\): string => formatAmount\(v, moneyLocale\)/.test(lr));
+  ok("money: Shopify.formatMoney in Arabic drops .00 (English unchanged)", /locale === "ar" \? `function\(c\)\{var n=Math\.round\(Number\(c\)\|\|0\),d=n%100===0\?0:2;/.test(lr) && /`function\(c\)\{return \(Number\(c\)\/100\)\.toFixed\(2\);\}`/.test(lr));
+  const h = fs.readFileSync(path.join(ROOT, "src/lib/storefront-handler.ts"), "utf8");
+  ok("money: Arabic pages rewrite prices with arabicPriceText, also on pages without translation", /const PRICE_FN = arabicPriceText\.toString\(\)/.test(h) && /var PF=\(\$\{PRICE_FN\}\);/.test(h) && h.indexOf("function start(){prices(document.body)") > 0);
+  ok("money: prices are fixed again when the theme changes them (variant switch)", /characterData:true/.test(h) && /prices\(m\.target\)/.test(h) && /\[\]\.forEach\.call\(m\.addedNodes,function\(x\)\{prices\(x\)/.test(h));
+  ok("money: 'You may also like' prices follow the same Arabic form", /d = ar && Math\.round\(n\) % 100 === 0 \? 0 : 2, v = \(n \/ 100\)\.toLocaleString\("en-US"/.test(h));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

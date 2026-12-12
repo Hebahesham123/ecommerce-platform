@@ -35,17 +35,27 @@ const hostOf = (u: string | null): string | null => {
   }
 };
 
+/** A host without a default port and without a leading "www.", so the same
+ *  site compares equal however the proxy or the browser spelled it. */
+const sameSite = (h: string): string =>
+  h.trim().toLowerCase().replace(/:(?:80|443)$/, "").replace(/^www\./, "");
+
 /**
  * Was this request sent by a page of this store? The Origin header when the
  * browser sends one, else the Referer; neither means no. Compared by host
- * (behind the proxy the request itself may say http while the page said https).
+ * (behind the proxy the request itself may say http while the page said https),
+ * against every name the store may be reached by: the forwarded host the proxy
+ * reports, the Host header, the request URL, and the configured store address
+ * (NEXT_PUBLIC_SITE_URL, passed in as `siteUrl`). "www." and default ports
+ * don't count as differences.
  */
-export function fromOwnPage(headers: HeaderBag, requestUrl: string): boolean {
-  const from = hostOf(headers.get("origin")) ?? hostOf(headers.get("referer"));
-  if (!from) return false;
+export function fromOwnPage(headers: HeaderBag, requestUrl: string, siteUrl?: string | null): boolean {
+  const raw = hostOf(headers.get("origin")) ?? hostOf(headers.get("referer"));
+  if (!raw) return false;
+  const from = sameSite(raw);
   const own = new Set<string>();
-  for (const h of [headers.get("x-forwarded-host"), headers.get("host"), hostOf(requestUrl)]) {
-    for (const part of String(h ?? "").split(",")) if (part.trim()) own.add(part.trim().toLowerCase());
+  for (const h of [headers.get("x-forwarded-host"), headers.get("host"), hostOf(requestUrl), hostOf(siteUrl ?? null)]) {
+    for (const part of String(h ?? "").split(",")) if (part.trim()) own.add(sameSite(part));
   }
   return own.has(from);
 }
