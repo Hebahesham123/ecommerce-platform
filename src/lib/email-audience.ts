@@ -22,10 +22,15 @@ export async function loadEmailAudience(): Promise<ActionResult<EmailAudienceCus
   try {
     const supabase = getServerSupabase();
 
-    const [{ data: custRows, error: cErr }, { data: orderRows, error: oErr }] = await Promise.all([
-      supabase.from("store_customers").select("phone,name,email,governorate,city,birthday"),
+    const [{ data: custRows, error: cErr }, { data: orderRows, error: oErr }, { data: levels }, { data: suppressed }] = await Promise.all([
+      supabase.from("store_customers").select("phone,name,email,governorate,city,birthday,created_at"),
       supabase.from("store_orders").select("phone,total,created_at"),
+      // For Customers → Segments: loyalty level and email subscription.
+      supabase.from("loyalty_profiles").select("phone,current_level"),
+      supabase.from("email_suppressions").select("email").limit(100000),
     ]);
+    const levelOf = new Map(((levels ?? []) as Row[]).map((l) => [String(l.phone), String(l.current_level ?? "")]));
+    const blocked = new Set(((suppressed ?? []) as Row[]).map((r) => String(r.email ?? "").toLowerCase()));
     if (cErr) return { ok: false, error: cErr.message };
     if (oErr) return { ok: false, error: oErr.message };
 
@@ -58,6 +63,9 @@ export async function loadEmailAudience(): Promise<ActionResult<EmailAudienceCus
         governorate: (c.governorate as string) ?? null,
         city: (c.city as string) ?? null,
         birthday: c.birthday ? String(c.birthday) : null,
+        createdAt: c.created_at ? String(c.created_at) : null,
+        loyaltyLevel: levelOf.get(phone) || null,
+        emailSubscribed: c.email ? !blocked.has(String(c.email).trim().toLowerCase()) : false,
         ordersCount: r?.count ?? 0,
         totalSpent: r?.spent ?? 0,
         lastOrderDate: r?.last ?? null,
@@ -75,6 +83,8 @@ export async function loadEmailAudience(): Promise<ActionResult<EmailAudienceCus
         email: null,
         governorate: null,
         birthday: null,
+        loyaltyLevel: levelOf.get(phone) || null,
+        emailSubscribed: false,
         ordersCount: r.count,
         totalSpent: r.spent,
         lastOrderDate: r.last,
