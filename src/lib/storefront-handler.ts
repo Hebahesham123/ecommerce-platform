@@ -38,25 +38,37 @@ import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
 import { latinArabicStrings } from "@/lib/catalog-locale";
 import { localeOf, type Locale } from "@/lib/content-translations";
+import { formatMoney } from "@/lib/money-format";
+import {
+  TRANSLATE_LIMIT,
+  callerIp,
+  createRateLimiter,
+  fromOwnPage,
+  machineTranslationAllowed,
+  translatable,
+} from "@/lib/translate-guard";
 
 const escHtml = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
 
 /** A theme-agnostic predictive-search fragment (products the shopper is typing). */
-function predictiveSearchHtml(results: ProductDrop[], mount: string, terms: string): string {
+function predictiveSearchHtml(results: ProductDrop[], mount: string, terms: string, locale: Locale = "en"): string {
+  const ar = locale === "ar";
   if (!results.length)
-    return `<div class="predictive-search"><p class="predictive-search__no-results" style="padding:14px;color:#64748b;font-size:14px">No results for "${escHtml(terms)}"</p></div>`;
+    return `<div class="predictive-search"><p class="predictive-search__no-results" style="padding:14px;color:#64748b;font-size:14px">${ar ? "لا توجد نتائج لـ" : "No results for"} "${escHtml(terms)}"</p></div>`;
   const items = results
     .map((p) => {
       const img = String((p as Record<string, unknown>).featured_image ?? "");
-      const price = (Number((p as Record<string, unknown>).price ?? 0) / 100).toLocaleString();
-      return `<li class="predictive-search__list-item" role="option"><a href="${mount}${escHtml(String(p.url))}" class="predictive-search__item" style="display:flex;align-items:center;gap:10px;padding:8px 12px;text-decoration:none;color:inherit">${img ? `<img src="${escHtml(img)}" alt="" width="44" height="44" style="width:44px;height:44px;object-fit:cover;border-radius:8px;flex:0 0 auto">` : ""}<span style="flex:1;font-size:14px">${escHtml(String(p.title))}</span><span style="font-size:13px;font-weight:600;white-space:nowrap">${price} EGP</span></a></li>`;
+      const minor = Number((p as Record<string, unknown>).price ?? 0);
+      const price = ar ? formatMoney(minor, "EGP", "ar") : `${(minor / 100).toLocaleString()} EGP`;
+      return `<li class="predictive-search__list-item" role="option"><a href="${mount}${escHtml(String(p.url))}" class="predictive-search__item" style="display:flex;align-items:center;gap:10px;padding:8px 12px;text-decoration:none;color:inherit">${img ? `<img src="${escHtml(img)}" alt="" width="44" height="44" style="width:44px;height:44px;object-fit:cover;border-radius:8px;flex:0 0 auto">` : ""}<span style="flex:1;font-size:14px">${escHtml(String(p.title))}</span><span style="font-size:13px;font-weight:600;white-space:nowrap">${price}</span></a></li>`;
     })
     .join("");
   return `<div class="predictive-search" role="listbox"><ul class="predictive-search__results-list" style="list-style:none;margin:0;padding:6px 0">${items}</ul></div>`;
 }
 
 // ---- On-the-fly Arabic translation (theme-agnostic) -------------------------
+const translateLimiter = createRateLimiter(TRANSLATE_LIMIT.max, TRANSLATE_LIMIT.windowMs);
 const TR_CACHE = new Map<string, string>();
 async function translateOne(text: string, tl: string): Promise<string> {
   const key = `${tl}||${text}`;
@@ -100,8 +112,10 @@ function shopperLocale(req: Request): Locale {
  *  visible text that has no stored translation, via our same-origin /translate
  *  proxy. Products and collections with stored Arabic arrive in Arabic from the
  *  server and are skipped: anything with Arabic letters is left alone, and
- *  `keep` names the stored Arabic strings that have none. */
-function localizationScript(mount: string, keep: string[] = []): string {
+ *  `keep` names the stored Arabic strings that have none.
+ *  `translate: false` (pages where customer data lives, see translate-guard):
+ *  the toggle and RTL only, no text is sent anywhere. */
+function localizationScript(mount: string, keep: string[] = [], translate = true): string {
   const keepMap = JSON.stringify(Object.fromEntries(keep.map((s) => [s, 1]))).replace(/</g, "\\u003c");
   return `<script>(function(){
 var M=${JSON.stringify(mount)};
@@ -113,7 +127,7 @@ function toggle(){if(document.getElementById('sf-lang-toggle'))return;var b=docu
 if(document.body)toggle();else document.addEventListener('DOMContentLoaded',toggle);
 if(L!=='ar')return;
 var de=document.documentElement;de.setAttribute('dir','rtl');de.setAttribute('lang','ar');
-var CK='sf_tr_ar',cache={};try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}
+${translate ? "" : "return;\n"}var CK='sf_tr_ar',cache={};try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}
 var AR=/[\\u0600-\\u06FF]/,LAT=/[A-Za-z]/;
 function collect(root){var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n,a=[];while(n=w.nextNode()){var s=n.nodeValue;if(!s||!s.trim())continue;var p=n.parentNode,t=p&&p.nodeName;if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA')continue;if(AR.test(s)||!LAT.test(s)||KEEP[s.trim()])continue;a.push(n)}return a}
 function apply(nodes){nodes.forEach(function(n){var s=n.nodeValue,k=s.trim(),v=cache[k];if(v)n.nodeValue=s.replace(k,v)})}
@@ -195,6 +209,12 @@ try{document.dispatchEvent(new CustomEvent('cart:refresh',{bubbles:true,detail:{
  *  The list lives in storefront.ts because the renderer needs the same one to
  *  put the mount on links pointing at them. */
 const WIDGET_PAGES: Record<string, string> = BUILTIN_PAGE_TITLES;
+/** The same pages' titles for Arabic shoppers. */
+const WIDGET_PAGES_AR: Record<string, string> = {
+  "/reviews": "التقييمات",
+  "/requests": "المساعدة",
+  "/happy-customers": "عملاء سعداء",
+};
 
 /** Absolute origin of this request (correct behind Vercel's proxy and locally).
  *  Needed because the theme injects a <base href> at its asset host, so a
@@ -256,7 +276,7 @@ function navLinksScript(mount: string): string {
   return `<script>(function(){try{
 var M=${JSON.stringify(mount)};
 var isAr=((document.cookie.match(/(?:^|; )sf_locale=([^;]*)/)||[])[1])==='ar';
-var LINKS=[['/reviews','Reviews'],['/requests','Requests'],['/account',isAr?'\\u062d\\u0633\\u0627\\u0628\\u064a':'My Account']];
+var LINKS=[['/reviews',isAr?'\\u0627\\u0644\\u062a\\u0642\\u064a\\u064a\\u0645\\u0627\\u062a':'Reviews'],['/requests',isAr?'\\u0627\\u0644\\u0645\\u0633\\u0627\\u0639\\u062f\\u0629':'Requests'],['/account',isAr?'\\u062d\\u0633\\u0627\\u0628\\u064a':'My Account']];
 function fill(li,href,label){var a=li.querySelector('a');if(!a)return false;a.setAttribute('href',href);a.removeAttribute('aria-expanded');a.removeAttribute('aria-current');var sp=a.querySelector('span');if(sp){sp.textContent=label;}else{a.textContent=label;}return true;}
 function addTo(list){
   if(!list||list.__bbNav)return;
@@ -491,7 +511,7 @@ function alsoLikeScript(mount: string): string {
         if (!d || !d.products || !d.products.length || document.querySelector("[data-bb-also]")) return;
         var ar = (document.documentElement.lang || "").toLowerCase().indexOf("ar") === 0 || document.documentElement.dir === "rtl";
         function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
-        function money(c) { return "EGP " + (Number(c || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+        function money(c) { var v = (Number(c || 0) / 100).toLocaleString(ar ? "ar-EG" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); return ar ? v + " ج.م" : "EGP " + v; }
         var cards = d.products.map(function (p) {
           var sale = p.compare_at_price && p.compare_at_price > p.price;
           return '<a class="bb-also__card" href="' + esc(p.url) + '">' +
@@ -1309,7 +1329,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // AI-rank the matches when a key is set; a slow/failed call (or no key)
     // transparently falls back to the keyword order inside aiRankSearch.
     const results = (await aiRankSearch(catalog, terms)).slice(0, 8);
-    return html(predictiveSearchHtml(results, mount, terms), 200, undefined, shared);
+    return html(predictiveSearchHtml(results, mount, terms, locale), 200, undefined, shared);
   }
   // Product recommendations (Shopify's API): power "you may also like" and the
   // bundle widget with real, random products so no collection is required.
@@ -1405,11 +1425,12 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   let customPage: { title: string; body: string } | undefined;
   if (path === "/account" || path.startsWith("/account/")) {
     const inner = `${originOf(req)}/store/account${path.slice("/account".length)}`;
-    customPage = { title: "My Account", body: accountFrameBody(inner) };
+    customPage = { title: locale === "ar" ? "حسابي" : "My Account", body: accountFrameBody(inner) };
   } else if (WIDGET_PAGES[path]) {
+    const title = (locale === "ar" && WIDGET_PAGES_AR[path]) || WIDGET_PAGES[path];
     customPage = {
-      title: WIDGET_PAGES[path],
-      body: widgetPageBody(widgetSrc(originOf(req), path, mount), WIDGET_PAGES[path]),
+      title,
+      body: widgetPageBody(widgetSrc(originOf(req), path, mount), title),
     };
   }
 
@@ -1462,7 +1483,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
       keepAsIs = [];
     }
   }
-  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount, keepAsIs)}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
+  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount, keepAsIs, machineTranslationAllowed(path))}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
   const withLoc = res.html.includes("</body>")
     ? res.html.replace(/<\/body>/i, `${inject}</body>`)
     : res.html + inject;
@@ -1539,12 +1560,24 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
   const { mount } = config;
   const { path } = pathAndQuery(req, mount);
 
-  // On-the-fly translation proxy for the injected Arabic translator.
+  // On-the-fly translation proxy for the injected Arabic translator. Only
+  // for this store's own pages, rate-limited per IP, and text that may be a
+  // customer's data (or is too long, or has no words) comes back unchanged
+  // without being sent anywhere (lib/translate-guard).
   if (path === "/translate") {
+    if (!fromOwnPage(req.headers, req.url)) return json({ ok: false, error: "forbidden" }, 403);
+    if (!translateLimiter.take(callerIp(req.headers))) {
+      const res = json({ ok: false, error: "too_many_requests" }, 429);
+      res.headers.set("Retry-After", String(Math.ceil(TRANSLATE_LIMIT.windowMs / 1000)));
+      return res;
+    }
     let payload: { q?: unknown } = {};
     try { payload = (await req.json()) as { q?: unknown }; } catch {}
     const q = Array.isArray(payload.q) ? payload.q.filter((s): s is string => typeof s === "string").slice(0, 60) : [];
-    return json({ t: await translateBatch(q, "ar") });
+    const send = q.filter(translatable);
+    const done = await translateBatch(send, "ar");
+    const got = new Map(send.map((s, i) => [s, done[i]]));
+    return json({ t: q.map((s) => got.get(s) ?? s) });
   }
   // Where the hesitation tracker reports. Fire-and-forget: it is analytics
   // riding on a shopper's page and must never delay or interrupt them.

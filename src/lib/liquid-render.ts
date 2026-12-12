@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { formatAmount, formatMoney, moneyFormatString } from "@/lib/money-format";
 import "server-only";
 import { Liquid } from "liquidjs";
 import {
@@ -640,15 +641,11 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   };
 
   // ---- Money ----------------------------------------------------------------
-  const amount = (v: unknown): string => {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return "0.00";
-    return (n / 100).toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-  };
-  const money = (v: unknown) => `${currency} ${amount(v)}`;
+  // In the shopper's language (lib/money-format): English exactly as before,
+  // Arabic with ar-EG digits and "ج.م", as the checkout shows it.
+  const moneyLocale = input.locale === "ar" ? "ar" : "en";
+  const amount = (v: unknown): string => formatAmount(v, moneyLocale);
+  const money = (v: unknown) => formatMoney(v, currency, moneyLocale);
 
   // ---- Routes ---------------------------------------------------------------
   const routes = {
@@ -891,8 +888,8 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       phone: catalog.shop.phone,
       description: catalog.shop.description,
       currency,
-      money_format: `${currency} {{amount}}`,
-      money_with_currency_format: `${currency} {{amount}}`,
+      money_format: moneyFormatString(currency, moneyLocale),
+      money_with_currency_format: moneyFormatString(currency, moneyLocale),
       url: mount || "/",
       secure_url: mount || "/",
       domain: "",
@@ -1091,10 +1088,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     money,
     money_with_currency: (v) => `${money(v)}`,
     money_without_currency: amount,
-    money_without_trailing_zeros: (v) => {
-      const n = Number(v) / 100;
-      return `${currency} ${Number.isInteger(n) ? n.toString() : amount(v)}`;
-    },
+    money_without_trailing_zeros: (v) => formatMoney(v, currency, moneyLocale, false),
     json: (v) => {
       try {
         return JSON.stringify(v ?? null);

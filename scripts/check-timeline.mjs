@@ -27,7 +27,6 @@ const {
   isEditableEntry,
   isEditableType,
   placedMessage,
-  returnMessage,
   tagsMessage,
 } = await load("src/lib/order-timeline.ts");
 
@@ -169,20 +168,6 @@ ok("the first tag on an order reads from none",
 ok("…and clearing them reads to none",
    tagsMessage(["gift"], []) === "Tags: gift → none");
 
-ok("a return names its reference and what came back",
-   returnMessage({ reference: "R-1", items: 2 }) === "Return R-1 · 2 items sent back");
-ok("one item is one item",
-   returnMessage({ reference: "R-1", items: 1 }) === "Return R-1 · 1 item sent back");
-ok("money going back is on the line",
-   returnMessage({ reference: "R-1", items: 1, refunded: 250 })
-     === "Return R-1 · 1 item sent back · 250 refunded");
-ok("a refund of nothing is not mentioned",
-   !returnMessage({ reference: "R-1", items: 1, refunded: 0 }).includes("refunded"));
-ok("stock deliberately not put back is worth saying",
-   returnMessage({ reference: "R-1", items: 1, restocked: false }).includes("not restocked"));
-ok("restocking is the normal case and goes unsaid",
-   !returnMessage({ reference: "R-1", items: 1, restocked: true }).includes("restocked"));
-
 // ---- the half that was still open: order_events itself ---------------------
 // The fulfillment lines are fixed on main (bf93870) by reading them out of
 // admin_audit, which is append-only by trigger since 0065. Everything else on
@@ -190,8 +175,8 @@ ok("restocking is the normal case and goes unsaid",
 // before-and-after, cancels, holds, invoices, restocks, the exchange line, and
 // the three this branch adds — and order_events had nothing in front of it:
 // no trigger, and 0043's policy handed `authenticated` every right including
-// delete. 0090 closes that.
-const mig = fs.readFileSync(path.join(ROOT, "supabase/migrations/0090_order_events_append_only.sql"), "utf8");
+// delete. 0092 closes that.
+const mig = fs.readFileSync(path.join(ROOT, "supabase/migrations/0092_order_events_append_only.sql"), "utf8");
 
 ok("the trigger refuses a delete", /before delete on public\.order_events/.test(mig));
 ok("…and a truncate", /before truncate on public\.order_events/.test(mig));
@@ -234,7 +219,7 @@ ok("no migration deletes a timeline row",
      fs.readdirSync(path.join(ROOT, "supabase/migrations"))
        .map((f) => fs.readFileSync(path.join(ROOT, "supabase/migrations", f), "utf8"))
        .join("\n")
-       // 0090's own self-test deliberately tries to, and requires a refusal.
+       // 0092's own self-test deliberately tries to, and requires a refusal.
        .replace(/delete from order_events where id = v_eid;/g, ""),
    ));
 ok("…and neither does the application",
@@ -256,9 +241,14 @@ ok("this branch writes no fulfillment line of its own",
 ok("a tag change is recorded", /type: "tags"/.test(actionsSrc) && /tagsMessage\(before, clean\)/.test(actionsSrc));
 ok("…and only when something actually moved", /if \(!same\)/.test(actionsSrc));
 ok("…with the old set read before the write", /loadOrder\(supabase, orderNumber, "id,tags"\)/.test(actionsSrc));
-ok("a return is recorded", /type: "return"/.test(actionsSrc) && /returnMessage\(\{/.test(actionsSrc));
-ok("…but not an exchange, which writes its own inside 0071's transaction",
-   /if \(created\.data\.kind !== "exchange"\) \{/.test(actionsSrc));
+// Returns are main's now. Completing one goes through order_apply_return
+// (main's 0090), which takes the returned units off the order and writes its own
+// 'returned' row inside that transaction — and opening a return no longer
+// completes it, so createOrderReturn has nothing to report. This branch used
+// to write a line there; keeping it would have been the second line for one
+// return. Pinned so it cannot come back by habit.
+ok("this branch writes no return line of its own",
+   !/type: "return"/.test(actionsSrc));
 
 // ---- and the edit gate reads both halves -----------------------------------
 ok("updateOrderEvent refuses a machine-written line",

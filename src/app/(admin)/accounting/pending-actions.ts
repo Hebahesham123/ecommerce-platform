@@ -98,7 +98,8 @@ export async function confirmPendingEntry(id: string): Promise<ActionResult> {
       method: s(row.method) || "cash",
       amount: n(row.amount),
       orderNumber: sn(row.order_number),
-      note: sn(row.note) || "تحصيل طلب",
+      note: sn(row.note) || (s(row.source) === "refund" ? "مردودات" : "تحصيل طلب"),
+      kind: s(row.source) === "refund" ? "refund" : "sale",
     });
     if (!journalId) return { ok: false, error: "no_entity_or_chart" };
 

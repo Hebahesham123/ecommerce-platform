@@ -1,7 +1,8 @@
 import { Suspense } from "react";
 import RequestHub from "./request-hub";
+import { localTitle } from "@/lib/store-locale";
 
-export const metadata = { title: "Request a product" };
+export const generateMetadata = () => localTitle("Request a product", "طلب منتج");
 
 // Reads the shopper's own orders through the session cookie.
 export const dynamic = "force-dynamic";

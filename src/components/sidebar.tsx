@@ -73,6 +73,7 @@ const groups: Group[] = [
     items: [
       { href: "/products", key: "nav_products", icon: IcProducts },
       { href: "/collections", key: "nav_collections", icon: IcCollection },
+      { href: "/products/bundles", key: "nav_bundles", icon: IcProducts },
       { href: "/inventory", key: "nav_inventory", icon: IcInventory },
       { href: "/inventory/locations", key: "nav_locations", icon: IcLocation },
       { href: "/products/translations", key: "nav_translations", icon: IcGlobe },
@@ -84,6 +85,7 @@ const groups: Group[] = [
     label: "group_customers",
     items: [
       { href: "/customers", key: "nav_customers", icon: IcCustomers },
+      { href: "/customers/segments", key: "nav_segments", icon: IcCollection },
       { href: "/inbox", key: "nav_inbox", icon: IcInbox },
       { href: "/requests", key: "nav_requests", icon: IcClipboard },
       { href: "/reviews", key: "nav_reviews", icon: IcStar },

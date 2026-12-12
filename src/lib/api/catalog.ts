@@ -210,6 +210,31 @@ export function requestLang(request: Request): Locale {
   return asked ?? localeFromAcceptLanguage(request.headers.get("accept-language")) ?? "en";
 }
 
+/**
+ * Product cards that came from somewhere else (the AI's picks, purchase
+ * pairs, a search) with their names in `lang`, as the catalogue routes give them.
+ */
+export async function localizeCards<T extends { handle: string; name: string }>(cards: T[], lang: Locale): Promise<T[]> {
+  if (!cards.length) return cards;
+  const cat = await appCatalog(lang);
+  return cards.map((c) => {
+    const p = cat.productByHandle.get(c.handle);
+    return p ? { ...c, name: String(p.title ?? c.name) } : c;
+  });
+}
+
+/** A product's title in `lang` by its handle, for routes that build their own shape. */
+export async function localizedTitles(lang: Locale): Promise<(handle: string, fallback: string) => string> {
+  const cat = await appCatalog(lang);
+  return (handle, fallback) => String(cat.productByHandle.get(handle)?.title ?? fallback);
+}
+
+/** A variant's product title in `lang` (cart lines carry the variant id). */
+export async function localizedProductNameByVariant(lang: Locale): Promise<(variantId: string, fallback: string) => string> {
+  const cat = await appCatalog(lang);
+  return (variantId, fallback) => String(cat.variantById.get(String(variantId))?.product.title ?? fallback);
+}
+
 // ---- Navigation -------------------------------------------------------------
 
 /**
@@ -268,8 +293,11 @@ export function parseTarget(raw: string): LinkTarget {
  * than an empty drawer, because a shop with no navigation on one surface and
  * navigation on the other is the drift this whole exercise exists to prevent.
  */
-export async function appMenus(): Promise<AppMenu[]> {
-  const catalog = await appCatalog();
+export async function appMenus(lang?: Locale): Promise<AppMenu[]> {
+  // Menu titles are what the merchant typed (one language for now); the
+  // fallback menu's collection titles follow `lang` like everywhere else.
+  const catalog = await appCatalog(lang);
+  const ar = lang === "ar";
 
   const convert = (items: { title: string; url: string; children: unknown[] }[]): AppMenuItem[] =>
     items.map((i) => ({
@@ -291,9 +319,9 @@ export async function appMenus(): Promise<AppMenu[]> {
   return [
     {
       handle: "main-menu",
-      title: "Main menu",
+      title: ar ? "القائمة الرئيسية" : "Main menu",
       items: [
-        { title: "Home", target: { type: "home" }, children: [] },
+        { title: ar ? "الرئيسية" : "Home", target: { type: "home" }, children: [] },
         ...catalog.collections
           .filter((c) => c.handle !== SYNTHETIC)
           .slice(0, 8)

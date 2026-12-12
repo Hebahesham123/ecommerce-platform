@@ -19,12 +19,12 @@
  * Which leaves what is *not* derived. Comments, the note's before-and-after,
  * cancels, holds, invoices, restocks, the exchange line, and the tag, return
  * and courier-report lines are all real `order_events` rows — and that table
- * had nothing in front of it until 0090: no trigger, and 0043's policy handed
+ * had nothing in front of it until 0092: no trigger, and 0043's policy handed
  * `authenticated` every right on it, delete included.
  *
  * The screen and the server action both ask this one function, so they can
  * never disagree about which entries offer an edit. (Nothing deletes a
- * timeline entry — since 0090 that is true of the database too, by trigger,
+ * timeline entry — since 0092 that is true of the database too, by trigger,
  * not only of the code. See the note where deleteOrderEvent used to be.)
  */
 /**
@@ -123,28 +123,6 @@ export function isEditableType(type: string | null | undefined): boolean {
 export function tagsMessage(before: string[], after: string[]): string {
   const list = (t: string[]) => (t.length ? t.join(", ") : "none");
   return `Tags: ${list(before)} → ${list(after)}`;
-}
-
-/**
- * The line for a return taken in from the order screen.
- *
- * An exchange already writes its own (migration 0071, inside the transaction
- * that rewrites the order's lines), so this is for the plain return: items
- * came back, and some money may have gone with them.
- */
-export function returnMessage(o: {
-  reference: string;
-  items: number;
-  refunded?: number;
-  restocked?: boolean;
-}): string {
-  const items = Math.max(0, Math.trunc(Number(o.items) || 0));
-  const refunded = Math.max(0, Number(o.refunded) || 0);
-  return (
-    `Return ${o.reference} · ${items} item${items === 1 ? "" : "s"} sent back` +
-    (refunded > 0 ? ` · ${refunded} refunded` : "") +
-    (o.restocked === false ? " · not restocked" : "")
-  );
 }
 
 /**

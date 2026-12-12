@@ -1,6 +1,7 @@
 "use server";
 
 import { requireAdmin } from "@/lib/admin-guard";
+import { writeAudit } from "@/lib/audit";
 import { aiEnabled } from "@/lib/ai";
 import { generateProductCopy, translateProductCopy } from "@/lib/ai-content";
 import { cleanProductTranslations, isArabicText } from "@/lib/content-translations";
@@ -12,11 +13,15 @@ import {
   VARIANTS_DIFFER,
   planCollections,
   planProducts,
+  retranslateCollection,
+  retranslateProduct,
   translateCollection,
   translateProduct,
   type ItemResult,
   type PlanItem,
 } from "@/lib/translation-backfill";
+import { CONFIG_ROW, STATUS_ROW, MAX_DAILY_CAP, SWEEP_BATCH, SWEEP_EVERY_MS, cleanConfig, cleanStatus, type SweepConfig, type SweepStatus } from "@/lib/translation-sweep";
+import { readSweepRow, writeSweepRow } from "@/lib/translation-sweep-server";
 
 /**
  * Products → Translations: the translation backfill from the dashboard, for a
@@ -41,6 +46,10 @@ export type SectionReport = {
   flagged: PlanItem[];
   /** Products only: no description anywhere (product row and every variant). */
   noDescription: PlanItem[];
+  /** Machine translations whose original changed since; still as the AI wrote them. */
+  stale: number;
+  /** Out of date, but edited by hand since: listed, never re-translated. */
+  staleEdited: PlanItem[];
 };
 
 export type TranslationReport = { aiEnabled: boolean; products: SectionReport; collections: SectionReport };
@@ -66,6 +75,8 @@ function section(p: Awaited<ReturnType<typeof planProducts>>): SectionReport {
     seoMissing: p.seoMissing.length,
     flagged: p.flagged,
     noDescription: p.noDescription,
+    stale: p.stale.length,
+    staleEdited: p.staleEdited,
   };
 }
 
@@ -274,6 +285,91 @@ export async function writeDescriptionOne(id: string): Promise<R<ItemResult>> {
     if (!done?.length) return { ok: true, data: { ...base, status: "skipped", reason: "described_meanwhile" } };
     invalidateCatalog();
     return { ok: true, data: { ...base, status: "ok", title: had.title || mine.title } };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+// ---- out-of-date translations ----------------------------------------------------
+
+/** The next out-of-date machine translations (original changed, translation untouched). */
+export async function nextOutOfDate(
+  kind: "products" | "collections",
+  exclude: string[] = [],
+): Promise<R<{ items: PlanItem[]; remaining: number }>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const sb = getServerSupabase();
+    const plan = kind === "products" ? await planProducts(sb) : await planCollections(sb);
+    const skip = new Set(exclude.slice(0, 20_000));
+    const left = plan.stale.filter((t) => !skip.has(t.id));
+    return { ok: true, data: { items: left.slice(0, BATCH), remaining: left.length } };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+/** Re-translate one out-of-date item; one edited by hand (or changed meanwhile) is left as it is. */
+export async function retranslateOne(kind: "products" | "collections", id: string): Promise<R<ItemResult>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, error: "bad_id" };
+  if (!(await aiEnabled())) return { ok: false, error: "ai_off" };
+  try {
+    const sb = getServerSupabase();
+    const opts = { timeoutMs: AI_TIMEOUT_MS };
+    const r = kind === "products"
+      ? await retranslateProduct(sb, id, translateProductCopy, opts)
+      : await retranslateCollection(sb, id, translateProductCopy, opts);
+    if (r.status === "ok") invalidateCatalog();
+    return { ok: true, data: r };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+// ---- automatic translation (lib/translation-sweep) --------------------------------
+
+export type AutoTranslate = { config: SweepConfig; status: SweepStatus; batch: number; everyMinutes: number; maxCap: number };
+
+export async function getAutoTranslate(): Promise<R<AutoTranslate>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const [config, status] = await Promise.all([readSweepRow(CONFIG_ROW), readSweepRow(STATUS_ROW)]);
+    return {
+      ok: true,
+      data: {
+        config: cleanConfig(config),
+        status: cleanStatus(status, new Date()),
+        batch: SWEEP_BATCH,
+        everyMinutes: SWEEP_EVERY_MS / 60_000,
+        maxCap: MAX_DAILY_CAP,
+      },
+    };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+export async function saveAutoTranslate(enabled: boolean, dailyCap: number): Promise<R<SweepConfig>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  const cap = Math.round(Number(dailyCap));
+  if (!Number.isFinite(cap) || cap < 1 || cap > MAX_DAILY_CAP) return { ok: false, error: "bad_cap" };
+  try {
+    const before = cleanConfig(await readSweepRow(CONFIG_ROW));
+    const next = cleanConfig({ enabled: enabled === true, daily_cap: cap });
+    await writeSweepRow(CONFIG_ROW, next);
+    await writeAudit({
+      action: "translations.auto_settings",
+      subject: "auto-translate",
+      summary: `Automatic translation ${next.enabled ? "on" : "off"}, ${next.daily_cap} a day`,
+      before,
+      after: next,
+    }).catch(() => {});
+    return { ok: true, data: next };
   } catch (e) {
     return { ok: false, error: errorOf(e) };
   }

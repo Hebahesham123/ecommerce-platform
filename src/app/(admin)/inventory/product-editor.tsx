@@ -460,6 +460,9 @@ export function ProductEditor({
       const next: ProductTranslations = {
         ...trAll,
         [otherLang]: {
+          // The machine-translation stamps stay: an edit here no longer
+          // matches ai_hash, so it is never replaced by a re-translation.
+          ...(trAll[otherLang] ?? {}),
           title: other.title,
           description: other.description,
           seo_title: other.seoTitle,

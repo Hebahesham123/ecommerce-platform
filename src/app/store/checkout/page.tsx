@@ -5,8 +5,9 @@ import { PAGE_COPY } from "@/lib/page-copy";
 import { getCheckoutIdentity } from "../actions";
 import { getMyLoyalty } from "../loyalty-actions";
 import CheckoutClient from "./checkout-client";
+import { localTitle } from "@/lib/store-locale";
 
-export const metadata = { title: "Checkout" };
+export const generateMetadata = () => localTitle("Checkout", "إتمام الطلب");
 
 // The theme's cart lives in a cookie, so this page can never be static.
 export const dynamic = "force-dynamic";

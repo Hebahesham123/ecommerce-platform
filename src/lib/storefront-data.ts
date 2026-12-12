@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { applyBundleStock, bundleStock } from "@/lib/bundles";
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import {
@@ -918,7 +919,9 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     return buildCatalog([], shop, mount);
   }
 
-  const [collectionDefs, menus, sold] = await Promise.all([loadCollectionDefs(), loadMenus(), loadSoldByTitle()]);
+  const [collectionDefs, menus, sold, bundles] = await Promise.all([loadCollectionDefs(), loadMenus(), loadSoldByTitle(), bundleStock()]);
+  // A bundle can be sold as many times as its scarcest component allows.
+  applyBundleStock(rows, bundles);
   const value = buildCatalog(rows, shop, mount, collectionDefs, menus, sold);
   cache.set(mount, { at: Date.now(), value });
   return value;
@@ -960,6 +963,7 @@ export async function refreshProductStock(mount: string, handle: string): Promis
       .select("id,tracked,inventory_levels(on_hand,committed,incoming)")
       .in("id", product.variants.map((v) => String(v.id)));
     if (error || !data) return;
+    applyBundleStock(data as unknown as Row[], await bundleStock(product.variants.map((v) => String(v.id))));
 
     const live = new Map<string, Row>();
     for (const r of data as unknown as Row[]) live.set(String(r.id), r);

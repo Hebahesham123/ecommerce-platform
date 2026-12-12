@@ -2,8 +2,9 @@ import Link from "next/link";
 import { getPublicLive } from "@/lib/live-service";
 import { watchable } from "@/lib/live";
 import { Watch } from "./watch";
+import { localTitle, storeLocale } from "@/lib/store-locale";
 
-export const metadata = { title: "Live" };
+export const generateMetadata = () => localTitle("Live", "بث مباشر");
 
 // Stock, the pinned product and the status all change while the page is open.
 export const dynamic = "force-dynamic";
@@ -20,12 +21,13 @@ export default async function LivePage({ params }: { params: Promise<{ id: strin
   const res = await getPublicLive(id);
 
   if (!res.ok) {
+    const ar = (await storeLocale()) === "ar";
     return (
-      <div className="mx-auto max-w-md py-20 text-center">
-        <h1 className="text-xl font-bold text-ink">Live not found</h1>
-        <p className="mt-2 text-sm text-ink-muted">This live may have been removed.</p>
+      <div className="mx-auto max-w-md py-20 text-center" dir={ar ? "rtl" : "ltr"}>
+        <h1 className="text-xl font-bold text-ink">{ar ? "البث غير موجود" : "Live not found"}</h1>
+        <p className="mt-2 text-sm text-ink-muted">{ar ? "ربما تم حذف هذا البث." : "This live may have been removed."}</p>
         <Link href="/shop" className="btn-primary mt-6 inline-flex px-5 py-2.5">
-          Continue shopping
+          {ar ? "متابعة التسوق" : "Continue shopping"}
         </Link>
       </div>
     );

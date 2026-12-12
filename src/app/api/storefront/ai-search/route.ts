@@ -1,4 +1,5 @@
 import { aiSearch } from "@/lib/ai-search";
+import { localizedTitles, requestLang } from "@/lib/api/catalog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,9 +25,11 @@ export async function GET(request: Request) {
   if (q) {
     try {
       const drops = await aiSearch(q, 24);
+      // Titles in the language asked for (?lang / Accept-Language).
+      const titleOf = await localizedTitles(requestLang(request));
       products = drops.map((p) => ({
         handle: String(p.handle),
-        title: String(p.title ?? ""),
+        title: titleOf(String(p.handle), String(p.title ?? "")),
         // Image drops stringify to their URL; force a plain string / null.
         image: p.featured_image ? String(p.featured_image) : null,
         price: Number(p.price_min ?? p.price ?? 0),

@@ -79,6 +79,7 @@ const NAV: Command[] = [
   { id: "nav-products", href: "/products", titleKey: "nav_products", icon: IcProducts, section: "nav", keywords: "products catalog منتجات كتالوج" },
   { id: "nav-collections", href: "/collections", titleKey: "nav_collections", icon: IcCollection, section: "nav", keywords: "collections مجموعات" },
   { id: "nav-customers", href: "/customers", titleKey: "nav_customers", icon: IcCustomers, section: "nav", keywords: "customers people عملاء" },
+  { id: "nav-segments", href: "/customers/segments", titleKey: "nav_segments", icon: IcCustomers, section: "nav", keywords: "segments audience groups شرائح" },
   { id: "nav-discounts", href: "/discounts", titleKey: "nav_discounts", icon: IcDiscount, section: "nav", keywords: "discounts coupons codes خصومات كوبونات" },
   { id: "nav-draft-orders", href: "/draft-orders", titleKey: "nav_draft_orders", icon: IcDraft, section: "nav", keywords: "draft orders manual whatsapp instagram مسودات طلبات واتساب" },
   { id: "nav-gift-cards", href: "/gift-cards", titleKey: "nav_gift_cards", icon: IcGift, section: "nav", keywords: "gift cards vouchers balance بطاقات هدايا رصيد" },

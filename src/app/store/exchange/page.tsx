@@ -1,6 +1,7 @@
 import RequestForm from "../returns/request-form";
+import { localTitle } from "@/lib/store-locale";
 
-export const metadata = { title: "Exchange an item" };
+export const generateMetadata = () => localTitle("Exchange an item", "استبدال منتج");
 
 // Reads the shopper's own orders through the session cookie.
 export const dynamic = "force-dynamic";

@@ -4,24 +4,34 @@ import { requireAdmin } from "@/lib/admin-guard";
 import { currentActor } from "@/lib/audit";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { invalidateCatalog, forgetProductDetail } from "@/lib/storefront-data";
-import { bracketsIn, fixText, handleOf, type FixAction } from "@/lib/source-fix";
-import { planProducts, type PlanItem } from "@/lib/translation-backfill";
+import { bracketFamily, bracketsIn, changeFor, changeHunks, keysOf, type Change, type FixAction, type FixProduct, type Seg, type Skip, type Texts } from "@/lib/source-fix";
+import { planProducts, syncIsScoped, type PlanItem } from "@/lib/translation-backfill";
 
 /**
  * Products → Translations: bulk fixes for the source problems that block a
  * translation. Flagged products are grouped by their bracketed text, and one
- * fix is applied to a whole group: the product's title (products.title) and
- * its description (products.description and every variant's own copy).
+ * fix is applied to a whole group.
+ *
+ * What is written depends on whether migration 0089 is applied
+ * (products_sync_is_scoped()):
+ * - With 0089, descriptions are fixed where the store reads them: each
+ *   variant's own description (inventory_items), row by row. The products row
+ *   is not written for a description fix, so nothing is copied onto the
+ *   variants. It is written only for a title fix (or when no variant has a
+ *   description of its own, so the row's is the one shown), and then only
+ *   where the variants already agree with it - writing the row copies it onto
+ *   them; otherwise the title is kept and the descriptions are still fixed.
+ * - Without 0089 (every products update is copied onto the variants), the
+ *   behaviour is unchanged: the product row and the variants are written,
+ *   and products whose variants differ from their row are left out.
  *
  * - Only products in the group change: membership is worked out again on the
- *   server when the fix is applied, from the same flagged list.
+ *   server when the fix is applied.
  * - Each fix is written to admin_audit first, with every old and new text,
  *   and nothing is changed if that record cannot be written: it is what
  *   Undo restores from (admin_audit is append-only, so an undo is its own
  *   entry pointing back at the fix).
- * - A product whose row would be copied onto variants that differ from it
- *   (the 0073 trigger) is left out rather than having those variants
- *   overwritten; so is a title change that would move the product's address.
+ * - A title change that would move the product's address is not made.
  * - Every write checks the text is still what the preview read, so an edit
  *   made in the meantime is never overwritten.
  */
@@ -30,22 +40,40 @@ type R<T> = { ok: true; data: T } | { ok: false; error: string };
 
 const FIX = "translations.bulk_fix";
 const UNDO = "translations.bulk_fix_undo";
-const SAMPLES = 2;
+const SAMPLES = 3;
 
-export type FixGroup = { key: string; sample: string; count: number; products: { id: string; name: string }[] };
+export type FixGroup = { key: string; sample: string; count: number; related: boolean; products: { id: string; name: string }[] };
 export type FixGroups = { groups: FixGroup[]; other: PlanItem[] };
 
-type Variant = { id: string; description: string | null };
-type Texts = { title: string; description: string | null; variants: Variant[] };
-type Change = { id: string; name: string; before: Texts; after: Texts; productRow: boolean };
-export type FixSample = { id: string; name: string; before: { title: string; description: string }; after: { title: string; description: string } };
-export type FixPreview = { total: number; changing: number; skipped: { id: string; name: string; reason: string }[]; samples: FixSample[] };
+export type FixSample = {
+  id: string;
+  name: string;
+  /** Where the title changes, ±120 characters around each change. */
+  title: Seg[][];
+  /** Where the description changes (the first one that does). */
+  description: Seg[][];
+  /** How many variants' descriptions change; whether the products row is written. */
+  variants: number;
+  productRow: boolean;
+  note?: string;
+};
+export type FixPreview = {
+  total: number;
+  changing: number;
+  /** 0089 applied: descriptions are written on the variants only. */
+  scoped: boolean;
+  skipped: Skip[];
+  /** Products that change, but not completely (title kept…). */
+  partial: Skip[];
+  samples: FixSample[];
+};
 export type FixRecord = {
   id: number;
   at: string;
   actor: string | null;
   sample: string;
-  action: FixAction;
+  /** FixAction, or "delete_line" for fixes made before it was replaced. */
+  action: string;
   replacement: string;
   count: number;
   undone: boolean;
@@ -53,11 +81,7 @@ export type FixRecord = {
 
 const str = (v: unknown) => (v == null ? "" : String(v));
 
-type Loaded = {
-  item: PlanItem;
-  row: Record<string, unknown>;
-  variants: Record<string, unknown>[];
-};
+type Loaded = FixProduct & { item: PlanItem };
 
 /** The flagged products, with their own rows and variants. */
 async function loadFlagged(): Promise<{ loaded: Loaded[]; flagged: PlanItem[] }> {
@@ -85,86 +109,54 @@ async function loadFlagged(): Promise<{ loaded: Loaded[]; flagged: PlanItem[] }>
   return { loaded, flagged: plan.flagged };
 }
 
-/** Every bracket key in a product's own title and descriptions. */
-function keysOf(l: Loaded): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const t of [str(l.row.title), str(l.row.description), ...l.variants.map((v) => str(v.description))])
-    for (const b of bracketsIn(t)) if (!out.has(b.key)) out.set(b.key, b.raw);
-  return out;
-}
-
-/** Postgres `is distinct from` for the columns the 0073 trigger copies; tags as JSON. */
-const same = (a: unknown, b: unknown) => (a == null || b == null ? a == null && b == null : JSON.stringify(a) === JSON.stringify(b));
-function variantsMatchRow(l: Loaded): boolean {
-  return l.variants.every(
-    (v) =>
-      same(l.row.title, v.product_name) &&
-      same(l.row.vendor, v.vendor) &&
-      same(l.row.product_type, v.product_type) &&
-      same(l.row.status, v.status) &&
-      same(l.row.tags, v.tags),
-  );
-}
-
-/** What one fix does to one product, or why it is left out. */
-function changeFor(l: Loaded, key: string, action: FixAction, replacement: string): Change | { id: string; name: string; reason: string } {
-  const before: Texts = {
-    title: str(l.row.title),
-    description: (l.row.description as string | null) ?? null,
-    variants: l.variants.map((v) => ({ id: String(v.id), description: (v.description as string | null) ?? null })),
-  };
-  let title = fixText(before.title, key, action, replacement, true);
-  let titleNote = "";
-  if (title !== before.title && (!title.trim() || handleOf(title) !== str(l.row.handle))) {
-    // A new address is a rename, with redirects: that stays in the editor.
-    title = before.title;
-    titleNote = "title_kept";
-  }
-  const fix = (d: string | null) => (d == null ? null : fixText(d, key, action, replacement));
-  const after: Texts = { title, description: fix(before.description), variants: before.variants.map((v) => ({ id: v.id, description: fix(v.description) })) };
-  const productRow = after.title !== before.title || after.description !== before.description;
-  const variantsChange = after.variants.some((v, i) => v.description !== before.variants[i].description);
-  if (!productRow && !variantsChange) return { id: l.item.id, name: l.item.name, reason: titleNote || "nothing_to_change" };
-  // Writing the product row copies it onto the variants (0073): only where they already agree.
-  if (productRow && !variantsMatchRow(l)) return { id: l.item.id, name: l.item.name, reason: "variants_differ" };
-  return { id: l.item.id, name: l.item.name, before, after, productRow };
-}
-
 /** The group's products and what the fix does to each. */
 async function planFix(key: string, action: FixAction, replacement: string) {
+  const scoped = await syncIsScoped(getServerSupabase());
   const { loaded } = await loadFlagged();
-  const members = loaded.filter((l) => keysOf(l).has(key));
+  const members = loaded.filter((l) => keysOf(l, scoped).has(key));
   const changes: Change[] = [];
-  const skipped: { id: string; name: string; reason: string }[] = [];
+  const skipped: Skip[] = [];
   for (const l of members) {
-    const c = changeFor(l, key, action, replacement);
+    const c = changeFor(l, key, action, replacement, scoped);
     if ("reason" in c) skipped.push(c);
     else changes.push(c);
   }
-  return { members, changes, skipped };
+  return { scoped, members, changes, skipped };
 }
 
 const firstDesc = (t: Texts) => str(t.variants.find((v) => v.description)?.description ?? t.description);
 
+/** The first description the change alters, before and after: a variant's, else the row's. */
+function changedDesc(c: Change): [string, string] {
+  const i = c.after.variants.findIndex((v, j) => v.description !== c.before.variants[j].description);
+  if (i >= 0) return [str(c.before.variants[i].description), str(c.after.variants[i].description)];
+  return [str(c.before.description), str(c.after.description)];
+}
+
 function validFix(key: string, action: string, replacement: string): string | null {
   if (!key || key.length > 220) return "bad_group";
-  if (!["unbracket", "delete_line", "replace"].includes(action)) return "bad_action";
+  if (!["unbracket", "delete_sentence", "replace"].includes(action)) return "bad_action";
   if (replacement.length > 500) return "replacement_too_long";
   return null;
 }
 
 // ---- actions -------------------------------------------------------------------
 
-/** Flagged products grouped by bracketed text; the rest (ml mismatches…) as a plain list. */
+/**
+ * Flagged products grouped by bracketed text; the rest (ml mismatches…) as a
+ * plain list. Related groups (same text before the first "/" or ",") are
+ * listed together, the family with the biggest group first.
+ */
 export async function getFixGroups(): Promise<R<FixGroups>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
+    const scoped = await syncIsScoped(getServerSupabase());
     const { loaded, flagged } = await loadFlagged();
     const groups = new Map<string, { samples: Map<string, number>; products: { id: string; name: string }[] }>();
     const inGroup = new Set<string>();
     for (const l of loaded) {
-      for (const [key, raw] of keysOf(l)) {
+      for (const [key, raw] of keysOf(l, scoped)) {
         if (!groups.has(key)) groups.set(key, { samples: new Map(), products: [] });
         const g = groups.get(key)!;
         g.samples.set(raw, (g.samples.get(raw) ?? 0) + 1);
@@ -177,35 +169,51 @@ export async function getFixGroups(): Promise<R<FixGroups>> {
       // The way most products wrote it.
       sample: [...g.samples].sort((a, b) => b[1] - a[1])[0][0],
       count: g.products.length,
+      related: false,
       products: g.products,
     }));
-    out.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+    const biggest = new Map<string, number>();
+    for (const g of out) biggest.set(bracketFamily(g.key), Math.max(biggest.get(bracketFamily(g.key)) ?? 0, g.count));
+    out.sort((a, b) => {
+      const fa = bracketFamily(a.key);
+      const fb = bracketFamily(b.key);
+      return biggest.get(fb)! - biggest.get(fa)! || fa.localeCompare(fb) || b.count - a.count || a.key.localeCompare(b.key);
+    });
+    for (let i = 1; i < out.length; i++) out[i].related = bracketFamily(out[i].key) === bracketFamily(out[i - 1].key);
     return { ok: true, data: { groups: out, other: flagged.filter((f) => !inGroup.has(f.id)) } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
 }
 
-/** Before and after for the first products of a group, and what would be left out. No writes. */
+/** What would change for the first products of a group, and what would be left out and why. No writes. */
 export async function previewFix(key: string, action: FixAction, replacement = ""): Promise<R<FixPreview>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const bad = validFix(key, action, replacement);
   if (bad) return { ok: false, error: bad };
   try {
-    const { members, changes, skipped } = await planFix(key, action, replacement);
+    const { scoped, members, changes, skipped } = await planFix(key, action, replacement);
     return {
       ok: true,
       data: {
         total: members.length,
         changing: changes.length,
+        scoped,
         skipped,
-        samples: changes.slice(0, SAMPLES).map((c) => ({
-          id: c.id,
-          name: c.name,
-          before: { title: c.before.title, description: firstDesc(c.before) },
-          after: { title: c.after.title, description: firstDesc(c.after) },
-        })),
+        partial: changes.filter((c) => c.note).map((c) => ({ id: c.id, name: c.name, reason: c.note! })),
+        samples: changes.slice(0, SAMPLES).map((c) => {
+          const [db, da] = changedDesc(c);
+          return {
+            id: c.id,
+            name: c.name,
+            title: changeHunks(c.before.title, c.after.title),
+            description: changeHunks(db, da),
+            variants: c.after.variants.filter((v, j) => v.description !== c.before.variants[j].description).length,
+            productRow: c.productRow,
+            note: c.note,
+          };
+        }),
       },
     };
   } catch (e) {
@@ -213,28 +221,41 @@ export async function previewFix(key: string, action: FixAction, replacement = "
   }
 }
 
-/** Write one product's texts, checking each is still `from`. False when it changed meanwhile. */
+/**
+ * Write one product's texts, checking each is still `from`. False when any
+ * of them changed meanwhile (those are left as they are).
+ * The products row is written only when `productRow`, and only the columns
+ * that change; after such a write the trigger has copied the row onto every
+ * variant, so each variant is written back to its own text.
+ */
 async function writeTexts(id: string, from: Texts, to: Texts, productRow: boolean): Promise<boolean> {
   const sb = getServerSupabase();
+  let wroteRow = false;
   if (productRow) {
-    let q = sb.from("products").update({ title: to.title, description: to.description }).eq("id", id).eq("title", from.title);
-    q = from.description == null ? q.is("description", null) : q.eq("description", from.description);
-    const { data, error } = await q.select("id");
-    if (error) throw new Error(error.message);
-    if (!data?.length) return false;
+    const patch: Record<string, unknown> = {};
+    if (to.title !== from.title) patch.title = to.title;
+    if (to.description !== from.description) patch.description = to.description;
+    if (Object.keys(patch).length) {
+      let q = sb.from("products").update(patch).eq("id", id).eq("title", from.title);
+      q = from.description == null ? q.is("description", null) : q.eq("description", from.description);
+      const { data, error } = await q.select("id");
+      if (error) throw new Error(error.message);
+      if (!data?.length) return false;
+      wroteRow = true;
+    }
   }
-  // After a product-row write the trigger has copied its description onto
-  // every variant, so each one is written back to its own text.
+  let all = true;
   for (let i = 0; i < to.variants.length; i++) {
     const v = to.variants[i];
     const was = from.variants[i]?.description ?? null;
-    if (!productRow && v.description === was) continue;
+    if (!wroteRow && v.description === was) continue;
     let q = sb.from("inventory_items").update({ description: v.description }).eq("id", v.id);
-    if (!productRow) q = was == null ? q.is("description", null) : q.eq("description", was);
-    const { error } = await q;
+    if (!wroteRow) q = was == null ? q.is("description", null) : q.eq("description", was);
+    const { data, error } = await q.select("id");
     if (error) throw new Error(error.message);
+    if (!data?.length) all = false;
   }
-  return true;
+  return all;
 }
 
 /** Apply a fix to the whole group. Recorded first; nothing changes if the record fails. */
@@ -245,9 +266,9 @@ export async function applyFix(key: string, action: FixAction, replacement = "")
   if (bad) return { ok: false, error: bad };
   try {
     const sb = getServerSupabase();
-    const { changes, skipped } = await planFix(key, action, replacement);
+    const { scoped, changes, skipped } = await planFix(key, action, replacement);
     if (!changes.length) return { ok: false, error: "nothing_to_change" };
-    const sample = bracketsIn([changes[0].before.title, firstDesc(changes[0].before)].join("\n")).find((b) => b.key === key)?.raw ?? `[${key}]`;
+    const sample = bracketsIn([changes[0].before.title, firstDesc(changes[0].before), str(changes[0].before.description)].join("\n")).find((b) => b.key === key)?.raw ?? `[${key}]`;
     const { data: rec, error: aerr } = await sb
       .from("admin_audit")
       .insert({
@@ -257,7 +278,7 @@ export async function applyFix(key: string, action: FixAction, replacement = "")
         summary: `Bulk fix "${sample}" (${action}${action === "replace" ? ` → "${replacement}"` : ""}) on ${changes.length} product(s)`.slice(0, 1000),
         before_data: changes.map((c) => ({ id: c.id, name: c.name, productRow: c.productRow, ...c.before })),
         after_data: changes.map((c) => ({ id: c.id, ...c.after })),
-        meta: { key, sample, action, replacement, count: changes.length },
+        meta: { key, sample, action, replacement, count: changes.length, scoped },
       })
       .select("id")
       .single();
@@ -298,7 +319,7 @@ export async function listFixes(): Promise<R<FixRecord[]>> {
           at: String(f.at),
           actor: (f.actor as string | null) ?? null,
           sample: str(m.sample),
-          action: str(m.action) as FixAction,
+          action: str(m.action),
           replacement: str(m.replacement),
           count: Number(m.count) || 0,
           undone: undone.has(Number(f.id)),

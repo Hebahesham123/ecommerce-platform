@@ -147,12 +147,13 @@ body {
     @apply text-[15px] font-semibold tracking-tight text-ink;
   }
   .th {
-    @apply whitespace-nowrap px-3 py-2.5 text-start text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-soft;
+    /* Shopify-style headers: small, normal case, muted. */
+    @apply whitespace-nowrap px-3 py-2 text-start text-xs font-medium text-ink-muted;
   }
   .td {
     /* One line per cell, always: a wide table scrolls sideways (see DataTable)
        instead of folding "Partially refunded" or "2 items" in two. */
-    @apply whitespace-nowrap px-3 py-3 align-middle text-sm text-ink;
+    @apply whitespace-nowrap px-3 py-2.5 align-middle text-sm text-ink;
   }
   .badge {
     @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
@@ -700,6 +701,8 @@ body {
  * Accounting module (ported from newaccounting) — numeric cells + sheet tables.
  * ------------------------------------------------------------------------- */
 .num { direction: ltr; unicode-bidi: plaintext; font-variant-numeric: tabular-nums; text-align: left; }
+/* The cell keeps its own ltr direction for the digits, so `end` would not flip: say it for RTL pages. */
+[dir="rtl"] .num { text-align: right; }
 table.sheet { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.sheet th, table.sheet td { border: 1px solid #e2e8f0; padding: 6px 8px; white-space: nowrap; }
 table.sheet thead th { background: #f1f5f9; position: sticky; top: 0; z-index: 1; font-weight: 600; }
