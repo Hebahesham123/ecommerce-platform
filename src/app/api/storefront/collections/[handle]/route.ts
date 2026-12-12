@@ -1,4 +1,4 @@
-import { appCatalog, toCard, toCollection } from "@/lib/api/catalog";
+import { appCatalog, requestLang, toCard, toCollection } from "@/lib/api/catalog";
 import { attachSold, soldByProduct } from "@/lib/api/sold";
 import { fail, int, ok, str } from "@/lib/api/http";
 
@@ -18,13 +18,18 @@ type Sort = (typeof SORTS)[number];
  *
  * `all` works as a handle and returns the whole shop, which is what a "shop
  * everything" screen wants.
+ *
+ * `?lang=ar|en` (or Accept-Language) picks the language of the collection's
+ * title and description and of the product names; "title-ascending" sorts by
+ * the names as shown.
  */
 export async function GET(request: Request, ctx: { params: Promise<{ handle: string }> }) {
   const { handle } = await ctx.params;
   if (!handle) return fail("missing_handle");
 
   try {
-    const catalog = await appCatalog();
+    const lang = requestLang(request);
+    const catalog = await appCatalog(lang);
     const found = catalog.collectionByHandle.get(handle.toLowerCase());
     if (!found) return fail("not_found", 404);
 
@@ -95,6 +100,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ handle: str
       limit,
       sort,
       facets,
+      lang,
     });
   } catch (e) {
     return fail((e as Error).message, 503);

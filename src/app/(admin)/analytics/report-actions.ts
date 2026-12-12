@@ -2,10 +2,13 @@
 
 import {
   getBreakdowns,
+  getInsights,
   getLive,
   getOverview,
   getTopProducts,
   type Breakdowns,
+  type Compare,
+  type Insight,
   type Live,
   type Overview,
   type ProductRow,
@@ -28,6 +31,7 @@ import {
 import { getCohorts, getSellThrough, type CohortRow, type SellThroughRow } from "@/lib/analytics-reports";
 import { phoneVariants } from "@/lib/phone";
 import { requireAdmin } from "@/lib/admin-guard";
+import { getMetaAds, type MetaAds } from "@/lib/meta-ads";
 
 /** The Analytics overview page's reads. Periods arrive as ISO times; channel as all/web/app. */
 
@@ -37,9 +41,26 @@ const isoOf = (v: string) => {
   return Number.isFinite(t.getTime()) ? t.toISOString() : new Date().toISOString();
 };
 
-export async function overviewAction(from: string, to: string, channel: string): Promise<Result<{ now: Overview; before: Overview }>> {
+export async function overviewAction(
+  from: string,
+  to: string,
+  channel: string,
+  compare: Compare = "period",
+): Promise<Result<{ now: Overview; before: Overview }>> {
   await requireAdmin();
-  return getOverview(isoOf(from), isoOf(to), channelOf(channel));
+  return getOverview(isoOf(from), isoOf(to), channelOf(channel), compare === "year" ? "year" : "period");
+}
+
+/** The last four weeks' movements, for the Insights panel. */
+export async function insightsAction(): Promise<Result<{ weeks: { from: string; to: string }[]; items: Insight[] }>> {
+  await requireAdmin();
+  return getInsights();
+}
+
+/** Meta ad spend and results for the period; { configured: false } until the ad account is set. */
+export async function metaAdsAction(from: string, to: string): Promise<MetaAds> {
+  await requireAdmin();
+  return getMetaAds(isoOf(from), isoOf(to));
 }
 
 export async function breakdownsAction(from: string, to: string, channel: string): Promise<Result<Breakdowns>> {

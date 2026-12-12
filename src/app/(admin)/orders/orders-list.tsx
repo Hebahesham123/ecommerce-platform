@@ -33,7 +33,8 @@ import {
   usePagination,
   type PillTone,
 } from "@/components/dashboard-ui";
-import { IcFile, IcX, IcCash, IcCourier, IcChat, IcAlert } from "@/components/icons";
+import { IcFile, IcX, IcCash, IcCourier, IcChat, IcAlert, IcOrders } from "@/components/icons";
+import { LifecycleBadge } from "@/components/status";
 import { ChannelBadge } from "@/components/channel-badge";
 import { CHANNELS, CHANNEL_LABELS, type Channel } from "@/lib/channel";
 import { inDateWindow, matchesDiscount, type DateKey } from "@/lib/order-filters";
@@ -209,12 +210,34 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
     setPop({ order: o, kind, x: Math.max(8, x), y: r.bottom + 6 });
   };
 
-  const tabs: { key: Tab; label: string }[] = [
-    { key: "all", label: t("filter_all") },
-    { key: "unfulfilled", label: t("f_unfulfilled") },
-    { key: "unpaid", label: t("p_pending") },
-    { key: "open", label: ar ? "مفتوحة" : "Open" },
-    { key: "attention", label: t("needs_attention") },
+  // What each tab would show, counted over every order. The tabs and the cards
+  // above the table read from the same numbers so they can never disagree.
+  const counts = useMemo(() => {
+    const today = new Date().toDateString();
+    let todayN = 0, todaySales = 0, unfulfilled = 0, unpaid = 0, unpaidSum = 0, open = 0, attention = 0;
+    for (const o of orders) {
+      const live = o.lifecycle !== "cancelled";
+      if (new Date(o.createdAt || o.date).toDateString() === today) {
+        todayN += 1;
+        if (live) todaySales += o.total;
+      }
+      if (o.fulfillment === "unfulfilled") unfulfilled += 1;
+      if (o.payment === "pending") {
+        unpaid += 1;
+        if (live) unpaidSum += o.total;
+      }
+      if (o.lifecycle !== "completed" && o.lifecycle !== "cancelled") open += 1;
+      if (o.flag) attention += 1;
+    }
+    return { all: orders.length, todayN, todaySales, unfulfilled, unpaid, unpaidSum, open, attention };
+  }, [orders]);
+
+  const tabs: { key: Tab; label: string; count: string }[] = [
+    { key: "all", label: t("filter_all"), count: num(counts.all, lang) },
+    { key: "unfulfilled", label: t("f_unfulfilled"), count: num(counts.unfulfilled, lang) },
+    { key: "unpaid", label: t("p_pending"), count: num(counts.unpaid, lang) },
+    { key: "open", label: ar ? "مفتوحة" : "Open", count: num(counts.open, lang) },
+    { key: "attention", label: t("needs_attention"), count: num(counts.attention, lang) },
   ];
 
   const filtered = useMemo(() => {
@@ -329,15 +352,46 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       ),
     },
     {
+      key: "date",
+      header: t("col_date"),
+      rank: "secondary",
+      cell: (o) => {
+        // Shopify: "Today at 3:42 PM", "Dec 10 at 2:30 PM".
+        const w = fmtWhen(o.createdAt || o.date);
+        return <span className="text-ink-muted">{w.day}{w.time ? (ar ? ` ${w.time}` : ` at ${w.time}`) : ""}</span>;
+      },
+    },
+    {
+      key: "customer",
+      header: t("col_customer"),
+      rank: "secondary",
+      // Shopify shows the name only; the phone is a hover away.
+      cell: (o) => (
+        <span className="text-ink" title={o.phone || undefined}>
+          {o.customer || <span className="text-ink-soft">{ar ? "بدون عميل" : "No customer"}</span>}
+        </span>
+      ),
+    },
+    ...(lockChannel
+      ? []
+      : [
+          {
+            key: "channel",
+            header: t("col_channel"),
+            rank: "secondary" as const,
+            cell: (o: (typeof pg.items)[number]) => <ChannelBadge value={o.channel} />,
+          },
+        ]),
+    {
       key: "total",
       header: t("col_total"),
       rank: "primary",
       align: "end",
-      cell: (o) => <span className="font-semibold text-ink">{egp(o.total, lang)}</span>,
+      cell: (o) => <span className="text-ink">{egp(o.total, lang)}</span>,
     },
     {
       key: "payment",
-      header: t("col_payment"),
+      header: ar ? "حالة الدفع" : "Payment status",
       rank: "primary",
       cell: (o) => {
         const m = paymentMeta(String(o.payment));
@@ -355,35 +409,8 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       },
     },
     {
-      key: "date",
-      header: t("col_date"),
-      rank: "secondary",
-      cell: (o) => {
-        const w = fmtWhen(o.createdAt || o.date);
-        return (
-          <span className="block whitespace-nowrap">
-            <span className="block text-ink-muted">{w.day}</span>
-            <span className="block text-xs text-ink-soft">{w.time}</span>
-          </span>
-        );
-      },
-    },
-    {
-      key: "customer",
-      header: t("col_customer"),
-      rank: "secondary",
-      cell: (o) => (
-        <span className="block min-w-0">
-          <span className="block truncate font-medium text-ink">{o.customer}</span>
-          <span className="block text-xs text-ink-soft" dir="ltr">
-            {o.phone}
-          </span>
-        </span>
-      ),
-    },
-    {
       key: "fulfillment",
-      header: t("col_fulfillment"),
+      header: ar ? "حالة التنفيذ" : "Fulfillment status",
       rank: "secondary",
       cell: (o) => {
         const m = fulfillMeta(String(o.fulfillment));
@@ -404,10 +431,23 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       key: "items",
       header: ar ? "الأصناف" : "Items",
       rank: "secondary",
-      align: "end",
       cell: (o) => (
         <span className="text-ink-muted">
-          {num(o.itemsCount, lang)} <span className="text-ink-soft">{ar ? "صنف" : "items"}</span>
+          {num(o.itemsCount, lang)} {ar ? "صنف" : o.itemsCount === 1 ? "item" : "items"}
+        </span>
+      ),
+      hideBelow: "lg",
+    },
+    {
+      key: "destination",
+      header: ar ? "التوصيل" : "Delivery",
+      rank: "secondary",
+      cell: (o) => (
+        <span className="flex items-center gap-2">
+          <span className="min-w-0 text-ink-muted">
+            {[o.city, o.governorate].filter(Boolean).join(", ") || "—"}
+          </span>
+          {o.flag && <StatusPill label={flagLabel(o.flag)} tone={flagPill[o.flag]} />}
         </span>
       ),
       hideBelow: "lg",
@@ -430,29 +470,11 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       hideBelow: "lg",
     },
     {
-      key: "destination",
-      header: t("col_governorate"),
+      key: "status",
+      header: ar ? "حالة الطلب" : "Order status",
       rank: "secondary",
-      cell: (o) => (
-        <span className="flex items-center gap-2">
-          <span className="min-w-0 text-ink-muted">
-            {[o.city, o.governorate].filter(Boolean).join(", ") || "—"}
-          </span>
-          {o.flag && <StatusPill label={flagLabel(o.flag)} tone={flagPill[o.flag]} />}
-        </span>
-      ),
-      hideBelow: "lg",
+      cell: (o) => <LifecycleBadge v={o.lifecycle} />,
     },
-    ...(lockChannel
-      ? []
-      : [
-          {
-            key: "channel",
-            header: t("col_channel"),
-            rank: "secondary" as const,
-            cell: (o: (typeof pg.items)[number]) => <ChannelBadge value={o.channel} />,
-          },
-        ]),
   ];
 
   return (
@@ -475,6 +497,38 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
         actions={<button className="btn-outline h-10">{t("export")}</button>}
         primary={{ label: ar ? "إنشاء طلب" : "Create order" }}
       />
+
+      {/* At a glance. Each card is also a shortcut to the tab it counts. */}
+      <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {(
+          [
+            { key: "all", icon: IcOrders, tint: "bg-brand-500/10 text-brand-600", label: ar ? "طلبات اليوم" : "Today's orders", value: num(counts.todayN, lang), sub: egp(counts.todaySales, lang) },
+            { key: "unfulfilled", icon: IcCourier, tint: "bg-yellow-500/10 text-yellow-600", label: ar ? "بانتظار الشحن" : "Waiting to ship", value: num(counts.unfulfilled, lang), sub: ar ? "غير منفّذة" : "unfulfilled" },
+            { key: "unpaid", icon: IcCash, tint: "bg-amber-500/10 text-amber-600", label: ar ? "لم يُحصّل بعد" : "Not collected yet", value: egp(counts.unpaidSum, lang), sub: `${num(counts.unpaid, lang)} ${ar ? "طلب" : "orders"}` },
+            { key: "attention", icon: IcAlert, tint: "bg-rose-500/10 text-rose-600", label: t("needs_attention"), value: num(counts.attention, lang), sub: ar ? "تحتاج مراجعة" : "to review" },
+          ] as const
+        ).map((c) => {
+          const Icon = c.icon;
+          const on = tab === c.key && c.key !== "all";
+          return (
+            <button
+              key={c.key + c.label}
+              type="button"
+              onClick={() => setTab(c.key as Tab)}
+              className={`card flex items-center gap-2.5 p-3 text-start sm:gap-3 sm:p-4 transition-shadow hover:shadow-md ${on ? "ring-2 ring-brand-500/40" : ""}`}
+            >
+              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full sm:h-11 sm:w-11 ${c.tint}`}>
+                <Icon className="h-5 w-5" />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-medium text-ink-soft">{c.label}</span>
+                <span className="block truncate text-base font-bold tabular-nums text-ink sm:text-xl">{c.value}</span>
+                <span className="block truncate text-xs text-ink-muted">{c.sub}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
       <Card className="overflow-hidden">
         {/* Tabs */}

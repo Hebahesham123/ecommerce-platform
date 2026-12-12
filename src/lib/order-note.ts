@@ -1,20 +1,14 @@
 /**
- * The order's staff note: added to, never rewritten.
+ * The order's staff note: editable, and every version kept.
  *
  * A note is the record of what was agreed with a customer — "she'll collect
- * on Thursday", "charge the second pair at the sale price" — and a record
- * that can be rewritten afterwards is not much of a record. It used to be
- * written ONCE for that reason, which protected the record at the cost of the
- * thing a note is for: an order picks up a second instruction two days later,
- * and there was nowhere to put it.
- *
- * Appending protects the same thing. Everything already written has to still
- * be there, character for character, at the front of what is being saved, so
- * a line can be added as often as the order needs and nothing is ever lost.
- * Correcting a wording stays refused: until staff sign-ins exist (security
- * plan 3.3) an edit would be anonymous and indistinguishable from anyone
- * else's, which is the same reason TIMELINE_EDITING_ENABLED is off. A
- * correction goes in as a further line, and both readings stay visible.
+ * on Thursday", "charge the second pair at the sale price". The owner asked
+ * for it to be editable like any note (2026-12-06), so it is: reworded,
+ * shortened or cleared. What makes that safe is the order's timeline, not a
+ * lock on the box: every save writes an order_events row carrying the wording
+ * before and after, and nothing deletes a timeline row. So the note shows the
+ * current text, and the history still shows every earlier one and when it
+ * changed.
  *
  * Deliberately import-free, so the rule can be exercised by a test directly
  * rather than only through a screen and a database.
@@ -29,22 +23,23 @@ export function appendNote(existing: string | null | undefined, addition: string
 }
 
 /**
- * Whether a save may go through.
+ * What a save does to the note, which decides the line it leaves on the
+ * timeline.
  *
- * - `added`     — there is new text at the end; write it and log it.
+ * - `added`     — the old text is all still there, with more after it.
  * - `unchanged` — the same text again, which a double-click produces. Not an
- *                 error: it asks for the state the order is already in.
- * - `rewrites`  — something already written would be altered or removed.
- *                 Clearing a note lands here too, because "" starts with
- *                 nothing.
+ *                 error, and no second timeline line.
+ * - `edited`    — something already written was reworded or taken out.
+ * - `cleared`   — the note was emptied.
  */
 export function noteChange(
   before: string | null | undefined,
   after: string | null | undefined,
-): "added" | "unchanged" | "rewrites" {
+): "added" | "unchanged" | "edited" | "cleared" {
   const b = (before ?? "").trim();
   const a = (after ?? "").trim();
   if (a === b) return "unchanged";
-  if (b && !a.startsWith(b)) return "rewrites";
+  if (b && !a) return "cleared";
+  if (b && !a.startsWith(b)) return "edited";
   return "added";
 }

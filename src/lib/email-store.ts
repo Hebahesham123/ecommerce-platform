@@ -1,101 +1,81 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { starterTemplates, type EmailTemplate } from "@/lib/email";
-import { presetSegments, type Segment } from "@/lib/segments";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { EmailTemplate } from "@/lib/email";
+import type { Segment } from "@/lib/segments";
+import {
+  deleteSegmentAction,
+  deleteTemplateAction,
+  listSegmentsAction,
+  listTemplatesAction,
+  saveSegmentAction,
+  saveTemplateAction,
+} from "@/app/(admin)/email/actions";
 
-// Client-side persistence for the email feature. Kept in localStorage so the
-// whole thing works with zero backend setup; the shapes match what a Supabase
-// table would hold, so this lifts server-side later without touching the UI.
+/**
+ * Templates and saved audiences, kept on the server (email_templates,
+ * email_segments) so every computer and every staff member sees the same
+ * ones. They used to live in one browser's localStorage, which is why a
+ * template opened from another device said "Template not found".
+ *
+ * The hooks keep the old shape — [list, set, ready] — so the page can update
+ * a list in place; each set saves what changed and removes what was taken out.
+ */
 
-export type Campaign = {
-  id: string;
-  name: string;
-  subject: string;
-  templateId: string | null;
-  segmentId: string | null;
-  status: "draft" | "sent";
-  recipients: number;
-  sentAt: number | null;
-  createdAt: number;
-};
+type Item = { id: string };
 
-const KEYS = {
-  templates: "bb_email_templates",
-  segments: "bb_email_segments",
-  campaigns: "bb_email_campaigns",
-} as const;
-
-function read<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-/** A localStorage-backed collection with a stable API and cross-tab sync. */
-export function useLocalCollection<T>(key: string, seed: () => T): [T, (next: T | ((p: T) => T)) => void, boolean] {
+function useServerCollection<T extends Item>(
+  load: () => Promise<{ ok: true; data: T[] } | { ok: false; error: string }>,
+  save: (item: T) => Promise<{ ok: boolean; error?: string }>,
+  remove: (id: string) => Promise<{ ok: boolean; error?: string }>,
+): [T[], (next: T[] | ((p: T[]) => T[])) => void, boolean, string | null] {
+  const [items, setItems] = useState<T[]>([]);
   const [ready, setReady] = useState(false);
-  const [value, setValue] = useState<T>(seed);
+  const [error, setError] = useState<string | null>(null);
+  const current = useRef<T[]>([]);
 
   useEffect(() => {
-    setValue(read<T>(key, seed()));
-    setReady(true);
+    let live = true;
+    load().then((r) => {
+      if (!live) return;
+      if (r.ok) {
+        current.current = r.data;
+        setItems(r.data);
+      } else setError(r.error);
+      setReady(true);
+    });
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, []);
 
   const set = useCallback(
-    (next: T | ((p: T) => T)) => {
-      setValue((prev) => {
-        const resolved = typeof next === "function" ? (next as (p: T) => T)(prev) : next;
-        try {
-          window.localStorage.setItem(key, JSON.stringify(resolved));
-        } catch {
-          /* quota / private mode — keep it in memory */
-        }
-        return resolved;
+    (next: T[] | ((p: T[]) => T[])) => {
+      const prev = current.current;
+      const resolved = typeof next === "function" ? (next as (p: T[]) => T[])(prev) : next;
+      current.current = resolved;
+      setItems(resolved);
+      const before = new Map(prev.map((x) => [x.id, JSON.stringify(x)]));
+      const after = new Set(resolved.map((x) => x.id));
+      const jobs: Promise<{ ok: boolean; error?: string }>[] = [];
+      for (const x of resolved) if (before.get(x.id) !== JSON.stringify(x)) jobs.push(save(x));
+      for (const id of before.keys()) if (!after.has(id)) jobs.push(remove(id));
+      Promise.all(jobs).then((rs) => {
+        const bad = rs.find((r) => !r.ok);
+        setError(bad ? bad.error ?? "save_failed" : null);
       });
     },
-    [key],
+    [save, remove],
   );
 
-  return [value, set, ready];
+  return [items, set, ready, error];
 }
 
 export function useTemplates() {
-  return useLocalCollection<EmailTemplate[]>(KEYS.templates, () =>
-    starterTemplates().map((t) => ({ ...t, updatedAt: Date.now() })),
-  );
+  return useServerCollection<EmailTemplate>(listTemplatesAction, saveTemplateAction, deleteTemplateAction);
 }
 
 export function useSegments() {
-  return useLocalCollection<Segment[]>(KEYS.segments, () =>
-    presetSegments().map((s) => ({ ...s, updatedAt: Date.now() })),
-  );
-}
-
-export function useCampaigns() {
-  return useLocalCollection<Campaign[]>(KEYS.campaigns, () => []);
-}
-
-/** Read one template synchronously (for the editor route). */
-export function readTemplate(id: string): EmailTemplate | null {
-  const list = read<EmailTemplate[]>(KEYS.templates, []);
-  return list.find((t) => t.id === id) ?? null;
-}
-
-export function writeTemplate(next: EmailTemplate): void {
-  if (typeof window === "undefined") return;
-  const list = read<EmailTemplate[]>(KEYS.templates, []);
-  const i = list.findIndex((t) => t.id === next.id);
-  if (i >= 0) list[i] = next;
-  else list.push(next);
-  try {
-    window.localStorage.setItem(KEYS.templates, JSON.stringify(list));
-  } catch {
-    /* ignore */
-  }
+  return useServerCollection<Segment>(listSegmentsAction, saveSegmentAction, deleteSegmentAction);
 }

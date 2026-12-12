@@ -28,6 +28,7 @@ function rowToDiscount(r: Row): Discount {
     value: num(r.value),
     appliesTo: (r.applies_to as Discount["appliesTo"]) ?? "all",
     appliesToIds: arr(r.applies_to_ids),
+    appliesOncePerOrder: r.applies_once_per_order === true,
     buyType: (r.buy_type as Discount["buyType"]) ?? null,
     buyValue: num(r.buy_value),
     buyItemScope: (r.buy_item_scope as Discount["buyItemScope"]) ?? null,
@@ -70,6 +71,7 @@ function discountToRow(d: Discount): Row {
     value: d.value,
     applies_to: d.appliesTo,
     applies_to_ids: d.appliesToIds,
+    applies_once_per_order: d.appliesOncePerOrder,
     buy_type: d.buyType,
     buy_value: d.buyValue,
     buy_item_scope: d.buyItemScope,
@@ -207,6 +209,45 @@ export async function setDiscountStatus(
     if (error) return { ok: false, error: error.message };
     revalidatePath("/discounts");
     return { ok: true, data: undefined };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/**
+ * What the discount form can pick from: every product (by name, with one of
+ * its variants' ids) and every collection. Stored on the discount as
+ * {id,label}, which the checkout engine matches by id and by name.
+ */
+export async function discountPickerOptions(): Promise<
+  ActionResult<{ products: { id: string; label: string }[]; collections: { id: string; label: string }[] }>
+> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const supabase = getServerSupabase();
+    const products = new Map<string, string>();
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase
+        .from("inventory_items")
+        .select("id,product_name")
+        .order("product_name", { ascending: true })
+        .range(from, from + 999);
+      if (error) return { ok: false, error: error.message };
+      for (const r of (data ?? []) as Row[]) {
+        const name = String(r.product_name ?? "").trim();
+        if (name && !products.has(name)) products.set(name, String(r.id));
+      }
+      if (!data || data.length < 1000) break;
+    }
+    const { data: cols } = await supabase.from("collections").select("id,title").order("title");
+    return {
+      ok: true,
+      data: {
+        products: [...products].map(([label, id]) => ({ id, label })),
+        collections: ((cols ?? []) as Row[]).map((c) => ({ id: String(c.id), label: String(c.title ?? "") })),
+      },
+    };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

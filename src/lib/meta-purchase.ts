@@ -68,6 +68,8 @@ async function browserSignals(orderNumber: string, isApp: boolean) {
       // agent and the device it told us about are as real as the website's.
       fbp: isApp ? null : (c.get("_fbp")?.value ?? null),
       fbc: isApp ? null : (c.get("_fbc")?.value ?? null),
+      // The store's visitor id, which the browser pixel also sends as external_id.
+      vid: isApp ? null : (c.get("bb_vid")?.value ?? null),
       device: isApp ? deviceFromHeader(h.get("x-app-device")) : null,
       // Required for a website event, and rejected on an app one.
       sourceUrl: isApp
@@ -78,7 +80,7 @@ async function browserSignals(orderNumber: string, isApp: boolean) {
     };
   } catch {
     // Called outside a request (a job, a webhook) — send what we have.
-    return { ip: null, ua: null, fbp: null, fbc: null, device: null, sourceUrl: undefined };
+    return { ip: null, ua: null, fbp: null, fbc: null, vid: null, device: null, sourceUrl: undefined };
   }
 }
 
@@ -88,7 +90,7 @@ export async function sendOrderPurchase(order: PurchaseInput): Promise<void> {
     const supabase = getServerSupabase();
     const { data } = await supabase
       .from("meta_connection")
-      .select("pixel_id,capi_token,access_token,capi_enabled,app_dataset_id,app_capi_token,app_capi_enabled")
+      .select("pixel_id,capi_token,system_token,access_token,capi_enabled,app_dataset_id,app_capi_token,app_capi_enabled")
       .eq("id", "default")
       .maybeSingle();
     if (!data) return;
@@ -104,7 +106,7 @@ export async function sendOrderPurchase(order: PurchaseInput): Promise<void> {
     // A dedicated CAPI token is preferred; an OAuth token still works for web.
     const token = (isApp
       ? (data.app_capi_token as string)
-      : (data.capi_token as string) || (data.access_token as string)) ?? "";
+      : (data.capi_token as string) || (data.system_token as string) || (data.access_token as string)) ?? "";
     if (!pixelId || !token) return;
 
     const signals = await browserSignals(order.orderNumber, isApp);
@@ -128,6 +130,7 @@ export async function sendOrderPurchase(order: PurchaseInput): Promise<void> {
     // Raw on purpose — hashing any of these four breaks the match.
     if (signals.fbp) user_data.fbp = signals.fbp;
     if (signals.fbc) user_data.fbc = signals.fbc;
+    if (signals.vid) user_data.external_id = [sha256(decodeURIComponent(signals.vid))];
     if (signals.ip) user_data.client_ip_address = signals.ip;
     if (signals.ua) user_data.client_user_agent = signals.ua;
 

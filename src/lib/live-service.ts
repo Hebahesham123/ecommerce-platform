@@ -3,7 +3,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import * as storage from "@/lib/storage";
 import { publishComment } from "@/lib/live-hub";
 import { mapLiveMessage, mapLiveStream, type LiveMessage, type LiveStream } from "@/lib/live";
-import { matchesRule, type CollectionRuleType } from "@/lib/collections";
+import { cleanRules, matchesCollection, type CollectionRuleType } from "@/lib/collections";
 
 /**
  * Live shopping, server side.
@@ -1110,7 +1110,7 @@ export async function listLiveCollections(): Promise<Result<LiveCollection[]>> {
     const supabase = getServerSupabase();
     const { data, error } = await supabase
       .from("collections")
-      .select("id,title,rule_type,rule_value,collection_products(item_id)")
+      .select("id,title,rule_type,rule_value,rules,disjunctive,collection_products(item_id)")
       .order("sort_order", { ascending: true });
     if (error) {
       // Only an absent table means "nothing to offer". Anything else is a
@@ -1133,9 +1133,7 @@ export async function listLiveCollections(): Promise<Result<LiveCollection[]>> {
       const count =
         ruleType === "manual"
           ? manual
-          : catalogue.filter((c) =>
-              matchesRule(c, ruleType, (row.rule_value as string) ?? null),
-            ).length;
+          : catalogue.filter((c) => matchesCollection(c, asCollection(row))).length;
       return {
         id: String(row.id),
         title: String(row.title ?? ""),
@@ -1151,12 +1149,25 @@ export async function listLiveCollections(): Promise<Result<LiveCollection[]>> {
 type Matchable = {
   itemId: string;
   productName: string;
+  title: string;
   imageUrl: string | null;
   price: number | null;
+  productType: string | null;
   category: string | null;
   vendor: string | null;
   tags: string[];
+  variants: { title: string | null; price: number | null; compareAt: number | null; inventory: number | null }[];
 };
+
+/** A collection row as the shared matcher reads it, old shape or new. */
+function asCollection(row: Record<string, unknown>) {
+  return {
+    ruleType: String(row.rule_type ?? "manual") as CollectionRuleType,
+    ruleValue: (row.rule_value as string) ?? null,
+    rules: cleanRules(row.rules),
+    disjunctive: row.disjunctive === true,
+  };
+}
 
 /** One row per sellable item, carrying what a collection rule asks about. */
 async function matchableCatalogue(): Promise<Matchable[]> {
@@ -1164,16 +1175,32 @@ async function matchableCatalogue(): Promise<Matchable[]> {
     const supabase = getServerSupabase();
     const { data } = await supabase
       .from("inventory_items")
-      .select("id,product_name,image_url,price,category,vendor,tags");
-    return (data ?? []).map((r: Record<string, unknown>) => ({
-      itemId: String(r.id),
-      productName: String(r.product_name ?? ""),
-      imageUrl: (r.image_url as string) ?? null,
-      price: r.price == null ? null : Number(r.price),
-      category: (r.category as string) ?? null,
-      vendor: (r.vendor as string) ?? null,
-      tags: Array.isArray(r.tags) ? (r.tags as string[]) : [],
-    }));
+      .select("id,product_name,variant_title,image_url,price,compare_at_price,tracked,product_type,category,vendor,tags,inventory_levels(on_hand,committed)");
+    // One row per variant, each tested as a product of one variant: a live
+    // puts variants on air, so a "price under 500" collection brings exactly
+    // the variants under 500.
+    return (data ?? []).map((r: Record<string, unknown>) => {
+      const levels = Array.isArray(r.inventory_levels) ? (r.inventory_levels as Record<string, unknown>[]) : [];
+      const stock = levels.reduce((s, l) => s + Number(l.on_hand ?? 0) - Number(l.committed ?? 0), 0);
+      const price = r.price == null ? null : Number(r.price);
+      return {
+        itemId: String(r.id),
+        productName: String(r.product_name ?? ""),
+        title: String(r.product_name ?? ""),
+        imageUrl: (r.image_url as string) ?? null,
+        price,
+        productType: ((r.product_type as string) || (r.category as string)) ?? null,
+        category: (r.category as string) ?? null,
+        vendor: (r.vendor as string) ?? null,
+        tags: Array.isArray(r.tags) ? (r.tags as string[]) : [],
+        variants: [{
+          title: (r.variant_title as string) ?? null,
+          price,
+          compareAt: r.compare_at_price == null ? null : Number(r.compare_at_price),
+          inventory: r.tracked === false ? null : stock,
+        }],
+      };
+    });
   } catch {
     return [];
   }
@@ -1192,7 +1219,7 @@ export async function collectionProducts(collectionId: string): Promise<Result<L
     const supabase = getServerSupabase();
     const { data: collection, error } = await supabase
       .from("collections")
-      .select("id,rule_type,rule_value,collection_products(item_id,product_name,position)")
+      .select("id,rule_type,rule_value,rules,disjunctive,collection_products(item_id,product_name,position)")
       .eq("id", collectionId)
       .maybeSingle();
     if (error) return { ok: false, error: error.message };
@@ -1211,9 +1238,7 @@ export async function collectionProducts(collectionId: string): Promise<Result<L
             .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0))
             .map((row) => byId.get(String(row.item_id)))
             .filter((c): c is Matchable => Boolean(c))
-        : catalogue.filter((c) =>
-            matchesRule(c, ruleType, (collection.rule_value as string) ?? null),
-          );
+        : catalogue.filter((c) => matchesCollection(c, asCollection(collection)));
 
     return {
       ok: true,

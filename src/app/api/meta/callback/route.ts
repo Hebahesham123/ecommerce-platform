@@ -7,13 +7,13 @@ import {
   META_SCOPES,
 } from "@/lib/meta";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { getMetaConfig, invalidateMetaConfig, publicSiteUrl } from "@/lib/meta-config";
 
 export const dynamic = "force-dynamic";
 
+/** The site's real public address (NEXT_PUBLIC_SITE_URL first): it must equal the redirect sent to Meta. */
 function publicOrigin(req: Request): string {
-  const env = process.env.META_PUBLIC_URL;
-  if (env) return env.replace(/\/$/, "");
-  return new URL(req.url).origin;
+  return publicSiteUrl() || new URL(req.url).origin;
 }
 
 export async function GET(req: Request) {
@@ -33,11 +33,13 @@ export async function GET(req: Request) {
 
   try {
     const redirectUri = `${origin}/api/meta/callback`;
-    const short = await exchangeCodeForToken(code, redirectUri);
+    const cfg = await getMetaConfig();
+    const creds = { appId: cfg.appId, appSecret: cfg.appSecret, loginConfigId: cfg.loginConfigId };
+    const short = await exchangeCodeForToken(code, redirectUri, creds);
     let token = short.access_token;
     let expires = short.expires_in;
     try {
-      const ll = await getLongLivedToken(token);
+      const ll = await getLongLivedToken(token, creds);
       token = ll.access_token;
       expires = ll.expires_in ?? expires;
     } catch {
@@ -79,6 +81,7 @@ export async function GET(req: Request) {
       })
       .eq("id", "default");
 
+    invalidateMetaConfig();
     const res = back("connected=1");
     res.cookies.delete("meta_oauth_state");
     return res;

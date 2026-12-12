@@ -6,6 +6,8 @@ import { useI18n, egp, num } from "@/lib/i18n";
 import { getOrderByNumber, setOrderExperience } from "../../actions";
 import { DELIVERY_SLOTS } from "@/lib/offers";
 import { STOREFRONT_HOME } from "@/lib/storefront";
+import { metaTrack } from "@/lib/meta-client";
+import { metaContentId } from "@/lib/meta-ids";
 
 type OrderRow = Record<string, unknown>;
 function ymd(d: Date) {
@@ -30,7 +32,10 @@ export default function OrderClient({ params }: { params: Promise<{ number: stri
   useEffect(() => {
     (async () => {
       const res = await getOrderByNumber(number);
-      if (res.ok) setOrder(res.data);
+      if (res.ok) {
+        setOrder(res.data);
+        reportPurchase(res.data);
+      }
       setLoading(false);
     })();
   }, [number]);
@@ -213,4 +218,42 @@ export default function OrderClient({ params }: { params: Promise<{ number: stri
       </div>
     </div>
   );
+}
+
+/**
+ * Meta Purchase from the browser, once per order and only on the visit right
+ * after it was placed. The event id is the order number: the same id the
+ * server sent when the order was created (lib/meta-purchase), so Meta counts
+ * one purchase, matched with the browser's signals too.
+ */
+function reportPurchase(order: Record<string, unknown> | null) {
+  try {
+    if (!order) return;
+    const n = String(order.order_number ?? "");
+    const created = new Date(String(order.created_at ?? 0)).getTime();
+    if (!n || !(Date.now() - created < 6 * 3600_000)) return;
+    const key = "bb_meta_purchase_" + n;
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, "1");
+    const lines = ((order.store_order_items as Record<string, unknown>[]) ?? []).map((i) => ({
+      id: metaContentId(i.sku as string | null, String(i.item_id || i.product_name || "")),
+      quantity: Number(i.quantity) || 1,
+      item_price: Number(i.price) || 0,
+    }));
+    metaTrack(
+      "Purchase",
+      {
+        content_type: "product",
+        content_ids: [...new Set(lines.map((l) => l.id))],
+        contents: lines,
+        num_items: lines.reduce((a, l) => a + l.quantity, 0),
+        value: Number(order.total) || 0,
+        currency: "EGP",
+        order_id: n,
+      },
+      n,
+    );
+  } catch {
+    /* tracking never breaks the page */
+  }
 }

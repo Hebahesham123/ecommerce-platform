@@ -11,6 +11,7 @@ import {
   type Item,
 } from "@/lib/app-theme";
 import { projectFiles } from "@/lib/app-project-files";
+import type { AppIdentity } from "@/lib/app-brands";
 import { BRAND_MARKS } from "@/lib/brand-marks";
 
 /**
@@ -443,7 +444,7 @@ export function canApplyLive(input: unknown): boolean {
 }
 
 // ------------------------------------------------------------------ api.ts --
-function apiFile(baseUrl: string): GeneratedFile {
+function apiFile(baseUrl: string, appId?: string | null): GeneratedFile {
   return {
     path: "api.ts",
     language: "ts",
@@ -460,6 +461,16 @@ export const API_BASE = ${q(baseUrl)};
 // The website itself, for the screens that are simply the real site shown in
 // the app: the origin is the API base with its /api/storefront tail cut off.
 export const SITE_ORIGIN = API_BASE.replace(/\\/api\\/storefront\\/?$/, "");
+
+/**
+ * Which of the shop's apps this one is.
+ *
+ * One store can publish more than one app - a second brand with its own name,
+ * logo and colours - and they all talk to the same endpoints. This is how the
+ * shop knows which theme to answer with. It is a label, not a permission:
+ * everything it selects is the app's own public branding.
+ */
+export const APP_ID = ${q(appId ?? "")};
 
 let token: string | null = null;
 export const setToken = (t: string | null) => { token = t; };
@@ -504,6 +515,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     headers: {
       "x-store-channel": "app",
       "x-app-device": encodeURIComponent(JSON.stringify(device)),
+      ...(APP_ID ? { "x-app-id": APP_ID } : {}),
       ...(init?.body ? { "content-type": "application/json" } : {}),
       ...(token ? { authorization: \`Bearer \${token}\` } : {}),
       ...(visitor ? { "x-visitor": visitor } : {}),
@@ -725,7 +737,8 @@ export function trackCart(lines: { itemId: string; name: string; imageUrl: strin
  * list rather than an error, and the section is then not drawn.
  */
 export type Recommendations = { mode: "pairs" | "fallback" | "none"; basedOn: string | null; products: Card[] };
-export const fetchRecommendations = () => api<Recommendations>("/recommendations");
+export const fetchRecommendations = (handle?: string, limit = 10) =>
+  api<Recommendations>(handle ? "/recommendations?handle=" + encodeURIComponent(handle) + "&limit=" + limit : "/recommendations");
 
 /**
  * Search the catalogue.
@@ -11175,7 +11188,7 @@ import {
 } from "react-native-gesture-handler";
 import { theme } from "../theme";
 import { screens, say } from "../screens";
-import { fetchProduct, searchProducts, track, type Card, type Product } from "../api";
+import { fetchProduct, fetchRecommendations, searchProducts, track, type Card, type Product } from "../api";
 import { money } from "./Pieces";${placed ? '\nimport { ProductSections } from "../HomeScreen";' : ""}
 
 const NL = String.fromCharCode(10);
@@ -11288,10 +11301,19 @@ export function ProductScreen({
         track("product_view", { productId: d.id, productName: d.name, imageUrl: d.image, value: d.priceMin });
         const first = d.variants.find((v) => v.available > 0) ?? d.variants[0];
         setChosen(first ? first.id : null);
-        if (d.vendor && p.showRelated) {
-          searchProducts(d.vendor, 12)
-            .then((r) => live && setRelated(r.products.filter((x) => x.id !== d.id && x.handle !== d.handle).slice(0, 10)))
-            .catch(() => {});
+        if (p.showRelated) {
+          // You may also like: the most similar products, chosen on the server;
+          // the same brand's products if that comes back empty.
+          const others = (list: Card[]) => list.filter((x) => x.id !== d.id && x.handle !== d.handle);
+          fetchRecommendations(d.handle, 10)
+            .then((r) => others(r.products))
+            .catch(() => [] as Card[])
+            .then((list) =>
+              list.length || !d.vendor
+                ? list
+                : searchProducts(d.vendor, 12).then((r) => others(r.products)).catch(() => [] as Card[]),
+            )
+            .then((list) => live && setRelated(list.slice(0, 10)));
         }
       })
       .catch((e) => live && setError(String(e.message ?? e)));
@@ -12715,14 +12737,24 @@ export default function Boot() {
   };
 }
 
-export function generateApp(theme: AppTheme, baseUrl: string): GeneratedFile[] {
+/**
+ * `app` says which of the store's apps this project is: its id goes into
+ * api.ts so every request says so, and its bundle id into app.json. Left off,
+ * the project is generated exactly as it was before there was more than one
+ * app — no id header, and a bundle id derived from the store's name.
+ */
+export function generateApp(
+  theme: AppTheme,
+  baseUrl: string,
+  app?: AppIdentity,
+): GeneratedFile[] {
   return [
     // The project first. Without these the rest is a folder of TypeScript
     // that nothing knows how to install, run or name.
-    ...projectFiles(theme, baseUrl),
+    ...projectFiles(theme, baseUrl, app),
     themeFile(theme),
     screensFile(theme),
-    apiFile(baseUrl),
+    apiFile(baseUrl, app?.id),
     bootFile(),
     homeScreenFile(),
     piecesFile(),

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { track, trackCart } from "@/lib/shopper-client";
+import { metaTrack, metaContents } from "@/lib/meta-client";
 
 export type CartItem = {
   itemId: string;
@@ -68,6 +69,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, [items, hydrated]);
 
   const add: CartCtx["add"] = (item, qty = 1) => {
+    metaTrack("AddToCart", {
+      ...metaContents([{ sku: item.sku, itemId: item.itemId, price: item.price, quantity: qty }]),
+      content_name: item.variantTitle ? item.productName + " - " + item.variantTitle : item.productName,
+    });
     track("add_to_cart", {
       productId: item.itemId,
       productName: item.productName,

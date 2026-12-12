@@ -37,6 +37,31 @@ export function isBuiltinPagePath(path: string): boolean {
 }
 
 /**
+ * Where the theme's `shopify://shop_images/<file>` pictures live.
+ *
+ * Those are the image settings of the Shopify store the theme was exported
+ * from (the Files section there). They were never copied here, so the website
+ * showed an empty card with the alt text in the corner. That store's file CDN
+ * still serves them, at the same address its product photos come from, so the
+ * pointer becomes a plain https link to it.
+ *
+ * SHOPIFY_FILES_CDN overrides the address ("" turns the mapping off); the
+ * default is this store's: cdn.shopify.com/s/files/1/0484/5489/3719/files/.
+ */
+const DEFAULT_SHOP_FILES = "https://cdn.shopify.com/s/files/1/0484/5489/3719/files/";
+
+export function shopImageUrl(raw: unknown): string | null {
+  const m = /^shopify:\/\/shop_images\/(.+)$/i.exec(String(raw ?? "").trim());
+  if (!m) return null;
+  const env = typeof process !== "undefined" ? process.env?.SHOPIFY_FILES_CDN : undefined;
+  const base = (env ?? DEFAULT_SHOP_FILES).trim();
+  if (!base) return null;
+  const name = m[1].replace(/^\/+/, "").split(/[?#]/)[0];
+  if (!name) return null;
+  return base.replace(/\/?$/, "/") + name.split("/").map(encodeURIComponent).join("/");
+}
+
+/**
  * `shopify://pages/happy-customers` → `/happy-customers`
  * `shopify://collections/summer`    → `/collections/summer`
  *

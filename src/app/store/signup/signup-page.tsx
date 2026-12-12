@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
+import { AuthButton, AuthCard, AuthHeading, FloatingInput } from "../auth-card";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useI18n } from "@/lib/i18n";
 import { say, type Copy } from "@/lib/page-copy";
@@ -92,37 +93,44 @@ function SignupForm({ copy }: { copy: Copy }) {
     router.refresh();
   }
 
-  const field =
-    "h-12 w-full rounded-xl border border-line bg-white px-3.5 text-[15px] text-ink outline-none transition placeholder:text-ink-soft focus:border-brand-500 focus:ring-1 focus:ring-brand-500";
 
   return (
-    <div className="mx-auto w-full max-w-md px-4 py-10 sm:py-14">
-      <div className="rounded-3xl border border-line bg-surface p-6 shadow-[0_1px_2px_rgba(43,27,16,0.04)] sm:p-8">
-      <h1 className="store-display text-[28px] font-bold leading-tight text-ink">
-        {say(copy, "heading", ar) || (ar ? "إنشاء حساب" : "Create an account")}
-      </h1>
-      <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-        {step === "details"
-          ? say(copy, "subtitle", ar) ||
-            (ar ? "سنرسل لك كود تحقق لتأكيد رقمك." : "We'll send you a code to confirm your number.")
-          : (ar ? `أدخلي الكود المرسل عبر ${channel === "whatsapp" ? "واتساب" : "الرسائل"} إلى ${phone}` : `Enter the code sent via ${channel === "whatsapp" ? "WhatsApp" : "SMS"} to ${phone}`)}
-      </p>
+    <AuthCard
+      ar={ar}
+      footer={
+        <>
+          {say(copy, "loginPrompt", ar) || (ar ? "لديك حساب بالفعل؟" : "Already have an account?")}{" "}
+          <Link href="/store/login" className="font-medium text-[#2b1b10] underline underline-offset-2">
+            {ar ? "تسجيل الدخول" : "Sign in"}
+          </Link>
+        </>
+      }
+    >
+      <AuthHeading
+        title={say(copy, "heading", ar) || (ar ? "إنشاء حساب" : "Create an account")}
+        subtitle={
+          step === "details"
+            ? say(copy, "subtitle", ar) ||
+              (ar ? "سنرسل لك كود تحقق لتأكيد رقمك." : "We'll send you a code to confirm your number.")
+            : ar
+              ? `أدخلي الكود المرسل عبر ${channel === "whatsapp" ? "واتساب" : "الرسائل"} إلى ${phone}`
+              : `Enter the code sent via ${channel === "whatsapp" ? "WhatsApp" : "SMS"} to ${phone}`
+        }
+      />
 
       {step === "details" ? (
-        <div className="mt-6 space-y-3">
-          <input
+        <div className="space-y-4">
+          <FloatingInput
+            label={ar ? "الاسم" : "Name"}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder={ar ? "الاسم" : "Name"}
-            className={field}
             autoComplete="name"
           />
-          <input
+          <FloatingInput
+            label={ar ? "رقم الهاتف" : "Phone number"}
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") send("whatsapp"); }}
-            placeholder={ar ? "رقم الهاتف" : "Phone number"}
-            className={field}
             dir="ltr"
             inputMode="tel"
             autoComplete="tel"
@@ -137,17 +145,13 @@ function SignupForm({ copy }: { copy: Copy }) {
             </div>
           )}
 
-          <button
-            onClick={() => send("whatsapp")}
-            disabled={busy}
-            className="btn-primary h-12 w-full justify-center text-base disabled:opacity-60"
-          >
+          <AuthButton onClick={() => send("whatsapp")} disabled={busy}>
             {busy
               ? ar
                 ? "جارٍ الإرسال…"
                 : "Sending…"
               : say(copy, "submit", ar) || (ar ? "إرسال الكود" : "Send code")}
-          </button>
+          </AuthButton>
           <button
             onClick={() => send("sms")}
             disabled={busy}
@@ -157,25 +161,21 @@ function SignupForm({ copy }: { copy: Copy }) {
           </button>
         </div>
       ) : (
-        <div className="mt-6 space-y-3">
+        <div className="space-y-4">
           <input
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
             onKeyDown={(e) => { if (e.key === "Enter" && code.length >= 4) submit(); }}
             placeholder="000000"
-            className="h-12 w-full rounded-xl border border-line bg-white text-center text-lg tracking-[0.4em] text-ink outline-none focus:border-brand-500"
+            className="h-[52px] w-full rounded-lg border border-[#d4d4d4] bg-white text-center text-lg tracking-[0.4em] text-[#1a1a1a] outline-none focus:border-[#2b1b10] focus:ring-1 focus:ring-[#2b1b10]"
             dir="ltr"
             inputMode="numeric"
             maxLength={6}
             autoFocus
           />
-          <button
-            onClick={submit}
-            disabled={busy || code.length < 4}
-            className="btn-primary h-12 w-full justify-center text-base disabled:opacity-60"
-          >
+          <AuthButton onClick={submit} disabled={busy || code.length < 4}>
             {busy ? (ar ? "جارٍ التأكيد…" : "Verifying…") : (ar ? "تأكيد وإنشاء الحساب" : "Verify & create account")}
-          </button>
+          </AuthButton>
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 text-xs text-ink-muted">
             <span>{ar ? "لم يصلك الكود؟" : "Didn't get it?"}</span>
             <button onClick={() => send("whatsapp")} disabled={busy} className="font-semibold text-emerald-700 hover:underline">
@@ -195,16 +195,8 @@ function SignupForm({ copy }: { copy: Copy }) {
         </div>
       )}
 
-      {err && <p className="mt-3 text-sm font-medium text-rose-600">{err}</p>}
-
-      <p className="mt-6 border-t border-line pt-5 text-center text-sm text-ink-muted">
-        {say(copy, "loginPrompt", ar) || (ar ? "لديك حساب بالفعل؟" : "Already have an account?")}{" "}
-        <Link href="/store/login" className="font-semibold text-brand-600 hover:underline">
-          {ar ? "تسجيل الدخول" : "Log in"}
-        </Link>
-      </p>
-      </div>
-    </div>
+      {err && <p className="mt-3 text-sm text-[#c5280c]">{err}</p>}
+    </AuthCard>
   );
 }
 

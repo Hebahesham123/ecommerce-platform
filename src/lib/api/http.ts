@@ -89,7 +89,18 @@ export async function bodyOf(req: Request): Promise<Record<string, unknown>> {
 export const str = (v: unknown, max = 500): string =>
   typeof v === "string" ? v.trim().slice(0, max) : "";
 
+/**
+ * A whole number, or `fallback` when there is none.
+ *
+ * "None" includes a query parameter that was not sent: searchParams.get()
+ * answers null, and Number(null) is 0 - so `?limit` left off used to mean a
+ * limit of 0, which the routes then raised to 1, and a list without `limit`
+ * returned one item instead of the route's default page. An empty string and
+ * anything that is not a number or a string (true, [], {}) are "none" too;
+ * an explicit "0" is still 0.
+ */
 export const int = (v: unknown, fallback = 0): number => {
+  if (typeof v === "string" ? v.trim() === "" : typeof v !== "number") return fallback;
   const n = Number(v);
   return Number.isFinite(n) ? Math.trunc(n) : fallback;
 };

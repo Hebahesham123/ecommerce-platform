@@ -95,7 +95,7 @@ export function DataTable<T>({
   return (
     <>
       {/* ---------------- desktop: a table ---------------- */}
-      <div className={`hidden overflow-hidden sm:block ${flush ? "" : "card"}`}>
+      <div className={`hidden overflow-x-auto sm:block ${flush ? "" : "card"}`}>
         <table className="w-full table-auto border-collapse text-sm">
           <thead className="border-b border-line bg-surface-page">
             <tr>

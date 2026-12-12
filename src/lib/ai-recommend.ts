@@ -1,6 +1,7 @@
 import "server-only";
 import { getCatalog, type Catalog, type ProductDrop } from "@/lib/storefront-data";
 import { aiComplete, aiEnabled } from "@/lib/ai";
+import { similarProducts } from "@/lib/similar-products";
 
 /**
  * AI related-products — AUGMENTS, never replaces, the existing rule-based
@@ -99,9 +100,9 @@ export async function aiRelatedFromCatalog(
   if (!target) return null;
   if (!(await aiEnabled())) return null;
 
-  const pool = catalog.products.filter(
-    (p) => String(p.handle) !== handle && recommendable(p),
-  );
+  // The AI chooses among the products most like this one, not among whatever
+  // happens to come first in the catalog.
+  const pool = similarProducts(catalog, target, MAX_CANDIDATES);
   if (!pool.length) return null;
 
   let order: string[] | null = null;
@@ -123,7 +124,16 @@ export async function aiRelatedFromCatalog(
       if (picked.length >= limit) break;
     }
   }
-  return picked.length ? picked : null;
+  if (!picked.length) return null;
+  // Fill a short answer from the similar list, so the row is always full.
+  for (const p of pool) {
+    if (picked.length >= limit) break;
+    if (!seen.has(String(p.handle))) {
+      picked.push(p);
+      seen.add(String(p.handle));
+    }
+  }
+  return picked;
 }
 
 /**
@@ -136,7 +146,8 @@ export async function aiRelatedProducts(handle: string, limit = 4): Promise<Prod
     const catalog = await getCatalog("/shop");
     const ai = await aiRelatedFromCatalog(catalog, handle, limit);
     if (ai && ai.length) return ai;
-    return ruleBasedRelated(catalog, handle, limit);
+    const target = catalog.productByHandle.get(handle);
+    return target ? similarProducts(catalog, target, limit) : ruleBasedRelated(catalog, handle, limit);
   } catch {
     return [];
   }

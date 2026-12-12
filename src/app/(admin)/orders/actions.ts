@@ -14,6 +14,7 @@ import { isMailerReady } from "@/lib/mailer";
 import { phoneVariants } from "@/lib/phone";
 import { normalizeChannel, type Channel } from "@/lib/channel";
 import { queuePendingEntry } from "@/lib/accounting/post-order";
+import { validateDiscount } from "@/lib/discount-engine";
 import { isEditableEntry, placedMessage, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
 import { noteChange } from "@/lib/order-note";
 import { writeAudit, currentActor } from "@/lib/audit";
@@ -44,6 +45,9 @@ export type OrderLine = {
   price: number;
   quantity: number;
   fulfilledQuantity: number;
+  /** Unit price before a line discount (0093), and what gave it. */
+  originalPrice: number | null;
+  discountLabel: string | null;
 };
 export type OrderPaymentRow = {
   id: string;
@@ -197,6 +201,8 @@ export async function getOrderDetail(orderNumber: string): Promise<ActionResult<
           price: n(li.price),
           quantity: n(li.quantity),
           fulfilledQuantity: n(li.fulfilled_quantity),
+          originalPrice: li.original_price != null && n(li.original_price) > n(li.price) ? n(li.original_price) : null,
+          discountLabel: li.original_price != null && n(li.original_price) > n(li.price) ? sn(li.discount_label) : null,
         })),
         payments: ((payments ?? []) as Row[]).map((p): OrderPaymentRow => ({
           id: s(p.id),
@@ -320,6 +326,11 @@ export async function refundPayment(
       p_actor: await currentActor(),
     });
     if (error) return { ok: false, error: mapRpcError(error.message) };
+    // Money going back: the accountant confirms it as Debit 402 sales returns /
+    // Credit the cash, bank or card account it left from.
+    // A double click replays the first refund (0070): queue it once only.
+    if (!(data as Row).repeated)
+      await queuePendingEntry({ source: "refund", method: input.method || "cash", amount: input.amount, orderNumber, note: input.note || "مردودات" });
     return { ok: true, data: { amountPaid: n((data as Row).amount_paid), balance: n((data as Row).balance), paymentStatus: s((data as Row).payment_status) } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -462,63 +473,176 @@ export async function createOrderReturn(
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
+    // Opening a return only records it. The items show on the order as
+    // "return in progress"; stock, the order's lines and the money change
+    // when it is completed (completeOrderReturn), once the goods are back.
     const created = await adminCreateReturn(orderNumber, payload);
     if (!created.ok) return { ok: false, error: created.error };
-
-    const supabase = getServerSupabase();
-    // Move stock. If a replacement went out of stock in the meantime this
-    // rejects and the request stays open rather than half-applying.
-    const { error: completeErr } = await supabase.rpc("complete_return_request", {
-      p_request: created.data.id,
-      p_restock: payload.restock !== false,
-      p_actor: await currentActor(),
-    });
-    if (completeErr) return { ok: false, error: mapRpcError(completeErr.message) };
-
-    // Refund the money that was actually collected, capped so it can never
-    // exceed what was paid (a partly-paid or COD order refunds only that much).
-    //
-    // Returns only. An exchange now rewrites the order's own lines and total
-    // (migration 0071), so the difference already shows as the balance —
-    // refunding it here as well would count it twice. Swapping down leaves
-    // the order overpaid, and the merchant refunds that deliberately with
-    // the Refund button, which is audited and cannot double-fire.
-    let refunded = 0;
-    if (created.data.kind !== "exchange" && created.data.refundAmount > 0) {
-      const { data: order } = await supabase
-        .from("store_orders")
-        .select("amount_paid,payment_method")
-        .eq("order_number", orderNumber)
-        .maybeSingle();
-      const paid = n(order?.amount_paid);
-      const refundable = Math.min(created.data.refundAmount, paid);
-      if (refundable > 0) {
-        const { error: refErr } = await supabase.rpc("order_record_payment", {
-          p_order_number: orderNumber,
-          p_kind: "refund",
-          p_amount: refundable,
-          p_method: s(order?.payment_method) || "cash",
-          p_reference: created.data.reference,
-          // Only returns reach here now, so the label is not a question.
-          p_note: `Return ${created.data.reference}`,
-        });
-        if (!refErr) refunded = refundable;
-      }
-    }
-
     return {
       ok: true,
       data: {
         reference: created.data.reference,
         kind: created.data.kind,
         returnCount: created.data.returnCount,
-        refunded,
+        refunded: 0,
         extraDue: created.data.extraAmount,
       },
     };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
+}
+
+export type ReturnCompletionPreview = {
+  reference: string;
+  kind: "return" | "exchange";
+  /** The order total now, and after the request is applied. */
+  totalBefore: number;
+  totalAfter: number;
+  discountAfter: number;
+  /** Net amount the customer has paid so far (payments − refunds). */
+  paid: number;
+  /** paid − totalAfter when positive: money to give back. */
+  refundDue: number;
+  /** totalAfter − paid when positive: money still to collect. */
+  owedAfter: number;
+  paymentMethod: string;
+};
+
+/**
+ * What completing a request will do to the order's money, worked out the same
+ * way as order_apply_return() (0090): returned units off, replacements on, the
+ * discount kept in proportion, fees and shipping unchanged.
+ */
+export async function previewReturnCompletion(requestId: string): Promise<ActionResult<ReturnCompletionPreview>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const supabase = getServerSupabase();
+    const { data: req, error } = await supabase
+      .from("return_requests")
+      .select("id,reference,kind,status,order_id,order_applied_at,return_request_items(direction,order_item_id,price,quantity)")
+      .eq("id", requestId)
+      .maybeSingle();
+    if (error) return { ok: false, error: error.message };
+    if (!req) return { ok: false, error: "request_not_found" };
+    const [{ data: order }, { data: items }] = await Promise.all([
+      supabase.from("store_orders").select("subtotal,shipping,discount_amount,total,amount_paid,payment_method").eq("id", req.order_id).maybeSingle(),
+      supabase.from("store_order_items").select("id,price,quantity").eq("order_id", req.order_id),
+    ]);
+    if (!order) return { ok: false, error: "order_not_found" };
+    const lines = new Map(((items ?? []) as Row[]).map((i) => [String(i.id), { price: n(i.price), qty: n(i.quantity) }]));
+    if (!req.order_applied_at) {
+      for (const li of (req.return_request_items ?? []) as Row[]) {
+        if (li.direction === "return" && li.order_item_id) {
+          const l = lines.get(String(li.order_item_id));
+          if (l) l.qty = Math.max(0, l.qty - Math.min(n(li.quantity), l.qty));
+        } else if (li.direction === "replacement") {
+          lines.set(`new-${lines.size}`, { price: n(li.price), qty: n(li.quantity) });
+        }
+      }
+    }
+    const subtotalAfter = [...lines.values()].reduce((a, l) => a + l.price * l.qty, 0);
+    const sub = n(order.subtotal);
+    const disc = n(order.discount_amount);
+    const discountAfter = Math.min(sub > 0 && disc > 0 ? Math.min(disc, Math.round((disc * subtotalAfter * 100) / sub) / 100) : 0, subtotalAfter);
+    const extras = Math.max(0, n(order.total) - (sub - disc + n(order.shipping)));
+    const totalAfter = req.order_applied_at ? n(order.total) : Math.max(0, subtotalAfter - discountAfter + n(order.shipping) + extras);
+    const paid = n(order.amount_paid);
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    return {
+      ok: true,
+      data: {
+        reference: s(req.reference),
+        kind: req.kind === "exchange" ? "exchange" : "return",
+        totalBefore: n(order.total),
+        totalAfter: r2(totalAfter),
+        discountAfter: r2(discountAfter),
+        paid: r2(paid),
+        refundDue: r2(Math.max(0, paid - totalAfter)),
+        owedAfter: r2(Math.max(0, totalAfter - paid)),
+        paymentMethod: s(order.payment_method) || "cash",
+      },
+    };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/**
+ * The goods are back: complete the request. Stock moves, the order's lines and
+ * total are redone (0090), and — if asked — what the customer overpaid for
+ * what she kept is recorded as a refund, which also goes to the accountant's
+ * pending entries (Debit 402 sales returns / Credit cash·bank·card).
+ */
+export async function completeOrderReturn(
+  requestId: string,
+  opts: { restock: boolean; refund: { method: string } | null; token?: string },
+): Promise<ActionResult<{ refunded: number; owed: number; total: number }>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const supabase = getServerSupabase();
+    const { data: req } = await supabase.from("return_requests").select("id,reference,order_number,kind").eq("id", requestId).maybeSingle();
+    if (!req) return { ok: false, error: "request_not_found" };
+    const { error: completeErr } = await supabase.rpc("complete_return_request", {
+      p_request: requestId,
+      p_restock: opts.restock,
+      p_actor: await currentActor(),
+    });
+    if (completeErr) return { ok: false, error: mapRpcError(completeErr.message) };
+
+    const { data: order } = await supabase
+      .from("store_orders")
+      .select("total,amount_paid")
+      .eq("order_number", req.order_number)
+      .maybeSingle();
+    const total = n(order?.total);
+    const paid = n(order?.amount_paid);
+    let refunded = 0;
+    const due = Math.round(Math.max(0, paid - total) * 100) / 100;
+    if (opts.refund && due > 0) {
+      const { data: after, error: refErr } = await supabase.rpc("order_record_payment", {
+        p_order_number: s(req.order_number),
+        p_kind: "refund",
+        p_amount: due,
+        p_method: opts.refund.method || "cash",
+        p_reference: s(req.reference),
+        p_note: `${req.kind === "exchange" ? "Exchange" : "Return"} ${s(req.reference)}`,
+        p_token: opts.token || `return-${s(req.reference)}`,
+        p_actor: await currentActor(),
+      });
+      if (refErr) return { ok: false, error: mapRpcError(refErr.message) };
+      refunded = Math.max(0, paid - n((after as Row | null)?.amount_paid ?? paid));
+      if (refunded > 0 && !(after as Row | null)?.repeated)
+        await queuePendingEntry({
+          source: "refund",
+          method: opts.refund.method || "cash",
+          amount: refunded,
+          orderNumber: s(req.order_number),
+          note: `مردودات · ${s(req.reference)}`,
+        });
+    }
+    const owed = Math.round(Math.max(0, total - (paid - refunded)) * 100) / 100;
+    return { ok: true, data: { refunded, owed, total } };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** Call off a return that has not been completed. Nothing has moved yet. */
+export async function cancelOrderReturn(requestId: string): Promise<ActionResult> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  const { data, error } = await getServerSupabase()
+    .from("return_requests")
+    .update({ status: "cancelled" })
+    .eq("id", requestId)
+    .neq("status", "completed")
+    .select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "request_closed" };
+  return { ok: true, data: undefined };
 }
 
 // ---- Order lifecycle, tags, notes, timeline ---------------------------------
@@ -656,7 +780,50 @@ export async function getOrderTimeline(orderNumber: string): Promise<ActionResul
       });
     }
 
+    // Fulfillment history comes from the audit log, which nothing deletes from.
+    // order_unfulfill DELETEs the fulfillment row, so a timeline built only from
+    // order_fulfillments lost the line the moment someone pressed Undo - and a
+    // partial fulfillment followed by the rest read as two identical "N items
+    // fulfilled" lines. The audit row records what the order became
+    // (partial / fulfilled), so each step says so and stays said.
+    const { data: audits } = await supabase
+      .from("admin_audit")
+      .select("id,action,at,meta,after_data")
+      .eq("subject", s(order.order_number) || orderNumber)
+      .in("action", ["order.fulfill", "order.unfulfill", "order.fulfillment_delivered"]);
+    const auditedFulfillments = new Set<string>();
+    for (const a of (audits ?? []) as Row[]) {
+      const meta = (a.meta as Row | null) ?? {};
+      const after = (a.after_data as Row | null) ?? {};
+      const seq = n(meta.sequence);
+      const ref = seq ? ` (#${s(order.order_number) || orderNumber}-F${seq})` : "";
+      const units = n(meta.units);
+      const items = `${units} item${units === 1 ? "" : "s"}`;
+      const action = s(a.action);
+      let message: string;
+      if (action === "order.fulfill") {
+        if (meta.fulfillment_id) auditedFulfillments.add(s(meta.fulfillment_id));
+        const status = s(after.fulfillment_status);
+        const what = status === "partial" ? "Partially fulfilled" : status === "fulfilled" ? "Fulfilled" : "Fulfillment";
+        message = `${what} · ${items}${ref}${meta.tracking ? ` · ${s(meta.tracking)}` : ""}`;
+      } else if (action === "order.unfulfill") {
+        message = `Fulfillment undone · ${items} back to unfulfilled${ref}`;
+      } else {
+        message = `Marked delivered${ref}`;
+      }
+      entries.push({
+        id: `aud-${s(a.id)}`,
+        type: action === "order.unfulfill" ? "unfulfilled" : action === "order.fulfill" ? "fulfilled" : "delivered",
+        actor: "staff",
+        message,
+        createdAt: s(a.at),
+      });
+    }
+
+    // Fulfillments from before the audit existed (0078) have no audit row;
+    // they still show, from the fulfillment itself.
     for (const f of (fulfillments ?? []) as Row[]) {
+      if (auditedFulfillments.has(s(f.id))) continue;
       const items = Array.isArray(f.order_fulfillment_items) ? (f.order_fulfillment_items as Row[]) : [];
       const qty = items.reduce((sum, i) => sum + n(i.quantity), 0);
       entries.push({
@@ -1021,6 +1188,9 @@ export type OrderEditLine = {
   productName?: string;
   price: number;
   quantity: number;
+  /** A line discount: the unit price before it, and its name. */
+  originalPrice?: number | null;
+  discountLabel?: string | null;
 };
 
 export type OrderEditResult = {
@@ -1088,6 +1258,7 @@ export async function editOrder(
     const res = (data ?? {}) as Row;
     const changes = Array.isArray(res.changes) ? (res.changes as unknown[]).map(s) : [];
     const reason = (input.reason || "").trim().slice(0, 200);
+    changes.push(...(await recordLineDiscounts(supabase, s(before.id), input.lines ?? [])));
 
     let entry: TimelineEntry | null = null;
     if (changes.length) {
@@ -1135,6 +1306,87 @@ export async function editOrder(
   }
 }
 
+/**
+ * Keep each line's discount next to it (0093): the price before and the code
+ * or rule that took it down. The price itself was already saved by order_edit;
+ * this only labels it, so a missing column (0093 not applied) costs the
+ * label, never the edit.
+ */
+async function recordLineDiscounts(
+  supabase: ReturnType<typeof getServerSupabase>,
+  orderId: string,
+  lines: OrderEditLine[],
+): Promise<string[]> {
+  const notes: string[] = [];
+  try {
+    const { data: rows } = await supabase
+      .from("store_order_items")
+      .select("id,item_id,product_name,price,original_price,discount_label")
+      .eq("order_id", orderId);
+    const current = (rows ?? []) as Row[];
+    const taken = new Set<string>();
+    for (const l of lines) {
+      const discounted = l.originalPrice != null && Number(l.originalPrice) > Number(l.price);
+      const want = {
+        original_price: discounted ? Math.round(Number(l.originalPrice) * 100) / 100 : null,
+        discount_label: discounted ? String(l.discountLabel ?? "").slice(0, 80) || null : null,
+      };
+      // An existing line by its id; a new one by its product and price.
+      const row = l.id
+        ? current.find((r) => s(r.id) === l.id)
+        : current.find((r) => !taken.has(s(r.id)) && s(r.item_id) === s(l.itemId) && Math.abs(n(r.price) - Number(l.price)) < 0.005);
+      if (!row) continue;
+      taken.add(s(row.id));
+      const same = (row.original_price == null ? null : n(row.original_price)) === want.original_price && (sn(row.discount_label) ?? null) === want.discount_label;
+      if (same) continue;
+      const { error } = await supabase.from("store_order_items").update(want).eq("id", s(row.id));
+      if (error) break;
+      notes.push(
+        want.original_price != null
+          ? `discount on ${s(row.product_name)}: ${want.discount_label ?? ""} (${want.original_price} → ${n(l.price)})`
+          : `discount removed from ${s(row.product_name)}`,
+      );
+    }
+  } catch {
+    /* labels are a nicety; the edit is saved */
+  }
+  return notes;
+}
+
+export type LineDiscountQuote = { unitPrice: number; label: string; amountEach: number };
+
+/**
+ * What a discount code takes off one line of an order, by the same rules as
+ * checkout (its products or collections, minimums, dates, usage) but counted
+ * on this line alone. The code is not redeemed: it is a price the merchant
+ * chose to give.
+ */
+export async function quoteLineDiscountCode(
+  orderNumber: string,
+  line: { itemId?: string | null; productName: string; unitPrice: number; quantity: number },
+  code: string,
+): Promise<ActionResult<LineDiscountQuote>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  const qty = Math.max(1, Math.trunc(Number(line.quantity) || 1));
+  const unit = Math.max(0, Number(line.unitPrice) || 0);
+  if (!(unit > 0)) return { ok: false, error: "no_price" };
+  const { data: order } = await getServerSupabase().from("store_orders").select("phone").eq("order_number", orderNumber).maybeSingle();
+  const verdict = await validateDiscount(code, {
+    subtotal: unit * qty,
+    items: [{ itemId: s(line.itemId), productName: line.productName, price: unit, quantity: qty }],
+    phone: order?.phone ? s(order.phone) : null,
+  });
+  if (!verdict.ok) return { ok: false, error: `discount_${verdict.reason}` };
+  const off = Math.min(unit * qty, Math.max(0, verdict.amount));
+  if (!(off > 0)) return { ok: false, error: "discount_no_matching_items" };
+  const each = Math.round((off / qty) * 100) / 100;
+  return {
+    ok: true,
+    data: { unitPrice: Math.max(0, Math.round((unit - each) * 100) / 100), label: verdict.code.toUpperCase(), amountEach: each },
+  };
+}
+
 /** Replace the order's tags. */
 export async function updateOrderTags(orderNumber: string, tags: string[]): Promise<ActionResult<{ tags: string[] }>> {
   await requireAdmin();
@@ -1150,28 +1402,13 @@ export async function updateOrderTags(orderNumber: string, tags: string[]): Prom
   }
 }
 
-/** Save the staff-facing note. */
 /**
  * Save the order's staff note, and record it on the timeline.
  *
- * Append-only. Everything already written has to still be there, character
- * for character, at the start of what is being saved — so a note can be added
- * to as often as the order needs, and never rewritten or cleared.
- *
- * It used to be written ONCE, which protected the record at the cost of the
- * thing a note is for: an order picks up a second instruction, and there was
- * nowhere to put it. Appending protects the same thing. A note is the record
- * of what was agreed with a customer, and a record that can be rewritten
- * afterwards is not much of a record — but adding to it is not rewriting it.
- *
- * Correcting a wording is still refused, deliberately: until staff sign-ins
- * exist (security plan 3.3) an edit would be anonymous, which is the same
- * reason TIMELINE_EDITING_ENABLED is off. Write the correction as a further
- * line; both readings stay visible.
- *
- * The refusal lives here rather than in the screen. A server action is a POST
- * endpoint whose id travels in the public page bundle, so a button that is
- * not drawn is not a rule.
+ * The note can be added to, reworded or cleared (the owner's call,
+ * 2026-12-06). Every save that changes it writes a timeline row with the
+ * wording before and after and who was signed in, and nothing deletes a
+ * timeline row, so an edit never loses what the note used to say.
  *
  * Returns the timeline entry it wrote so the screen can show it without
  * reloading, or null when nothing changed.
@@ -1190,8 +1427,8 @@ export async function saveAdminNote(
     const before = s(loaded.order.admin_note).trim();
 
     // One rule, shared with the screen that draws the box (see order-note.ts).
+    // Any change is allowed; what changes is the line it leaves below.
     const change = noteChange(before, after);
-    if (change === "rewrites") return { ok: false, error: "note_locked" };
 
     const { error } = await supabase
       .from("store_orders")
@@ -1200,10 +1437,13 @@ export async function saveAdminNote(
     if (error) return { ok: false, error: missing(error) ? "migration_missing" : error.message };
     if (change === "unchanged") return { ok: true, data: null };
 
-    // Only one transition is reachable now that nothing can be rewritten or
-    // cleared: text was added. The entry still carries both wordings, so the
-    // timeline shows which part of the note is the new part.
-    const message = before ? "Note added to" : "Note added";
+    // The entry carries both wordings, so the timeline keeps what the note
+    // said before this save - the only record of it once it is edited or
+    // cleared, and nothing deletes a timeline row.
+    const message =
+      change === "cleared" ? "Note removed"
+      : change === "edited" ? "Note edited"
+      : before ? "Note added to" : "Note added";
     try {
       const { data } = await supabase
         .from("order_events")
@@ -1212,7 +1452,7 @@ export async function saveAdminNote(
           actor: "staff",
           type: "note_edited",
           message,
-          meta: { note_before: before, note_after: after },
+          meta: { note_before: before, note_after: after, by: (await currentActor()) || null },
         })
         .select("id,created_at")
         .single();

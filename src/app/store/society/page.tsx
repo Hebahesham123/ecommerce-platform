@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { getMyLoyalty } from "../loyalty-actions";
 import SocietyApp from "./society-app";
 import { getLoyaltyTheme } from "@/lib/loyalty/theme-service";
@@ -53,7 +54,8 @@ export default async function SocietyPage() {
     );
   }
 
-  return <SocietyApp summary={res.data} theme={theme} />;
+  const locale = (await cookies()).get("sf_locale")?.value === "ar" ? "ar" : "en";
+  return <SocietyApp summary={res.data} theme={theme} locale={locale} />;
 }
 
 function Shell({

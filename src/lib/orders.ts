@@ -1,11 +1,12 @@
+import { metaContentId } from "@/lib/meta-ids";
 import "server-only";
 import { cookies } from "next/headers";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { slotLabel, isBirthday } from "@/lib/offers";
 import { normalizePhone, phoneVariants } from "@/lib/phone";
 import {
+  priceDiscounts,
   redeemDiscount,
-  validateDiscount,
   type DiscountLine,
 } from "@/lib/discount-engine";
 import { quoteShippingFor } from "@/lib/shipping-server";
@@ -22,6 +23,7 @@ import { sendOrderPurchase } from "@/lib/meta-purchase";
 import { sendGa4Purchase } from "@/lib/ga4";
 import type { Channel } from "@/lib/channel";
 import { repriceLines } from "@/lib/cart-pricing";
+import { expandBundleLines } from "@/lib/bundles";
 import { invalidateCatalog } from "@/lib/storefront-data";
 
 /**
@@ -260,7 +262,11 @@ export async function placeOrderCore(
         ? { ok: true, lines: payload.items }
         : await repriceLines(payload.items);
     if (!repriced.ok) return { ok: false, error: repriced.error };
-    const items = repriced.lines;
+    // A bundle becomes its components (lib/bundles), so stock, fulfillment and
+    // returns all work on the real pieces.
+    const expanded = await expandBundleLines(repriced.lines);
+    if (!expanded.ok) return { ok: false, error: expanded.error };
+    const items = expanded.lines;
 
     const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0);
 
@@ -277,20 +283,27 @@ export async function placeOrderCore(
     // to validate, no budget to draw down, no redemption to count. A draft
     // carrying a coupon CODE would still go through validateDiscount as
     // normal - that path is untouched - but phase 1 drafts use this one.
-    const verdict = opts.manual
+    //
+    // The typed code and the store's automatic discounts are priced together,
+    // combined the way Shopify combines them (see discount-engine). `verdict`
+    // is the code's own result, and only when the code is part of what applied.
+    const priced = opts.manual
       ? null
-      : await validateDiscount(payload.couponCode, {
+      : await priceDiscounts(payload.couponCode, {
           subtotal,
           items: lines,
           phone: ph,
           birthday: isBday,
         });
+    const verdict = priced?.code ? priced.codeVerdict : null;
     const discount = opts.manual
       ? Math.max(0, Math.min(Number(opts.manual.discount) || 0, subtotal))
-      : verdict?.ok
-        ? verdict.amount
-        : 0;
-    const discountCode = opts.manual ? null : verdict?.ok ? verdict.code : null;
+      : priced?.amount ?? 0;
+    const discountCode = opts.manual ? null : priced?.code ?? null;
+    // Automatic discounts have no code; their titles go on the order instead.
+    const automaticLabel = opts.manual
+      ? null
+      : (priced?.applied ?? []).filter((a) => a.automatic).map((a) => a.label).join(" + ") || null;
 
     // Delivery, from the merchant's Shipping settings rather than the zero
     // that used to sit here — every order, on the website and in the app,
@@ -316,7 +329,12 @@ export async function placeOrderCore(
       governorate: payload.governorate,
       city: payload.city,
     });
-    const shipping = delivery.cost;
+    // A free-shipping discount waives the charge, unless the rate is above its
+    // "exclude shipping rates over" amount.
+    const shipFree =
+      Boolean(priced?.freeShipping) &&
+      (priced?.freeShippingMax == null || delivery.cost <= priced.freeShippingMax);
+    const shipping = shipFree ? 0 : delivery.cost;
 
     // Which method they picked, needed before the total because paying cash
     // on delivery can carry a fee.
@@ -353,6 +371,8 @@ export async function placeOrderCore(
       );
     }
     if (discountCode && discount > 0) noteParts.push(`كوبون ${discountCode} (−${discount})`);
+    if (automaticLabel) noteParts.push(`خصم تلقائي: ${automaticLabel}`);
+    if (shipFree && delivery.cost > 0) noteParts.push(`شحن مجاني (خصم)`);
     // How they mean to pay. Anything but cash needs somebody to ring them
     // before it ships, so the order says which it is rather than leaving the
     // shop to guess from a code.
@@ -467,6 +487,9 @@ export async function placeOrderCore(
     if (discountCode && discount > 0) {
       patch.discount_code = discountCode;
       patch.discount_amount = discount;
+    } else if (automaticLabel && discount > 0) {
+      // No code to record, but the reduction is real and the books need it.
+      patch.discount_amount = discount;
     } else if (opts.manual && discount > 0) {
       // A manual reduction is stamped too, or the order's total would already
       // reflect a discount its own discount_amount said was zero - and every
@@ -556,7 +579,7 @@ export async function placeOrderCore(
       customerName: payload.customerName,
       city: payload.city,
       channel: opts.channel,
-      contentIds: [...new Set(payload.items.map((i) => i.sku || i.itemId))],
+      contentIds: [...new Set(payload.items.map((i) => metaContentId(i.sku, i.itemId)))],
       numItems: payload.items.reduce((n, i) => n + i.quantity, 0),
     });
 

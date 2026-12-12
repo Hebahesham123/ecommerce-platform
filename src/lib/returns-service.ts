@@ -14,6 +14,7 @@ import {
 } from "@/lib/returns";
 import type { ActionResult } from "@/lib/orders";
 import { normalizeChannel, type Channel } from "@/lib/channel";
+import { fillReturnImages } from "@/lib/return-images";
 
 /**
  * Returns and exchanges, with the shopper stated rather than assumed.
@@ -92,7 +93,7 @@ export async function listReturnableOrdersFor(
       // to return the same unit twice by opening a second request.
       supabase
         .from("return_request_items")
-        .select("order_item_id,quantity,direction,return_requests!inner(order_id,status)")
+        .select("order_item_id,quantity,direction,return_requests!inner(order_id,status,order_applied_at)")
         .eq("direction", "return")
         .in("return_requests.order_id", orderIds),
     ]);
@@ -103,6 +104,9 @@ export async function listReturnableOrdersFor(
       const status = String(req?.status ?? "");
       // Rejected and cancelled requests release their hold.
       if (status === "rejected" || status === "cancelled") continue;
+      // Already applied to the order (0090): those units are off its lines
+      // already, so counting them again would hide what is still returnable.
+      if (req?.order_applied_at) continue;
       const key = String(row.order_item_id ?? "");
       if (!key) continue;
       spoken.set(key, (spoken.get(key) ?? 0) + n(row.quantity));
@@ -140,6 +144,7 @@ export async function listReturnableOrdersFor(
       // An order with nothing left to send back is only noise on the page.
       .filter((o) => o.lines.some((l) => l.returnable > 0));
 
+    await fillReturnImages(supabase, out.flatMap((o) => o.lines));
     return { ok: true, data: out };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -330,7 +335,9 @@ export async function listMyRequestsFor(
       .order("created_at", { ascending: false })
       .limit(50);
     if (error) return { ok: false, error: error.message };
-    return { ok: true, data: (data ?? []).map(mapRequestRow) };
+    const requests = (data ?? []).map(mapRequestRow);
+    await fillReturnImages(supabase, requests.flatMap((r) => r.lines));
+    return { ok: true, data: requests };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -364,7 +371,7 @@ export async function returnableLinesForOrder(
         .eq("order_id", orderId),
       supabase
         .from("return_request_items")
-        .select("order_item_id,quantity,direction,return_requests!inner(order_id,status)")
+        .select("order_item_id,quantity,direction,return_requests!inner(order_id,status,order_applied_at)")
         .eq("direction", "return")
         .eq("return_requests.order_id", orderId),
     ]);
@@ -375,6 +382,9 @@ export async function returnableLinesForOrder(
       const req = row.return_requests as Row | null;
       const status = String(req?.status ?? "");
       if (status === "rejected" || status === "cancelled") continue;
+      // Already applied to the order (0090): those units are off its lines
+      // already, so counting them again would hide what is still returnable.
+      if (req?.order_applied_at) continue;
       const key = String(row.order_item_id ?? "");
       if (!key) continue;
       spoken.set(key, (spoken.get(key) ?? 0) + n(row.quantity));
@@ -395,6 +405,7 @@ export async function returnableLinesForOrder(
         returnable: Math.max(0, n(it.quantity) - already),
       };
     });
+    await fillReturnImages(supabase, lines);
     return { ok: true, data: lines };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -414,7 +425,9 @@ export async function listReturnsForOrder(
       .eq("order_number", orderNumber)
       .order("created_at", { ascending: false });
     if (error) return { ok: false, error: error.message };
-    return { ok: true, data: (data ?? []).map(mapRequestRow) };
+    const requests = (data ?? []).map(mapRequestRow);
+    await fillReturnImages(supabase, requests.flatMap((r) => r.lines));
+    return { ok: true, data: requests };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

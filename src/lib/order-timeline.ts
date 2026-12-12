@@ -29,7 +29,7 @@
  */
 export const TIMELINE_EDITING_ENABLED = false;
 
-const DERIVED = /^(placed|pay|ful)-/;
+const DERIVED = /^(placed|pay|ful|aud)-/;
 
 export function isEditableEntry(id: string): boolean {
   return id.length > 0 && !DERIVED.test(id);

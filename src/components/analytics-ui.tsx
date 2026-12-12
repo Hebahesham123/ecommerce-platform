@@ -1,5 +1,7 @@
 "use client";
 
+import { Sparkline, type SparkTone } from "./dashboard-ui";
+
 import type { ReactNode } from "react";
 import { useI18n } from "@/lib/i18n";
 
@@ -16,8 +18,10 @@ export function Delta({ value }: { value: number }) {
   const up = value >= 0;
   return (
     <span
-      className={`inline-flex items-center gap-0.5 text-[12px] font-semibold ${
-        up ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+      className={`badge px-1.5 py-0 text-[11px] ${
+        up
+          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+          : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
       }`}
     >
       {up ? "↑" : "↓"}
@@ -34,6 +38,9 @@ export function KpiCard({
   loading,
   /** Shown instead of a figure when nothing feeds this metric yet. */
   unavailable,
+  /** Day-by-day values for the small chart in the corner. */
+  spark,
+  tone = "brand",
 }: {
   label: string;
   value: ReactNode;
@@ -41,18 +48,31 @@ export function KpiCard({
   note?: string;
   loading?: boolean;
   unavailable?: string;
+  spark?: number[];
+  tone?: SparkTone;
 }) {
+  const showSpark = !loading && !unavailable && spark && spark.some((v) => v > 0);
   return (
     <div className="card p-4">
-      <div className="kpi-label truncate">{label}</div>
-      {loading ? (
-        <div className="mt-2 h-7 w-24 animate-pulse rounded bg-surface-hover" />
-      ) : unavailable ? (
-        <div className="mt-2 text-[15px] font-medium leading-tight text-ink-soft">—</div>
-      ) : (
-        <div className="kpi-value mt-2 truncate">{value}</div>
-      )}
-      <div className="mt-2 flex items-center gap-2">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="kpi-label truncate">{label}</div>
+          {loading ? (
+            <div className="mt-2 h-7 w-24 animate-pulse rounded bg-surface-hover" />
+          ) : unavailable ? (
+            <div className="mt-2 text-[15px] font-medium leading-tight text-ink-soft">—</div>
+          ) : (
+            <div className="kpi-value mt-2 truncate">{value}</div>
+          )}
+        </div>
+        {showSpark && (
+          // A phone's half-width card has no room for both: the number wins.
+          <div className="mt-1 hidden sm:block" dir="ltr">
+            <Sparkline data={spark!} tone={tone} width={88} height={40} />
+          </div>
+        )}
+      </div>
+      <div className="mt-3 flex items-center gap-2">
         {delta !== undefined && !unavailable && <Delta value={delta} />}
         {(unavailable || note) && (
           <span className="kpi-note truncate">{unavailable ?? note}</span>

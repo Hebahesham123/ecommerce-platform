@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n, num } from "@/lib/i18n";
 import {
+  describeConditions,
   emptyCollection,
-  matchesRule,
+  matchesCollection,
   ruleTypeKey,
   type Collection,
 } from "@/lib/collections";
@@ -19,6 +20,7 @@ import {
 import {
   CollectionEditor,
   groupPickerProducts,
+  matchable,
   type PickerProduct,
 } from "./collection-editor";
 import { PageHeader } from "@/components/page-header";
@@ -88,14 +90,14 @@ export default function CollectionsPage() {
   function countFor(c: Collection): number {
     if (c.ruleType === "manual")
       return c.products.filter((p) => byName.has(p.productName)).length;
-    return catalog.filter((p) => matchesRule(p, c.ruleType, c.ruleValue)).length;
+    return catalog.filter((p) => matchesCollection(matchable(p), c)).length;
   }
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     if (!needle) return collections;
     return collections.filter((c) =>
-      `${c.title} ${c.handle} ${c.ruleValue ?? ""}`.toLowerCase().includes(needle),
+      `${c.title} ${c.handle} ${c.rules.map((r) => r.condition).join(" ")}`.toLowerCase().includes(needle),
     );
   }, [collections, q]);
 
@@ -282,7 +284,7 @@ export default function CollectionsPage() {
                     </div>
                     <div className="truncate font-mono text-xs text-ink-soft">
                       /collections/{c.handle}
-                      {c.ruleValue ? ` · ${c.ruleValue}` : ""}
+                      {c.ruleType !== "manual" && c.rules.length > 0 && ` · ${describeConditions(c.rules, c.disjunctive, lang === "ar")}`}
                     </div>
                   </button>
 

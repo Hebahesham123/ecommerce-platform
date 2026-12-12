@@ -26,7 +26,8 @@ import { logout } from "../auth-actions";
  */
 
 const SIG = "✦";
-const fmtN = (n: number) => new Intl.NumberFormat("en-US").format(n);
+/** Numbers in the shopper's language (ar-EG digits in Arabic). */
+const fmtN = (n: number, ar = false) => new Intl.NumberFormat(ar ? "ar-EG" : "en-US").format(n);
 
 export type PageKey =
   | "overview" | "orders" | "returns" | "wishlist"
@@ -436,7 +437,7 @@ export default function AccountApp({
           {/* Mobile: a section page hides the nav, so give a way back to it. */}
           {section !== "overview" && (
             <Link href="/store/account" className="mb-4 inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.16em] text-[#A46C3C] lg:hidden">
-              ← {ar ? "القائمة" : "Menu"}
+              {ar ? "→ القائمة" : "← Menu"}
             </Link>
           )}
           {orderNumber && page === "orders" ? (
@@ -632,14 +633,14 @@ function SocietyCard({
                 }}
               />
               <div className="relative flex h-full items-center justify-between px-3">
-                <span className="text-[10px] font-bold text-[#3A2410]">{fmtN(p.lifetime)}</span>
+                <span className="text-[10px] font-bold text-[#3A2410]">{fmtN(p.lifetime, ar)}</span>
                 <span
                   className="text-[9px] font-semibold uppercase tracking-[0.12em]"
                   style={{ color: pct > 78 ? "#6B4A18" : "#C2A882" }}
                 >
                   {atTop
                     ? ar ? "أعلى مستوى" : "Top tier"
-                    : ar ? `من ${fmtN(target)}` : `out of ${fmtN(target)}`}
+                    : ar ? `من ${fmtN(target, ar)}` : `out of ${fmtN(target, ar)}`}
                 </span>
               </div>
             </div>
@@ -647,14 +648,14 @@ function SocietyCard({
             <div className="mt-2.5 flex items-end justify-between gap-2">
               <div className="min-w-0">
                 <div className="font-serif text-[26px] leading-none text-[#F8F0E2]">
-                  {fmtN(p.lifetime)} <span style={{ color: GOLD.bright }}>{SIG}</span>
+                  {fmtN(p.lifetime, ar)} <span style={{ color: GOLD.bright }}>{SIG}</span>
                 </div>
                 <div className="mt-1 text-[10px] text-[#A88D6C]">
                   {atTop
                     ? ar ? "توقيعات مكتسبة حتى الآن" : "Signatures earned to date"
                     : ar
-                      ? `${fmtN(p.remaining ?? 0)} للوصول إلى ${p.nextLevelName}`
-                      : `${fmtN(p.remaining ?? 0)} until ${p.nextLevelName}`}
+                      ? `${fmtN(p.remaining ?? 0, ar)} للوصول إلى ${p.nextLevelName}`
+                      : `${fmtN(p.remaining ?? 0, ar)} until ${p.nextLevelName}`}
                 </div>
               </div>
 
@@ -670,7 +671,7 @@ function SocietyCard({
                 {ar ? "الفولت" : "The Vault"}
                 {vault && (
                   <span className="ms-1.5 opacity-70">
-                    {fmtN(vault.currentProgress)}/{fmtN(vault.requiredProgress)}
+                    {fmtN(vault.currentProgress, ar)}/{fmtN(vault.requiredProgress, ar)}
                   </span>
                 )}
               </Link>
@@ -679,7 +680,7 @@ function SocietyCard({
         )}
 
         <div className="mt-3 flex border-t border-[#4A331C] pt-2.5 text-center">
-          <Stat v={loyalty ? fmtN(loyalty.user.signatureBalance) : "—"} k={ar ? "توقيع" : "Signatures"} />
+          <Stat v={loyalty ? fmtN(loyalty.user.signatureBalance, ar) : "—"} k={ar ? "توقيع" : "Signatures"} />
           <Stat v={String(orders)} k={ar ? "طلبات" : "Orders"} border />
           <Stat v={loyalty ? String(loyalty.streak.currentStreak) : "0"} k={ar ? "ستريك" : "Streak"} border />
         </div>
@@ -901,7 +902,7 @@ function SeeAll({ href, label }: { href: string; label: string }) {
       style={{ color: GOLD.bright }}
     >
       {label}
-      <span aria-hidden>›</span>
+      <span aria-hidden className="inline-block rtl:-scale-x-100">›</span>
     </Link>
   );
 }
@@ -928,8 +929,8 @@ function SocietyPanels({ ar, loyalty }: { ar: boolean; loyalty: LoyaltySummary }
         ? `${t.ratePerEgp}✦ لكل جنيه`
         : `${t.ratePerEgp}✦ per EGP`
       : ar
-        ? `${fmtN(t.signatures)} توقيع`
-        : `${fmtN(t.signatures)} signatures`;
+        ? `${fmtN(t.signatures, ar)} توقيع`
+        : `${fmtN(t.signatures, ar)} signatures`;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -1132,7 +1133,7 @@ function Overview({ account, loyalty, ar, money, go, openOrderFn, onOpenVault, p
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Tile k={ar ? "طلبات" : "Orders"} v={String(account.orders.length)} />
-        <Tile k={ar ? "التواقيع" : "Signatures"} v={loyalty ? `${fmtN(loyalty.user.signatureBalance)} ${SIG}` : "—"} />
+        <Tile k={ar ? "التواقيع" : "Signatures"} v={loyalty ? `${fmtN(loyalty.user.signatureBalance, ar)} ${SIG}` : "—"} />
         <Tile k={ar ? "المستوى" : "Level"} v={loyalty ? loyalty.progress.currentLevelName.replace("The ", "") : "—"} />
         <Tile k={ar ? "الستريك" : "Streak"} v={loyalty ? String(loyalty.streak.currentStreak) : "0"} />
       </div>
@@ -1251,7 +1252,7 @@ function OrderDetail({ orderNumber, ar, money, onBack }: { orderNumber: string; 
 
   return (
     <>
-      <button onClick={onBack} className="mb-3 text-[11px] uppercase tracking-[0.16em] text-[#A46C3C]">← {ar ? "رجوع للطلبات" : "Back to orders"}</button>
+      <button onClick={onBack} className="mb-3 text-[11px] uppercase tracking-[0.16em] text-[#A46C3C]">{ar ? "→ رجوع للطلبات" : "← Back to orders"}</button>
       {loading ? (
         <Card><div className="py-8 text-center text-sm text-[#A08972]">{ar ? "جارٍ التحميل…" : "Loading…"}</div></Card>
       ) : err || !o ? (
@@ -1450,8 +1451,8 @@ function Payment({ loyalty, ar, money }: { loyalty: LoyaltySummary | null; ar: b
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="rounded-2xl border border-[#4A3120] bg-gradient-to-br from-[#3E2716] to-[#150D07] p-6 text-[#F5E9DA]">
           <div className="text-[10px] uppercase tracking-wider text-[#C7AE93]">{ar ? "رصيد التواقيع" : "Signature balance"}</div>
-          <div className="mt-1 font-serif text-4xl text-[#C9974F]">{loyalty ? `${fmtN(loyalty.user.signatureBalance)} ${SIG}` : "—"}</div>
-          {loyalty?.progress.nextLevel && <div className="mt-2 text-xs text-[#D5BDA2]">{fmtN(loyalty.progress.remaining ?? 0)} {ar ? `للوصول إلى ${loyalty.progress.nextLevelName}` : `until ${loyalty.progress.nextLevelName}`}</div>}
+          <div className="mt-1 font-serif text-4xl text-[#C9974F]">{loyalty ? `${fmtN(loyalty.user.signatureBalance, ar)} ${SIG}` : "—"}</div>
+          {loyalty?.progress.nextLevel && <div className="mt-2 text-xs text-[#D5BDA2]">{fmtN(loyalty.progress.remaining ?? 0, ar)} {ar ? `للوصول إلى ${loyalty.progress.nextLevelName}` : `until ${loyalty.progress.nextLevelName}`}</div>}
         </div>
         <Card title={ar ? "طرق الدفع" : "Payment methods"}>
           <div className="space-y-2 text-sm text-[#7C6450]">
@@ -1515,7 +1516,7 @@ function Rewards({ loyalty, ar, onRedeem, pending }: { loyalty: LoyaltySummary; 
             <div key={r.id} className="flex items-center gap-3 rounded-xl bg-[#F3E9DC] p-3">
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium">{ar ? r.titleAr ?? r.titleEn : r.titleEn}</div>
-                <div className="text-xs text-[#7C6450]">{r.signatureCost > 0 ? `${fmtN(r.signatureCost)} ${SIG}` : ar ? "مكافأة مستوى" : "Level reward"}{r.lockedReason === "level" && r.minLevel ? ` · ${r.minLevel}+` : ""}</div>
+                <div className="text-xs text-[#7C6450]">{r.signatureCost > 0 ? `${fmtN(r.signatureCost, ar)} ${SIG}` : ar ? "مكافأة مستوى" : "Level reward"}{r.lockedReason === "level" && r.minLevel ? ` · ${r.minLevel}+` : ""}</div>
               </div>
               {r.status === "affordable" ? (
                 <button onClick={() => onRedeem(r)} disabled={pending} className="rounded-lg bg-gradient-to-br from-[#C08E5C] to-[#7A4B27] px-3 py-1.5 text-xs font-semibold text-[#FFF6EA] disabled:opacity-60">{ar ? "استبدال" : "Redeem"}</button>
@@ -1557,7 +1558,7 @@ function Levels({ loyalty, ar }: { loyalty: LoyaltySummary; ar: boolean }) {
                   {(ar ? l.taglineAr : l.taglineEn) && <div className={`text-xs ${cur ? "text-white/80" : "text-[#7C6450]"}`}>{ar ? l.taglineAr : l.taglineEn}</div>}
                 </div>
                 <div className={`text-end ${cur ? "text-white" : ""}`}>
-                  <div className="font-serif text-lg">{fmtN(l.threshold)}</div>
+                  <div className="font-serif text-lg">{fmtN(l.threshold, ar)}</div>
                   <div className="text-[9px] uppercase tracking-wide opacity-70">{reached ? (ar ? "تم" : "reached") : SIG}</div>
                 </div>
               </div>
@@ -1585,7 +1586,7 @@ function Activity({ loyalty, ar }: { loyalty: LoyaltySummary; ar: boolean }) {
                     <div className="truncate text-sm">{t.description || t.sourceType}</div>
                     <div className="text-[11px] text-[#A08972]">{new Date(t.createdAt).toLocaleDateString(ar ? "ar-EG" : "en-GB")}</div>
                   </div>
-                  <div className={`text-sm font-bold ${credit ? "text-[#5F7A55]" : "text-[#9B4B41]"}`}>{credit ? "+" : "−"}{fmtN(t.amount)} {SIG}</div>
+                  <div className={`text-sm font-bold ${credit ? "text-[#5F7A55]" : "text-[#9B4B41]"}`}>{credit ? "+" : "−"}{fmtN(t.amount, ar)} {SIG}</div>
                 </div>
               );
             })}

@@ -248,7 +248,7 @@ export default function FilesPage() {
                 onClick={() => setFilter(f.key)}
                 className={`badge gap-1.5 px-3 py-1.5 text-sm transition-colors ${
                   filter === f.key
-                    ? "bg-ink text-white"
+                    ? "bg-brand-600 text-white"
                     : "bg-surface-page text-ink-muted hover:bg-surface-hover"
                 }`}
               >

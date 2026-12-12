@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { PageHeader } from "@/components/page-header";
 import { Card, Badge } from "@/components/ui";
-import { IcMeta, IcAlert, IcSend, IcLink, IcUpload } from "@/components/icons";
+import { IcMeta, IcSend, IcLink, IcUpload } from "@/components/icons";
 import {
   getConnection,
   saveDirectSetup,
@@ -17,6 +17,7 @@ import {
   type MetaEventLog,
 } from "./actions";
 import { type Channel } from "@/lib/channel";
+import { MetaSetupPanel } from "./setup-panel";
 
 /**
  * Connecting Meta is two values pasted from Events Manager. The page is shaped
@@ -237,6 +238,9 @@ export default function MetaPage() {
           {banner.msg}
         </Card>
       )}
+
+      {/* ---- The Meta business: links, ids, token, and the full check ---- */}
+      <MetaSetupPanel ar={ar} onChanged={() => reload()} />
 
       {/* ---- Which surface am I setting up? ---- */}
       <div className="mb-4 flex rounded-xl border border-line bg-surface-page p-1">
@@ -494,42 +498,26 @@ export default function MetaPage() {
             <div className="text-sm font-medium text-ink">{t("sec_catalog")}</div>
             <p className="mt-1 text-xs leading-relaxed text-ink-soft">
               {ar
-                ? "مزامنة الكتالوج وحدها تحتاج تسجيل دخول بفيسبوك."
-                : "Catalog sync is the one piece that still needs a Facebook login."}
+                ? "الكتالوج يتحدّث تلقائياً من رابط الكتالوج كل ساعة. «مزامنة الآن» ترسل المنتجات فوراً بالكتالوج ورمز الـ System User المحفوظين في الإعداد بالأعلى."
+                : "The catalog updates itself hourly from the catalog feed link. “Sync now” pushes the products immediately, using the catalog and System User token saved in Setup above."}
             </p>
-            {!c.configured ? (
-              <div className="mt-2.5 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
-                <IcAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                {t("meta_app_missing")}
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <div className={`${inputCls} flex w-auto min-w-[180px] flex-1 items-center`} dir="ltr">
+                {c.catalogId || (ar ? "لم يُحدد كتالوج — أضيفيه في الإعداد بالأعلى" : "No catalog — add it in Setup above")}
               </div>
-            ) : !c.connected ? (
-              <a href="/api/meta/connect" className="btn-outline mt-2.5 h-9 w-fit px-3 text-sm">
-                <IcMeta className="h-4 w-4" /> {t("meta_connect")}
-              </a>
-            ) : (
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                <select
-                  value={c.catalogId ?? ""}
-                  onChange={(e) =>
-                    updateSelection({ catalogId: e.target.value }).then(() => reload())
-                  }
-                  className={`${inputCls} w-auto min-w-[180px] flex-1`}
-                >
-                  <option value="">—</option>
-                  {(c.available.catalogs ?? []).map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={onSync}
-                  disabled={!c.catalogId || syncing}
-                  className="btn-outline h-11 shrink-0 px-3 text-sm disabled:opacity-60"
-                >
-                  <IcUpload className="h-4 w-4" /> {syncing ? t("syncing") : t("sync_catalog")}
-                </button>
-              </div>
+              <button
+                onClick={onSync}
+                disabled={!c.catalogId || syncing}
+                className="btn-outline h-11 shrink-0 px-3 text-sm disabled:opacity-60"
+              >
+                <IcUpload className="h-4 w-4" /> {syncing ? t("syncing") : t("sync_catalog")}
+              </button>
+            </div>
+            {c.lastSyncAt && (
+              <p className="mt-1.5 text-[11px] text-ink-soft">
+                {ar ? "آخر مزامنة: " : "Last sync: "}
+                {new Date(c.lastSyncAt).toLocaleString(ar ? "ar-EG" : "en-GB")} · {c.lastSyncCount}
+              </p>
             )}
           </div>
 

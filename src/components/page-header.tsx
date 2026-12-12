@@ -1,7 +1,57 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { useI18n } from "@/lib/i18n";
+import { navLabelKey } from "./sidebar";
+
+/**
+ * Where you are, from the URL: BeautyBar › Orders › #1042.
+ * An id-looking segment (a number or a uuid) becomes "#…" rather than a
+ * meaningless word, and the last crumb is the page itself, not a link.
+ */
+function crumbsFor(pathname: string): { label: string; href: string }[] {
+  const parts = pathname.split("/").filter(Boolean);
+  return parts.map((seg, i) => {
+    const href = "/" + parts.slice(0, i + 1).join("/");
+    const isId = /^\d+$/.test(seg) || /^[0-9a-f-]{16,}$/i.test(seg);
+    const label = isId
+      ? "#" + (seg.length > 10 ? seg.slice(0, 8) : seg)
+      : decodeURIComponent(seg).replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
+    return { label, href };
+  });
+}
+
+export function Breadcrumb() {
+  const { t } = useI18n();
+  const pathname = usePathname() || "/";
+  // Pages the menu knows take the menu's name, in the reader's language.
+  const crumbs = crumbsFor(pathname).map((c) => {
+    const key = navLabelKey(c.href);
+    return key ? { ...c, label: t(key) } : c;
+  });
+  if (crumbs.length === 0) return null;
+  return (
+    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px]">
+      <Link href="/dashboard" className="text-brand-600 hover:underline">
+        {t("brand")}
+      </Link>
+      {crumbs.map((c, i) => (
+        <span key={c.href} className="flex items-center gap-1.5">
+          <span aria-hidden className="text-ink-soft rtl:-scale-x-100">›</span>
+          {i === crumbs.length - 1 ? (
+            <span className="text-ink-soft">{c.label}</span>
+          ) : (
+            <Link href={c.href} className="text-brand-600 hover:underline">
+              {c.label}
+            </Link>
+          )}
+        </span>
+      ))}
+    </nav>
+  );
+}
 
 /**
  * The top of every page: what this page is, and what you can do on it.
@@ -35,19 +85,24 @@ export function PageHeader({
 }) {
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-ink md:text-2xl">{title}</h1>
-          {subtitle && <p className="mt-0.5 text-sm text-ink-muted">{subtitle}</p>}
+      <div className="mb-6">
+        <div className="mb-2 hidden sm:block">
+          <Breadcrumb />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {actions}
-          {primary && (
-            // The phone gets this same action in the bottom bar instead.
-            <span className="hidden sm:inline-flex">
-              <PrimaryButton {...primary} />
-            </span>
-          )}
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight text-ink md:text-2xl">{title}</h1>
+            {subtitle && <p className="mt-1 text-sm text-ink-muted">{subtitle}</p>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {actions}
+            {primary && (
+              // The phone gets this same action in the bottom bar instead.
+              <span className="hidden sm:inline-flex">
+                <PrimaryButton {...primary} />
+              </span>
+            )}
+          </div>
         </div>
       </div>
 

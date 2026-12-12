@@ -1,5 +1,6 @@
 "use client";
 
+import { Breadcrumb } from "@/components/page-header";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n, egp, num } from "@/lib/i18n";
@@ -18,6 +19,11 @@ import {
   getOrderConversion,
   getMailerStatus,
   createOrderReturn,
+  quoteLineDiscountCode,
+  completeOrderReturn,
+  cancelOrderReturn,
+  previewReturnCompletion,
+  type ReturnCompletionPreview,
   editOrder,
   updateOrderCustomer,
   addOrderComment,
@@ -47,7 +53,6 @@ import { getShipmentForOrder, assignOrderToCourier, confirmCourierReport, listCo
 import { SHIPMENT_STATUS, COLLECTION_METHODS, collectionMethodLabel, type Shipment, type Courier } from "@/lib/courier";
 import type { Lang } from "@/lib/i18n";
 import { channelLabel } from "@/lib/channel";
-import { appendNote } from "@/lib/order-note";
 import { remainingOf, remainingTotal, fulfillmentName, courierSpeaksFor, canMarkDelivered } from "@/lib/fulfillment";
 import { discountTypeLabel, type DiscountType } from "@/lib/discount";
 import { Modal, Field, fieldClass } from "@/components/modal";
@@ -60,6 +65,7 @@ import {
   StatusPill,
   type StatusMeta,
   PaymentModal,
+  PAY_METHODS,
   FulfillModal,
   TimelineRow,
 } from "./order-ui";
@@ -77,6 +83,8 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
   const ar = lang === "ar";
   const [d, setD] = useState<OrderDetail | null>(null);
   const [returns, setReturns] = useState<ReturnRequest[]>([]);
+  /** The return / exchange being completed (its dialog is open). */
+  const [completing, setCompleting] = useState<ReturnRequest | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [conv, setConv] = useState<OrderConversion | null>(null);
   const [shipment, setShipment] = useState<Shipment | null>(null);
@@ -135,16 +143,19 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
     : d?.fulfillmentHold === "on_hold" ? (ar ? "معلّق" : "On hold") : null;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-5" dir={ar ? "rtl" : "ltr"}>
+    <div className="mx-auto max-w-6xl" dir={ar ? "rtl" : "ltr"}>
       {/* Header */}
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Link href={basePath} className="inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink">
+          <div className="no-print hidden sm:block">
+            <Breadcrumb />
+          </div>
+          <Link href={basePath} className="inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink sm:hidden">
             <IcChevron className={`h-4 w-4 ${ar ? "rotate-0" : "rotate-180"}`} />
             {t("nav_orders")}
           </Link>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold text-ink">#{orderNumber}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-ink md:text-2xl">#{orderNumber}</h1>
             <StatusPill label={ar ? pm.ar : pm.en} tone={pm.tone} hollow={pm.hollow} />
             <StatusPill label={ar ? fm.ar : fm.en} tone={fm.tone} hollow={fm.hollow} />
             {holdLabel && <StatusPill label={holdLabel} tone="warning" />}
@@ -219,6 +230,20 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             what was taken off the order — which is how the shop reads an order
             out loud over the phone.
           */}
+          {/* Returns & exchanges: in progress first, with the items' pictures. */}
+          {returns.length > 0 && (
+            <ReturnsCard
+              returns={returns}
+              ar={ar}
+              lang={lang}
+              onComplete={(r) => setCompleting(r)}
+              onCancel={async (r) => {
+                if (!window.confirm(ar ? `إلغاء ${r.reference}؟ لم يتغير شيء بعد في المخزون أو المبلغ.` : `Cancel ${r.reference}? Nothing has moved in stock or money yet.`)) return;
+                await run(() => cancelOrderReturn(r.id), ar ? `أُلغي ${r.reference}` : `${r.reference} cancelled`);
+              }}
+            />
+          )}
+
           <FulfillmentCards
             d={d}
             loading={loading}
@@ -449,43 +474,6 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             </div>
           )}
 
-          {/* Returns & exchanges — internal workflow. */}
-          {returns.length > 0 && (
-            <div className="rounded-2xl border border-line bg-surface">
-              <div className="flex items-center gap-2 border-b border-line px-4 py-3 text-sm font-semibold text-ink">
-                <IcRedo className="h-4 w-4 text-ink-soft" /> {ar ? "المرتجعات والاستبدالات" : "Returns & exchanges"}
-              </div>
-              <ul className="divide-y divide-line">
-                {returns.map((r) => (
-                  <li key={r.id} className="px-4 py-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-ink" dir="ltr">{r.reference}</span>
-                        <span className="text-xs text-ink-muted">{kindLabel[r.kind][ar ? "ar" : "en"]}</span>
-                        <StatusPill label={statusLabel[r.status][ar ? "ar" : "en"]} tone={r.status === "completed" ? "success" : r.status === "rejected" || r.status === "cancelled" ? "critical" : "warning"} />
-                      </div>
-                      <div className="text-xs text-ink-muted">
-                        {r.refundAmount > 0 && <span className="text-rose-600">{ar ? "استرجاع" : "Refund"} {egp(r.refundAmount, lang)}</span>}
-                        {r.extraAmount > 0 && <span className="text-emerald-700">{ar ? "مستحق" : "Due"} {egp(r.extraAmount, lang)}</span>}
-                      </div>
-                    </div>
-                    <div className="mt-1.5 space-y-0.5">
-                      {r.lines.map((li) => (
-                        <div key={li.id} className="flex items-center justify-between text-xs text-ink-soft">
-                          <span>
-                            <span className={li.direction === "replacement" ? "text-emerald-700" : "text-rose-600"}>{li.direction === "replacement" ? (ar ? "بديل" : "New") : (ar ? "مرتجع" : "Back")}</span>{" "}
-                            {li.productName}{li.variantTitle ? ` · ${li.variantTitle}` : ""}
-                          </span>
-                          <span>× {num(li.quantity, lang)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
           {/* Timeline — staff comments: never printed. */}
           <div className="no-print">
             <TimelineCard
@@ -641,6 +629,26 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
           }}
         />
       )}
+      {completing && (
+        <CompleteReturnModal
+          request={completing}
+          ar={ar}
+          lang={lang}
+          onClose={() => setCompleting(null)}
+          onDone={async (res) => {
+            const ref = completing.reference;
+            setCompleting(null);
+            const parts = [
+              `${ref} ${ar ? "اكتمل" : "completed"}`,
+              res.refunded > 0 ? `${ar ? "استرجاع" : "refunded"} ${egp(res.refunded, lang)}` : null,
+              res.owed > 0 ? `${ar ? "مستحق على العميل" : "customer owes"} ${egp(res.owed, lang)}` : null,
+              `${ar ? "إجمالي الطلب" : "order total"} ${egp(res.total, lang)}`,
+            ].filter(Boolean);
+            flashOk(parts.join(" · "));
+            await load();
+          }}
+        />
+      )}
       {modal === "return" && d && (
         <ReturnModal
           orderNumber={orderNumber}
@@ -650,13 +658,11 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
           onDone={async (summary) => {
             setModal(null);
             const kindWord = summary.kind === "exchange" ? (ar ? "استبدال" : "Exchange") : (ar ? "إرجاع" : "Return");
-            const parts = [
-              `${kindWord} ${summary.reference}`,
-              summary.refunded > 0 ? `${ar ? "استرجاع" : "refunded"} ${egp(summary.refunded, lang)}` : null,
-              summary.extraDue > 0 ? `${ar ? "مستحق" : "due"} ${egp(summary.extraDue, lang)}` : null,
-              `${ar ? "أُعيد للمخزون" : "restocked"} ${num(summary.returnCount, lang)}`,
-            ].filter(Boolean);
-            flashOk(parts.join(" · "));
+            flashOk(
+              ar
+                ? `${kindWord} ${summary.reference} قيد التنفيذ · أكمليه عند وصول القطع`
+                : `${kindWord} ${summary.reference} in progress · complete it when the items are back`,
+            );
             await load();
           }}
         />
@@ -883,6 +889,8 @@ function FulfillmentCards({
                 sku={li.sku}
                 imageUrl={li.imageUrl}
                 price={li.price}
+                originalPrice={li.originalPrice}
+                discountLabel={li.discountLabel}
                 quantity={remainingOf(li)}
                 lang={lang}
                 ar={ar}
@@ -1024,6 +1032,8 @@ function FulfillmentCard({
               sku={line?.sku ?? null}
               imageUrl={line?.imageUrl ?? null}
               price={line?.price ?? 0}
+              originalPrice={line?.originalPrice ?? null}
+              discountLabel={line?.discountLabel ?? null}
               quantity={fi.quantity}
               lang={lang}
               ar={ar}
@@ -1094,8 +1104,10 @@ function FulfillmentCard({
 
 /** One product row, shared by all three kinds of card. */
 function LineRow({
-  name, variantTitle, sku, imageUrl, price, quantity, lang, ar, struck, footnote, hidePrice,
+  name, variantTitle, sku, imageUrl, price, quantity, lang, ar, struck, footnote, hidePrice, originalPrice, discountLabel,
 }: {
+  originalPrice?: number | null;
+  discountLabel?: string | null;
   name: string;
   variantTitle: string | null;
   sku: string | null;
@@ -1129,7 +1141,13 @@ function LineRow({
           <div className="text-ink-muted">×{num(quantity, lang)}</div>
         ) : (
           <>
-            <div className="text-ink-muted">{egp(price, lang)} × {num(quantity, lang)}</div>
+            <div className="text-ink-muted">
+              {originalPrice != null && originalPrice > price && <span className="me-1 text-xs text-ink-soft line-through">{egp(originalPrice, lang)}</span>}
+              {egp(price, lang)} × {num(quantity, lang)}
+            </div>
+            {originalPrice != null && originalPrice > price && discountLabel && (
+              <div className="text-[11px] font-medium text-emerald-700" dir="auto">{discountLabel}</div>
+            )}
             <div className="font-semibold text-ink">{egp(price * quantity, lang)}</div>
           </>
         )}
@@ -1146,26 +1164,32 @@ function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
   /** Hand the saved text back so the page stops showing the old note. */
   onSaved: (note: string) => void;
 }) {
-  const [addition, setAddition] = useState("");
+  const [text, setText] = useState("");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const existing = initial.trim();
-  // Append-only, so a new line goes under what is there, never over it. The
-  // same function the action checks against, so the box cannot build a value
-  // the server would then refuse.
-  const next = appendNote(existing, addition);
+  // The whole note is in the box, so it can be reworded or cleared. The
+  // wording before the save is kept on the timeline by the action.
+  const next = text.trim();
+
+  function open() {
+    setText(existing);
+    setErr(null);
+    setEditing(true);
+  }
 
   function cancel() {
-    setAddition("");
+    setText("");
     setErr(null);
     setEditing(false);
   }
 
   async function save() {
-    if (!addition.trim() || busy) return;
+    if (busy) return;
+    if (next === existing) { cancel(); return; }
     setErr(null);
     setBusy(true);
     const res = await saveAdminNote(orderNumber, next);
@@ -1174,10 +1198,9 @@ function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
     // The save records the change on the timeline; show it straight away
     // rather than making the merchant reload to see what they just did.
     if (res.data) onLogged(res.data);
-    // And tell the page, or `initial` keeps the stale text and the next
-    // addition is appended to a note that is one line out of date.
+    // And tell the page, or `initial` keeps the stale text.
     onSaved(next);
-    setAddition("");
+    setText("");
     setEditing(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
@@ -1189,41 +1212,39 @@ function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
         <span className="text-sm font-semibold text-ink">{ar ? "ملاحظة" : "Note"}</span>
         {!editing && (
           <button
-            onClick={() => setEditing(true)}
-            title={existing ? (ar ? "إضافة سطر" : "Add to the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
-            aria-label={existing ? (ar ? "إضافة سطر" : "Add to the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
+            onClick={open}
+            title={existing ? (ar ? "تعديل الملاحظة" : "Edit the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
+            aria-label={existing ? (ar ? "تعديل الملاحظة" : "Edit the note") : (ar ? "إضافة ملاحظة" : "Add a note")}
             className="text-ink-soft hover:text-ink"
           >
-            {existing ? <IcPlus className="h-4 w-4" /> : <IcEdit className="h-4 w-4" />}
+            <IcEdit className="h-4 w-4" />
           </button>
         )}
       </div>
 
-      <p className="whitespace-pre-wrap text-sm text-ink-muted" dir="auto">
-        {existing || (ar ? "لا توجد ملاحظة بعد." : "No note yet.")}
-        {saved && <span className="ms-2 text-emerald-600">✓</span>}
-      </p>
+      {!editing && (
+        <p className="whitespace-pre-wrap text-sm text-ink-muted" dir="auto">
+          {existing || (ar ? "لا توجد ملاحظة بعد." : "No note yet.")}
+          {saved && <span className="ms-2 text-emerald-600">✓</span>}
+        </p>
+      )}
 
       {editing && (
-        <div className="mt-2">
+        <div>
           <textarea
-            value={addition}
-            onChange={(e) => setAddition(e.target.value)}
-            rows={3}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={4}
             autoFocus
             dir="auto"
-            placeholder={
-              existing
-                ? ar ? "أضيفي سطراً جديداً…" : "Add another line…"
-                : ar ? "اكتبي ملاحظة…" : "Write a note…"
-            }
+            placeholder={ar ? "اكتبي ملاحظة…" : "Write a note…"}
             className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600"
           />
           {existing && (
             <p className="mt-1 text-xs text-ink-soft">
               {ar
-                ? "يُضاف تحت ما سبق. ما كُتب من قبل لا يُعدَّل ولا يُحذف."
-                : "Added under what is already there. Nothing already written is changed or removed."}
+                ? "النص السابق يبقى محفوظاً في سجل الطلب."
+                : "The previous wording stays in the order's history."}
             </p>
           )}
           {err && <p className="mt-1 text-xs text-rose-600">{err}</p>}
@@ -1233,7 +1254,7 @@ function NotesCard({ orderNumber, ar, initial, onLogged, onSaved }: {
             </button>
             <button
               onClick={save}
-              disabled={busy || !addition.trim()}
+              disabled={busy}
               className="btn-primary h-8 px-3 text-xs disabled:opacity-50"
             >
               {busy ? "…" : ar ? "حفظ" : "Save"}
@@ -1505,6 +1526,9 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
     price: number;
     quantity: number;
     fulfilled: number;
+    /** A line discount: the unit price before it, and its name. */
+    originalPrice: number | null;
+    discountLabel: string | null;
   };
 
   const [lines, setLines] = useState<Draft[]>(() =>
@@ -1516,8 +1540,16 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
       price: li.price,
       quantity: li.quantity,
       fulfilled: li.fulfilledQuantity,
+      originalPrice: li.originalPrice,
+      discountLabel: li.discountLabel,
     })),
   );
+  // The line whose discount box is open, and what is typed in it.
+  const [discFor, setDiscFor] = useState<string | null>(null);
+  const [discKind, setDiscKind] = useState<"code" | "percentage" | "fixed">("code");
+  const [discValue, setDiscValue] = useState("");
+  const [discErr, setDiscErr] = useState<string | null>(null);
+  const [discBusy, setDiscBusy] = useState(false);
   // The order stores the EGP it was given (order_edit takes a number), so an
   // existing order opens as the amount it already carries. The percentage is
   // a way of arriving at that number while the lines are still moving - pick
@@ -1585,10 +1617,47 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
           price: it.price ?? 0,
           quantity: 1,
           fulfilled: 0,
+          originalPrice: null,
+          discountLabel: null,
         },
       ];
     });
     setSearch("");
+  }
+
+  function openDiscount(key: string) {
+    setDiscFor((cur) => (cur === key ? null : key));
+    setDiscKind("code");
+    setDiscValue("");
+    setDiscErr(null);
+  }
+  function removeDiscount(l: Draft) {
+    patch(l.key, { price: l.originalPrice ?? l.price, originalPrice: null, discountLabel: null });
+  }
+  async function applyDiscount(l: Draft) {
+    const base = l.originalPrice ?? l.price;
+    const qty = Math.max(1, l.quantity);
+    const v = discValue.trim();
+    if (!v) return;
+    setDiscErr(null);
+    if (discKind === "code") {
+      setDiscBusy(true);
+      const r = await quoteLineDiscountCode(orderNumber, { itemId: l.itemId ?? null, productName: l.name, unitPrice: base, quantity: qty }, v);
+      setDiscBusy(false);
+      if (!r.ok) return setDiscErr(orderErrorText(r.error, ar));
+      patch(l.key, { price: r.data.unitPrice, originalPrice: base, discountLabel: r.data.label });
+    } else {
+      const amount = Number(v);
+      if (!(amount > 0) || (discKind === "percentage" && amount > 100)) return setDiscErr(ar ? "قيمة غير صحيحة" : "Not a valid value");
+      const unit = discKind === "percentage" ? base * (1 - amount / 100) : base - amount;
+      patch(l.key, {
+        price: Math.max(0, Math.round(unit * 100) / 100),
+        originalPrice: base,
+        discountLabel: discKind === "percentage" ? `${amount}%` : ar ? `−${amount} ج.م للقطعة` : `−${amount} EGP each`,
+      });
+    }
+    setDiscFor(null);
+    setDiscValue("");
   }
 
   async function submit() {
@@ -1597,7 +1666,15 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
     const res = await editOrder(orderNumber, {
       lines: lines
         .filter((l) => l.id || l.quantity > 0)
-        .map((l) => ({ id: l.id, itemId: l.itemId, productName: l.name, price: l.price, quantity: l.quantity })),
+        .map((l) => ({
+          id: l.id,
+          itemId: l.itemId,
+          productName: l.name,
+          price: l.price,
+          quantity: l.quantity,
+          originalPrice: l.originalPrice != null && l.originalPrice > l.price ? l.originalPrice : null,
+          discountLabel: l.originalPrice != null && l.originalPrice > l.price ? l.discountLabel : null,
+        })),
       discount: capped,
       reason,
     });
@@ -1634,7 +1711,8 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
       <div className="space-y-3 px-4 py-3">
         <div className="space-y-2">
           {lines.map((l) => (
-            <div key={l.key} className="flex items-center gap-2 rounded-xl border border-line px-2 py-2">
+            <div key={l.key} className="rounded-xl border border-line px-2 py-2">
+            <div className="flex items-center gap-2">
               <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-page">
                 {l.imageUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -1643,12 +1721,27 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
               </div>
               <div className="min-w-0 flex-1">
                 <div className="line-clamp-1 text-sm text-ink">{l.name}</div>
+                {l.originalPrice != null && l.originalPrice > l.price && (
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="text-ink-soft line-through">{egp(l.originalPrice, lang)}</span>
+                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700" dir="auto">{l.discountLabel}</span>
+                    <button onClick={() => removeDiscount(l)} className="text-ink-soft hover:text-rose-600" aria-label={ar ? "إزالة الخصم" : "Remove discount"}>
+                      <IcX className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
                 {l.fulfilled > 0 && (
                   <div className="text-[11px] text-amber-600">
                     {ar ? `شُحن ${num(l.fulfilled, lang)}` : `${l.fulfilled} already shipped`}
                   </div>
                 )}
               </div>
+              <button
+                onClick={() => openDiscount(l.key)}
+                className={`h-8 shrink-0 rounded-lg border px-2 text-xs ${discFor === l.key ? "border-brand-600 text-brand-700" : "border-line text-ink-muted hover:text-ink"}`}
+              >
+                {ar ? "خصم" : "Discount"}
+              </button>
               <label className="shrink-0">
                 <span className="sr-only">{ar ? "السعر" : "Price"}</span>
                 <input
@@ -1680,6 +1773,37 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
               >
                 <IcTrash className="h-4 w-4" />
               </button>
+            </div>
+            {discFor === l.key && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-surface-page p-2">
+                <select
+                  value={discKind}
+                  onChange={(e) => { setDiscKind(e.target.value as "code" | "percentage" | "fixed"); setDiscErr(null); }}
+                  className="h-8 rounded-lg border border-line bg-surface px-2 text-xs"
+                >
+                  <option value="code">{ar ? "كود خصم" : "Discount code"}</option>
+                  <option value="percentage">{ar ? "نسبة %" : "Percentage %"}</option>
+                  <option value="fixed">{ar ? "مبلغ من كل قطعة" : "Amount off each"}</option>
+                </select>
+                <input
+                  value={discValue}
+                  onChange={(e) => setDiscValue(discKind === "code" ? e.target.value.toUpperCase() : e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") applyDiscount(l); }}
+                  placeholder={discKind === "code" ? "SUMMER10" : discKind === "percentage" ? "10" : "500"}
+                  type={discKind === "code" ? "text" : "number"}
+                  className="h-8 w-32 rounded-lg border border-line bg-surface px-2 text-sm outline-none focus:border-brand-600"
+                  dir="ltr"
+                  autoFocus
+                />
+                <button onClick={() => applyDiscount(l)} disabled={discBusy || !discValue.trim()} className="btn-primary h-8 px-3 text-xs disabled:opacity-50">
+                  {discBusy ? "…" : ar ? "تطبيق" : "Apply"}
+                </button>
+                <span className="text-[11px] text-ink-soft">
+                  {ar ? `على ${egp(l.originalPrice ?? l.price, lang)} للقطعة` : `on ${egp(l.originalPrice ?? l.price, lang)} each`}
+                </span>
+                {discErr && <span className="w-full text-xs text-rose-600">{discErr}</span>}
+              </div>
+            )}
             </div>
           ))}
         </div>
@@ -2060,9 +2184,8 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
   orderNumber: string; ar: boolean; lang: "ar" | "en"; onClose: () => void; onDone: (summary: OrderReturnSummary) => void;
 }) {
   const [kind, setKind] = useState<"return" | "exchange">("return");
-  // Defaults to true: that is what completing a return always did, so an
-  // unchanged form behaves exactly as before.
-  const [backToStock, setBackToStock] = useState(true);
+  // Restocking is chosen when the request is completed (CompleteReturnModal).
+  const backToStock = true;
   const [lines, setLines] = useState<ReturnableLine[]>([]);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [reason, setReason] = useState("");
@@ -2078,8 +2201,13 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
   useEffect(() => {
     (async () => {
       const res = await getReturnableLines(orderNumber);
-      if (res.ok) setLines(res.data.filter((l) => l.returnable > 0));
-      else setErr(res.error);
+      if (res.ok) {
+        const open = res.data.filter((l) => l.returnable > 0);
+        setLines(open);
+        // Each line starts at how many of it this order has to give back;
+        // lower it, or set it to 0, for what is not coming back.
+        setQty(Object.fromEntries(open.map((l) => [l.orderItemId, l.returnable])));
+      } else setErr(res.error);
       setLoading(false);
     })();
   }, [orderNumber]);
@@ -2099,8 +2227,6 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
   const returnedValue = lines.reduce((s, l) => s + (qty[l.orderItemId] ?? 0) * l.price, 0);
   const replacementValue = repl.reduce((s, r) => s + r.qty * (r.item.price ?? 0), 0);
   const diff = replacementValue - returnedValue;
-  const refundPreview = kind === "return" ? returnedValue : diff < 0 ? -diff : 0;
-  const extraPreview = kind === "exchange" && diff > 0 ? diff : 0;
   const chosenCount = lines.reduce((s, l) => s + (qty[l.orderItemId] ?? 0), 0);
 
   function addRepl(it: InventoryItem) {
@@ -2159,7 +2285,21 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
                       <div className="line-clamp-1 text-sm text-ink">{l.productName}</div>
                       <div className="text-xs text-ink-soft">{egp(l.price, lang)} · {ar ? `متاح ${num(l.returnable, lang)}` : `${l.returnable} returnable`}</div>
                     </div>
-                    <input type="number" min={0} max={l.returnable} value={qty[l.orderItemId] ?? 0} onChange={(e) => setQty((q) => ({ ...q, [l.orderItemId]: Math.max(0, Math.min(Number(e.target.value) || 0, l.returnable)) }))} className="w-16 rounded-lg border border-line bg-surface px-2 py-1.5 text-center text-sm" />
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex items-center rounded-lg border border-line bg-surface">
+                        <button type="button" onClick={() => setQty((q) => ({ ...q, [l.orderItemId]: Math.max(0, (q[l.orderItemId] ?? 0) - 1) }))} disabled={(qty[l.orderItemId] ?? 0) <= 0} className="h-8 w-8 text-ink-muted disabled:opacity-30" aria-label="−">−</button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={l.returnable}
+                          value={qty[l.orderItemId] ?? 0}
+                          onChange={(e) => setQty((q) => ({ ...q, [l.orderItemId]: Math.max(0, Math.min(Math.floor(Number(e.target.value)) || 0, l.returnable)) }))}
+                          className="w-10 bg-transparent py-1.5 text-center text-sm outline-none"
+                        />
+                        <button type="button" onClick={() => setQty((q) => ({ ...q, [l.orderItemId]: Math.min(l.returnable, (q[l.orderItemId] ?? 0) + 1) }))} disabled={(qty[l.orderItemId] ?? 0) >= l.returnable} className="h-8 w-8 text-ink-muted disabled:opacity-30" aria-label="+">+</button>
+                      </div>
+                      <span className="text-xs text-ink-soft">/ {num(l.returnable, lang)}</span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2208,41 +2348,241 @@ function ReturnModal({ orderNumber, ar, lang, onClose, onDone }: {
             <label className="block"><span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "ملاحظة" : "Note"}</span><input value={note} onChange={(e) => setNote(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-brand-600" /></label>
           </div>
 
-          {/* Only about the goods coming back. Replacements are deducted
-              either way — they are leaving whatever state these are in. */}
-          <label className="flex items-start gap-2 text-sm text-ink">
-            <input
-              type="checkbox"
-              checked={backToStock}
-              onChange={(e) => setBackToStock(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-line accent-brand-600"
-            />
-            <span>
-              {ar ? "إعادة المرتجع للمخزون" : "Put the returned items back into stock"}
-              <span className="block text-xs text-ink-soft">
-                {ar
-                  ? "ألغي التحديد إذا كانت القطع مفتوحة أو تالفة ولا تصلح للبيع."
-                  : "Uncheck if they came back opened or damaged and can't be sold."}
-              </span>
-            </span>
-          </label>
-
           <div className="space-y-1.5 rounded-xl bg-surface-page px-3 py-2.5 text-sm">
             <SummaryRow label={ar ? "قيمة المُرتجع" : "Returned value"} value={egp(returnedValue, lang)} muted />
             {kind === "exchange" && <SummaryRow label={ar ? "قيمة البديل" : "Replacement value"} value={egp(replacementValue, lang)} muted />}
-            {refundPreview > 0 && <SummaryRow label={ar ? "استرجاع للعميل" : "Refund to customer"} value={egp(refundPreview, lang)} bold />}
-            {extraPreview > 0 && <SummaryRow label={ar ? "مستحق على العميل" : "Customer owes"} value={egp(extraPreview, lang)} bold />}
+            {kind === "exchange" && diff !== 0 && (
+              <SummaryRow label={diff > 0 ? (ar ? "الفرق على العميل" : "Difference, customer pays") : (ar ? "الفرق للعميل" : "Difference, back to customer")} value={egp(Math.abs(diff), lang)} bold />
+            )}
+            <p className="pt-1 text-xs text-ink-soft">
+              {ar
+                ? "المبلغ الفعلي يُحسب عند الإكمال من المدفوع والخصم."
+                : "The exact money is settled on completion, from what was paid and the discount."}
+            </p>
           </div>
 
           {err && <p className="text-xs text-rose-600">{orderErrorText(err, ar)}</p>}
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-line px-5 py-3.5">
-          <span className="text-xs text-ink-soft">{ar ? "سيُعاد للمخزون فور التأكيد." : "Restocks on confirm."}</span>
+          <span className="text-xs text-ink-soft">{ar ? "لا يتغير المخزون ولا المبلغ حتى الإكمال." : "Stock and money don't change until you complete it."}</span>
           <div className="flex gap-2">
             <button onClick={onClose} className="btn-outline h-9 px-3 text-sm">{ar ? "إلغاء" : "Cancel"}</button>
-            <button onClick={submit} disabled={busy || chosenCount <= 0} className="btn-primary h-9 px-4 text-sm disabled:opacity-50">{busy ? "…" : kind === "return" ? (ar ? "تأكيد الإرجاع" : "Confirm return") : (ar ? "تأكيد الاستبدال" : "Confirm exchange")}</button>
+            <button onClick={submit} disabled={busy || chosenCount <= 0} className="btn-primary h-9 px-4 text-sm disabled:opacity-50">{busy ? "…" : kind === "return" ? (ar ? "إنشاء إرجاع" : "Create return") : (ar ? "إنشاء استبدال" : "Create exchange")}</button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Returns and exchanges on this order: in progress first, each item with its picture. */
+function ReturnsCard({ returns, ar, lang, onComplete, onCancel }: {
+  returns: ReturnRequest[];
+  ar: boolean;
+  lang: "ar" | "en";
+  onComplete: (r: ReturnRequest) => void;
+  onCancel: (r: ReturnRequest) => void;
+}) {
+  const open = (r: ReturnRequest) => r.status === "pending" || r.status === "approved";
+  const sorted = [...returns].sort((a, b) => Number(open(b)) - Number(open(a)));
+  return (
+    <div className="rounded-2xl border border-line bg-surface">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-3 text-sm font-semibold text-ink">
+        <IcRedo className="h-4 w-4 text-ink-soft" /> {ar ? "المرتجعات والاستبدالات" : "Returns & exchanges"}
+      </div>
+      <ul className="divide-y divide-line">
+        {sorted.map((r) => {
+          const isOpen = open(r);
+          const word = r.kind === "exchange" ? (ar ? "استبدال" : "Exchange") : (ar ? "إرجاع" : "Return");
+          const label = isOpen
+            ? ar ? `${word} قيد التنفيذ` : `${word} in progress`
+            : statusLabel[r.status][ar ? "ar" : "en"];
+          return (
+            <li key={r.id} className={`px-4 py-3 ${isOpen ? "bg-amber-50/40" : ""}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <StatusPill label={label} tone={isOpen ? "warning" : r.status === "completed" ? "success" : "critical"} />
+                  <span className="text-xs text-ink-muted" dir="ltr">{r.reference}</span>
+                </div>
+                {isOpen ? (
+                  <div className="flex gap-2">
+                    <button onClick={() => onCancel(r)} className="btn-ghost h-8 px-2.5 text-xs text-ink-muted">{ar ? "إلغاء" : "Cancel"}</button>
+                    <button onClick={() => onComplete(r)} className="btn-primary h-8 px-3 text-xs">{ar ? "استلام وإكمال" : "Receive & complete"}</button>
+                  </div>
+                ) : r.completedAt ? (
+                  <span className="text-xs text-ink-soft">{new Date(r.completedAt).toLocaleDateString(ar ? "ar-EG" : "en-GB", { day: "numeric", month: "short" })}</span>
+                ) : null}
+              </div>
+              <div className="mt-2 space-y-1.5">
+                {r.lines.map((li) => (
+                  <div key={li.id} className="flex items-center gap-3">
+                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-page">
+                      {li.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={li.imageUrl} alt="" className="h-full w-full object-cover" />
+                      ) : null}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="line-clamp-1 text-sm text-ink">{li.productName}</div>
+                      <div className="text-xs text-ink-soft">
+                        <span className={li.direction === "replacement" ? "text-emerald-700" : "text-rose-600"}>
+                          {li.direction === "replacement" ? (ar ? "يُرسل بدلاً منه" : "Going out") : (ar ? "راجع" : "Coming back")}
+                        </span>
+                        {li.variantTitle ? ` · ${li.variantTitle}` : ""}
+                      </div>
+                    </div>
+                    <div className="text-end text-xs text-ink-muted">
+                      <div>{egp(li.price, lang)} × {num(li.quantity, lang)}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * The goods are back: complete the request. Shows what the order will total
+ * afterwards, what the customer has paid, and the refund (or what she will
+ * still owe), worked out by the server the same way the database applies it.
+ */
+function CompleteReturnModal({ request, ar, lang, onClose, onDone }: {
+  request: ReturnRequest;
+  ar: boolean;
+  lang: "ar" | "en";
+  onClose: () => void;
+  onDone: (res: { refunded: number; owed: number; total: number }) => void;
+}) {
+  const [p, setP] = useState<ReturnCompletionPreview | null>(null);
+  const [restock, setRestock] = useState(true);
+  const [recordRefund, setRecordRefund] = useState(true);
+  const [method, setMethod] = useState("cash");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const token = useRef(`ret-${request.id}-${Date.now()}`);
+  const hasReturns = request.lines.some((l) => l.direction === "return");
+
+  useEffect(() => {
+    previewReturnCompletion(request.id).then((r) => {
+      if (r.ok) {
+        setP(r.data);
+        const known = PAY_METHODS.some((m) => m.value === r.data.paymentMethod);
+        setMethod(known ? r.data.paymentMethod : "cash");
+      } else setErr(r.error);
+    });
+  }, [request.id]);
+
+  async function confirm() {
+    setBusy(true);
+    setErr(null);
+    const res = await completeOrderReturn(request.id, {
+      restock,
+      refund: p && p.refundDue > 0 && recordRefund ? { method } : null,
+      token: token.current,
+    });
+    setBusy(false);
+    if (res.ok) onDone(res.data);
+    else setErr(res.error);
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-2xl bg-surface" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <div className="text-base font-semibold text-ink">
+            {request.kind === "exchange" ? (ar ? "إكمال الاستبدال" : "Complete exchange") : (ar ? "إكمال الإرجاع" : "Complete return")}{" "}
+            <span className="text-sm font-normal text-ink-muted" dir="ltr">{request.reference}</span>
+          </div>
+          <button onClick={onClose} className="btn-ghost h-8 w-8 p-0"><IcX className="h-4 w-4" /></button>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <div className="space-y-1.5">
+            {request.lines.map((li) => (
+              <div key={li.id} className="flex items-center gap-3 rounded-lg bg-surface-page px-3 py-2">
+                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-line bg-surface">
+                  {li.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={li.imageUrl} alt="" className="h-full w-full object-cover" />
+                  ) : null}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="line-clamp-1 text-sm text-ink">{li.productName}</div>
+                  <div className={`text-xs ${li.direction === "replacement" ? "text-emerald-700" : "text-rose-600"}`}>
+                    {li.direction === "replacement" ? (ar ? "يُرسل بدلاً منه" : "Going out") : (ar ? "راجع" : "Coming back")} · × {num(li.quantity, lang)}
+                  </div>
+                </div>
+                <div className="text-sm text-ink-muted">{egp(li.price * li.quantity, lang)}</div>
+              </div>
+            ))}
+          </div>
+
+          {hasReturns && (
+            <label className="flex items-start gap-2 text-sm text-ink">
+              <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-line accent-brand-600" />
+              <span>
+                {ar ? "إعادة القطع الراجعة للمخزون" : "Put the returned items back into stock"}
+                <span className="block text-xs text-ink-soft">
+                  {ar ? "ألغي التحديد إذا رجعت مفتوحة أو تالفة ولا تصلح للبيع." : "Uncheck if they came back opened or damaged and can't be sold."}
+                </span>
+              </span>
+            </label>
+          )}
+
+          {!p ? (
+            <div className="h-24 animate-pulse rounded-xl bg-surface-page" />
+          ) : (
+            <div className="space-y-1.5 rounded-xl bg-surface-page px-3 py-2.5 text-sm">
+              <SummaryRow label={ar ? "إجمالي الطلب الآن" : "Order total now"} value={egp(p.totalBefore, lang)} muted />
+              <SummaryRow label={ar ? "إجمالي الطلب بعد الإكمال" : "Order total after"} value={egp(p.totalAfter, lang)} bold />
+              <SummaryRow label={ar ? "مدفوع حتى الآن" : "Paid so far"} value={egp(p.paid, lang)} muted />
+              {p.refundDue > 0 && <SummaryRow label={ar ? "يُرد للعميل" : "To refund"} value={egp(p.refundDue, lang)} bold />}
+              {p.owedAfter > 0 && <SummaryRow label={ar ? "متبقي على العميل" : "Customer will owe"} value={egp(p.owedAfter, lang)} bold />}
+              {p.refundDue === 0 && p.owedAfter === 0 && (
+                <p className="text-xs text-ink-soft">{ar ? "لا يوجد مبلغ يُرد ولا مستحق." : "Nothing to refund and nothing owed."}</p>
+              )}
+            </div>
+          )}
+
+          {p && p.refundDue > 0 && (
+            <div className="space-y-2 rounded-xl border border-line px-3 py-2.5">
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input type="checkbox" checked={recordRefund} onChange={(e) => setRecordRefund(e.target.checked)} className="h-4 w-4 rounded border-line accent-brand-600" />
+                {ar ? `تسجيل رد ${egp(p.refundDue, lang)} الآن` : `Record the ${egp(p.refundDue, lang)} refund now`}
+              </label>
+              {recordRefund && (
+                <select value={method} onChange={(e) => setMethod(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm">
+                  {PAY_METHODS.map((m) => (
+                    <option key={m.value} value={m.value}>{ar ? m.ar : m.en}</option>
+                  ))}
+                </select>
+              )}
+              <p className="text-xs text-ink-soft">
+                {ar
+                  ? "يُسجَّل على الطلب ويُرسل للمحاسب: مدين مردودات المبيعات / دائن الخزينة أو البنك."
+                  : "Recorded on the order and sent to the accountant: Debit sales returns / Credit cash or bank."}
+              </p>
+            </div>
+          )}
+          {p && p.owedAfter > 0 && (
+            <p className="text-xs text-ink-soft">
+              {ar ? "حصّلي المتبقي من «تحصيل دفعة» على الطلب." : "Collect the rest with “Collect payment” on the order."}
+            </p>
+          )}
+
+          {err && <p className="text-xs text-rose-600">{orderErrorText(err, ar)}</p>}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3.5">
+          <button onClick={onClose} className="btn-outline h-9 px-3 text-sm">{ar ? "ليس الآن" : "Not now"}</button>
+          <button onClick={confirm} disabled={busy || !p} className="btn-primary h-9 px-4 text-sm disabled:opacity-50">
+            {busy ? "…" : ar ? "إكمال" : "Complete"}
+          </button>
         </div>
       </div>
     </div>

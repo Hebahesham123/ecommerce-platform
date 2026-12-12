@@ -1,270 +1,123 @@
 "use client";
 
-import { useMemo, useState, type ComponentType, type SVGProps } from "react";
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  Cell,
-  XAxis,
-  YAxis,
-  Tooltip,
-} from "recharts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from "recharts";
 import { useI18n, egp, num } from "@/lib/i18n";
 import { PageHeader } from "@/components/page-header";
 import { DataTable, type Column } from "@/components/data-table";
-import { Card, Badge, SectionHeader } from "@/components/ui";
+import { Card, SectionHeader } from "@/components/ui";
+import { StatTile, KpiRow } from "@/components/dashboard-ui";
+import { IcWhatsApp, IcMarketing, IcCash, IcAlert, IcCopy, IcLink, IcSend, IcRefresh, IcUp } from "@/components/icons";
+import { listAbandonedCarts, type AbandonedCart } from "../customers/tracking-actions";
 import {
-  StatTile,
-  KpiRow,
-  Toolbar,
-  SearchInput,
-  Select,
-  Pagination,
-  usePagination,
-} from "@/components/dashboard-ui";
-import {
-  IcWhatsApp,
-  IcMarketing,
-  IcInbox,
-  IcMobile,
-  IcSend,
-  IcCash,
-  IcUp,
-  IcAlert,
-  IcCopy,
-  IcX,
-} from "@/components/icons";
+  broadcastWhatsApp,
+  marketingOverview,
+  whatsappSetup,
+  type BroadcastResult,
+  type CampaignRow,
+  type MarketingOverview,
+  type WhatsAppSetup,
+} from "./actions";
 
-// ---- Local mock data (no campaigns table in src/lib/data.ts yet) -----------
-type Channel = "whatsapp" | "email" | "sms";
-type CampaignStatus = "active" | "scheduled" | "done";
+/**
+ * Marketing, from real records only: campaigns are the utm_campaign of the
+ * links people arrived on (make them with the link builder below), sources are
+ * where visits came from, abandoned carts are baskets left without an order,
+ * and the broadcast sends an approved WhatsApp template once the WhatsApp
+ * Cloud API is connected on the server.
+ */
 
-type Campaign = {
-  id: string;
-  channel: Channel;
-  nameAr: string;
-  nameEn: string;
-  sent: number;
-  opened: number;
-  clicked: number;
-  revenue: number;
-  status: CampaignStatus;
+const SOURCE_LABEL: Record<string, { ar: string; en: string }> = {
+  direct: { ar: "مباشر", en: "Direct" },
+  search: { ar: "بحث", en: "Search" },
+  social: { ar: "سوشيال", en: "Social" },
+  paid: { ar: "إعلانات", en: "Paid ads" },
+  email: { ar: "بريد إلكتروني", en: "Email" },
+  whatsapp: { ar: "واتساب", en: "WhatsApp" },
+  referral: { ar: "مواقع أخرى", en: "Referral" },
+  sms: { ar: "رسائل SMS", en: "SMS" },
 };
 
-const INITIAL_CAMPAIGNS: Campaign[] = [
-  { id: "c1", channel: "whatsapp", nameAr: "تخفيضات الصيف", nameEn: "Summer sale", sent: 4200, opened: 4116, clicked: 1890, revenue: 21400, status: "active" },
-  { id: "c2", channel: "whatsapp", nameAr: "استرجاع السلات", nameEn: "Cart recovery", sent: 860, opened: 550, clicked: 210, revenue: 9600, status: "active" },
-  { id: "c3", channel: "email", nameAr: "نشرة الأسبوع", nameEn: "Weekly newsletter", sent: 5100, opened: 1683, clicked: 412, revenue: 8300, status: "active" },
-  { id: "c4", channel: "email", nameAr: "عملاء VIP", nameEn: "VIP customers", sent: 1320, opened: 410, clicked: 96, revenue: 5200, status: "done" },
-  { id: "c5", channel: "sms", nameAr: "تذكير المفضلة", nameEn: "Wishlist reminder", sent: 640, opened: 198, clicked: 52, revenue: 2100, status: "scheduled" },
-  { id: "c6", channel: "whatsapp", nameAr: "عرض العيد", nameEn: "Eid offer", sent: 0, opened: 0, clicked: 0, revenue: 0, status: "scheduled" },
+const SOURCES_FOR_LINKS = [
+  { v: "whatsapp", m: "message", ar: "واتساب", en: "WhatsApp" },
+  { v: "instagram", m: "social", ar: "إنستجرام", en: "Instagram" },
+  { v: "facebook", m: "social", ar: "فيسبوك", en: "Facebook" },
+  { v: "tiktok", m: "social", ar: "تيك توك", en: "TikTok" },
+  { v: "email", m: "email", ar: "بريد إلكتروني", en: "Email" },
+  { v: "sms", m: "sms", ar: "رسالة SMS", en: "SMS" },
+  { v: "influencer", m: "referral", ar: "مؤثر/ة", en: "Influencer" },
 ];
 
-const CHANNEL_META: Record<
-  Channel,
-  { Icon: ComponentType<SVGProps<SVGSVGElement>>; tone: string; hex: string; nameAr: string; nameEn: string }
-> = {
-  whatsapp: { Icon: IcWhatsApp, tone: "bg-emerald-50 text-emerald-600", hex: "#10b981", nameAr: "واتساب", nameEn: "WhatsApp" },
-  email: { Icon: IcInbox, tone: "bg-sky-50 text-sky-600", hex: "#0ea5e9", nameAr: "بريد إلكتروني", nameEn: "Email" },
-  sms: { Icon: IcMobile, tone: "bg-violet-50 text-violet-600", hex: "#8b5cf6", nameAr: "رسالة نصية", nameEn: "SMS" },
-};
+const slug = (s: string) =>
+  s
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
 
-const STATUS_META: Record<CampaignStatus, { tone: string; ar: string; en: string }> = {
-  active: { tone: "bg-emerald-50 text-emerald-700", ar: "نشطة", en: "Active" },
-  scheduled: { tone: "bg-sky-50 text-sky-700", ar: "مجدولة", en: "Scheduled" },
-  done: { tone: "bg-slate-100 text-slate-600", ar: "منتهية", en: "Done" },
-};
-
-type AbandonedCart = {
-  id: string;
-  customerAr: string;
-  customerEn: string;
-  items: number;
-  value: number;
-  agoAr: string;
-  agoEn: string;
-};
-
-const ABANDONED_CARTS: AbandonedCart[] = [
-  { id: "ac1", customerAr: "دينا سعيد", customerEn: "Dina Saeed", items: 3, value: 1450, agoAr: "منذ ٤ ساعات", agoEn: "4h ago" },
-  { id: "ac2", customerAr: "عمر فتحي", customerEn: "Omar Fathy", items: 1, value: 690, agoAr: "منذ ٧ ساعات", agoEn: "7h ago" },
-  { id: "ac3", customerAr: "رنا إبراهيم", customerEn: "Rana Ibrahim", items: 2, value: 980, agoAr: "أمس", agoEn: "Yesterday" },
-  { id: "ac4", customerAr: "سيف الدين", customerEn: "Seif El Din", items: 4, value: 2100, agoAr: "أمس", agoEn: "Yesterday" },
-];
+function ago(iso: string, ar: boolean): string {
+  const m = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (m < 60) return ar ? `منذ ${m} دقيقة` : `${m}m ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return ar ? `منذ ${h} ساعة` : `${h}h ago`;
+  const d = Math.round(h / 24);
+  return ar ? `منذ ${d} يوم` : `${d}d ago`;
+}
 
 export default function MarketingPage() {
   const { t, lang } = useI18n();
+  const ar = lang === "ar";
 
-  const [campaigns, setCampaigns] = useState<Campaign[]>(INITIAL_CAMPAIGNS);
-  const [q, setQ] = useState("");
-  const [channel, setChannel] = useState<"all" | Channel>("all");
-  const [status, setStatus] = useState<"all" | CampaignStatus>("all");
-  const [message, setMessage] = useState("");
-  const [broadcastSent, setBroadcastSent] = useState(false);
+  const [days, setDays] = useState(30);
+  const [data, setData] = useState<MarketingOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [carts, setCarts] = useState<AbandonedCart[] | null>(null);
+  const [wa, setWa] = useState<WhatsAppSetup | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const name = (c: Campaign) => (lang === "ar" ? c.nameAr : c.nameEn);
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const [o, c] = await Promise.all([marketingOverview(days), listAbandonedCarts(100)]);
+    setLoading(false);
+    if (o.ok) setData(o.data);
+    else setError(o.error);
+    setCarts(c.ok ? c.data : []);
+  }, [days]);
 
-  // ---- KPIs over the full campaign set (not affected by table filters) ----
-  const totals = useMemo(() => {
-    const active = campaigns.filter((c) => c.status === "active").length;
-    const sent = campaigns.reduce((s, c) => s + c.sent, 0);
-    const opened = campaigns.reduce((s, c) => s + c.opened, 0);
-    const revenue = campaigns.reduce((s, c) => s + c.revenue, 0);
-    const openRate = sent > 0 ? opened / sent : 0;
-    return { active, sent, openRate, revenue };
-  }, [campaigns]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  useEffect(() => {
+    whatsappSetup().then(setWa).catch(() => setWa({ configured: false, missing: [] }));
+  }, []);
 
-  const abandonedValue = ABANDONED_CARTS.reduce((s, a) => s + a.value, 0);
+  const campaignSales = (data?.campaigns ?? []).reduce((s, c) => s + c.sales, 0);
+  const campaignVisits = (data?.campaigns ?? []).reduce((s, c) => s + c.sessions, 0);
+  const messaging = (data?.channels ?? []).filter((c) => ["whatsapp", "email", "sms"].includes(c.key));
+  const messagingSales = messaging.reduce((s, c) => s + c.sales, 0);
+  const withItems = carts ?? [];
+  const cartValue = withItems.reduce((s, c) => s + c.subtotal, 0);
+  const reachable = withItems.filter((c) => c.phone).length;
 
-  // ---- Filtered table rows ----
-  const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return campaigns.filter((c) => {
-      if (channel !== "all" && c.channel !== channel) return false;
-      if (status !== "all" && c.status !== status) return false;
-      if (needle && !`${c.nameAr} ${c.nameEn}`.toLowerCase().includes(needle)) return false;
-      return true;
-    });
-  }, [campaigns, q, channel, status]);
-
-  const pg = usePagination(filtered, {
-    perPage: 10,
-    resetKey: `${q}|${channel}|${status}`,
-  });
-
-  const filtersActive = q !== "" || channel !== "all" || status !== "all";
-  function clearFilters() {
-    setQ("");
-    setChannel("all");
-    setStatus("all");
-  }
-
-  function sendNow(id: string) {
-    setCampaigns((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, status: "active" } : c)),
-    );
-  }
-
-  function duplicate(c: Campaign) {
-    const clone: Campaign = {
-      ...c,
-      id: `${c.id}-${Date.now()}`,
-      nameAr: `${c.nameAr} (نسخة)`,
-      nameEn: `${c.nameEn} (copy)`,
-      sent: 0,
-      opened: 0,
-      clicked: 0,
-      revenue: 0,
-      status: "scheduled",
-    };
-    setCampaigns((prev) => [clone, ...prev]);
-  }
-
-  const chartData = campaigns.map((c) => ({
-    label: name(c).length > 14 ? `${name(c).slice(0, 13)}…` : name(c),
-    revenue: c.revenue,
-    hex: CHANNEL_META[c.channel].hex,
+  const chart = (data?.campaigns ?? []).slice(0, 10).map((c) => ({
+    label: c.name.length > 16 ? `${c.name.slice(0, 15)}…` : c.name,
+    sales: c.sales,
   }));
 
-  const revenueByChannel = (["whatsapp", "email", "sms"] as Channel[]).map((ch) => ({
-    channel: ch,
-    revenue: campaigns.filter((c) => c.channel === ch).reduce((s, c) => s + c.revenue, 0),
-  }));
-
-  // Ranked by use: the campaign names the card, what it earned and its state
-  // sit on the face, and the channel, sends and rates wait behind a tap.
-  const columns: Column<(typeof pg.items)[number]>[] = [
+  const columns: Column<CampaignRow>[] = [
+    { key: "name", header: ar ? "الحملة" : "Campaign", rank: "title", cell: (c) => <span className="font-medium text-ink">{c.name}</span> },
+    { key: "sales", header: ar ? "المبيعات" : "Sales", rank: "primary", align: "end", cell: (c) => <span className="font-medium text-ink">{egp(c.sales, lang)}</span> },
+    { key: "orders", header: ar ? "الطلبات" : "Orders", rank: "primary", align: "end", cell: (c) => num(c.orders, lang) },
+    { key: "sessions", header: ar ? "الزيارات" : "Visits", rank: "secondary", align: "end", cell: (c) => num(c.sessions, lang) },
+    { key: "carts", header: ar ? "إضافات للسلة" : "Added to cart", rank: "secondary", align: "end", cell: (c) => num(c.carts, lang), hideBelow: "lg" },
     {
-      key: "campaign",
-      header: t("campaigns"),
-      rank: "title",
-      cell: (c) => <span className="font-medium text-ink">{name(c)}</span>,
-    },
-    {
-      key: "revenue",
-      header: t("kpi_revenue"),
-      rank: "primary",
+      key: "conv",
+      header: ar ? "معدل التحويل" : "Conversion",
+      rank: "secondary",
       align: "end",
-      cell: (c) => <span className="font-medium text-ink">{egp(c.revenue, lang)}</span>,
-    },
-    {
-      key: "status",
-      header: t("col_status"),
-      rank: "primary",
-      cell: (c) => {
-        const st = STATUS_META[c.status];
-        return <Badge className={st.tone}>{lang === "ar" ? st.ar : st.en}</Badge>;
-      },
-    },
-    {
-      key: "channel",
-      header: t("col_channel"),
-      rank: "secondary",
-      cell: (c) => {
-        const meta = CHANNEL_META[c.channel];
-        const Icon = meta.Icon;
-        return (
-          <span className={`badge ${meta.tone}`}>
-            <Icon className="h-3.5 w-3.5" />
-            {lang === "ar" ? meta.nameAr : meta.nameEn}
-          </span>
-        );
-      },
-    },
-    {
-      key: "sent",
-      header: lang === "ar" ? "أُرسلت" : "Sent",
-      rank: "secondary",
-      cell: (c) => <span className="text-ink">{num(c.sent, lang)}</span>,
-      hideBelow: "lg",
-    },
-    {
-      key: "open",
-      header: lang === "ar" ? "معدل الفتح" : "Open rate",
-      rank: "secondary",
-      cell: (c) => {
-        const openRate = c.sent > 0 ? c.opened / c.sent : 0;
-        return (
-          <span className="flex items-center gap-2">
-            <span className="w-9 text-ink">{num(Math.round(openRate * 100), lang)}%</span>
-            <span className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-slate-100 lg:block">
-              <span
-                className="block h-full rounded-full bg-emerald-400"
-                style={{ width: `${Math.min(100, Math.round(openRate * 100))}%` }}
-              />
-            </span>
-          </span>
-        );
-      },
-    },
-    {
-      key: "click",
-      header: lang === "ar" ? "معدل النقر" : "Click rate",
-      rank: "secondary",
-      cell: (c) => (
-        <span className="text-ink-muted">{num(Math.round((c.sent > 0 ? c.clicked / c.sent : 0) * 100), lang)}%</span>
-      ),
-      hideBelow: "xl",
-    },
-    {
-      key: "actions",
-      header: "",
-      align: "end",
-      cell: (c) => (
-        <span className="flex items-center justify-end gap-1.5">
-          {c.status === "scheduled" && (
-            <button onClick={() => sendNow(c.id)} className="btn-outline h-8 gap-1 px-2.5 text-xs">
-              <IcSend className="h-3.5 w-3.5" />
-              {lang === "ar" ? "إرسال" : "Send"}
-            </button>
-          )}
-          <button onClick={() => duplicate(c)} className="btn-ghost h-8 gap-1 px-2.5 text-xs text-ink-muted">
-            <IcCopy className="h-3.5 w-3.5" />
-            {lang === "ar" ? "نسخ" : "Duplicate"}
-          </button>
-        </span>
-      ),
+      cell: (c) => `${num(Math.round(c.conversion * 1000) / 10, lang)}%`,
     },
   ];
 
@@ -272,200 +125,103 @@ export default function MarketingPage() {
     <>
       <PageHeader
         title={t("nav_marketing")}
-        subtitle={lang === "ar" ? "حملات الواتساب والبريد والرسائل والاسترجاع" : "WhatsApp, email, SMS & cart recovery"}
-        primary={{
-          label: t("whatsapp_broadcast"),
-          href: "#broadcast",
-          icon: <IcSend className="h-4 w-4" />,
-        }}
+        subtitle={ar ? "الحملات والقنوات والسلات المتروكة — من بيانات متجرك الفعلية" : "Campaigns, channels and abandoned carts — from your store's real data"}
+        primary={{ label: t("whatsapp_broadcast"), href: "#broadcast", icon: <IcSend className="h-4 w-4" /> }}
       />
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <select
+          value={days}
+          onChange={(e) => setDays(Number(e.target.value))}
+          className="h-9 rounded-xl border border-line bg-surface px-2 text-xs text-ink"
+          aria-label={ar ? "الفترة" : "Period"}
+        >
+          {[7, 30, 90, 365].map((d) => (
+            <option key={d} value={d}>
+              {ar ? `آخر ${d} يوم` : `Last ${d} days`}
+            </option>
+          ))}
+        </select>
+        <button onClick={() => load()} className="btn-outline h-9 gap-1.5 px-3 text-xs">
+          <IcRefresh className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          {ar ? "تحديث" : "Refresh"}
+        </button>
+        {error && <span className="text-xs text-rose-600">{error}</span>}
+      </div>
 
       {/* ---- KPI tiles ---- */}
       <div className="mb-4">
         <KpiRow cols={5}>
-          <StatTile
-            icon={IcMarketing}
-            label={lang === "ar" ? "حملات نشطة" : "Active campaigns"}
-            value={num(totals.active, lang)}
-            accent="violet"
-          />
-          <StatTile
-            icon={IcSend}
-            label={lang === "ar" ? "رسائل مُرسلة" : "Messages sent"}
-            value={num(totals.sent, lang)}
-            accent="sky"
-          />
-          <StatTile
-            icon={IcUp}
-            label={lang === "ar" ? "متوسط معدل الفتح" : "Avg. open rate"}
-            value={`${num(Math.round(totals.openRate * 100), lang)}%`}
-            accent="emerald"
-          />
-          <StatTile
-            icon={IcCash}
-            label={lang === "ar" ? "إيرادات منسوبة" : "Attributed revenue"}
-            value={egp(totals.revenue, lang)}
-            accent="brand"
-          />
-          <StatTile
-            icon={IcAlert}
-            label={t("abandoned_carts")}
-            value={num(ABANDONED_CARTS.length, lang)}
-            accent="rose"
-          />
+          <StatTile icon={IcMarketing} label={ar ? "حملات لها زيارات" : "Campaigns with visits"} value={num(data?.campaigns.length ?? 0, lang)} accent="violet" />
+          <StatTile icon={IcCash} label={ar ? "مبيعات الحملات" : "Campaign sales"} value={egp(campaignSales, lang)} accent="brand" />
+          <StatTile icon={IcUp} label={ar ? "زيارات الحملات" : "Campaign visits"} value={num(campaignVisits, lang)} accent="sky" />
+          <StatTile icon={IcWhatsApp} label={ar ? "مبيعات واتساب والبريد وSMS" : "Sales from WhatsApp, email & SMS"} value={egp(messagingSales, lang)} accent="emerald" />
+          <StatTile icon={IcAlert} label={t("abandoned_carts")} value={num(withItems.length, lang)} accent="rose" />
         </KpiRow>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {/* ---- Campaign performance chart ---- */}
+        {/* ---- Campaign performance ---- */}
         <Card className="lg:col-span-2">
           <SectionHeader
-            title={lang === "ar" ? "أداء الحملات" : "Campaign performance"}
-            action={<span className="text-lg font-bold text-ink">{egp(totals.revenue, lang)}</span>}
+            title={ar ? "أداء الحملات (المبيعات)" : "Campaign performance (sales)"}
+            action={<span className="text-lg font-bold text-ink">{egp(campaignSales, lang)}</span>}
           />
-          <div className="h-56 w-full px-2 pb-2" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 8, right: 12, left: 12, bottom: 0 }}>
-                <XAxis
-                  dataKey="label"
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fontSize: 11, fill: "#94a3b8" }}
-                  interval={0}
-                />
-                <YAxis hide />
-                <Tooltip
-                  cursor={{ fill: "#f6f7f9" }}
-                  contentStyle={{
-                    borderRadius: 12,
-                    border: "1px solid #e7eaee",
-                    fontSize: 12,
-                    boxShadow: "0 8px 30px rgba(15,23,42,0.12)",
-                  }}
-                  formatter={(v: number) => [egp(v, lang), t("kpi_revenue")]}
-                />
-                <Bar dataKey="revenue" radius={[6, 6, 0, 0]} maxBarSize={40}>
-                  {chartData.map((d, i) => (
-                    <Cell key={i} fill={d.hex} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="flex flex-wrap items-center gap-4 border-t border-line px-5 py-3">
-            {revenueByChannel.map((r) => (
-              <span key={r.channel} className="flex items-center gap-1.5 text-xs text-ink-muted">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: CHANNEL_META[r.channel].hex }} />
-                {lang === "ar" ? CHANNEL_META[r.channel].nameAr : CHANNEL_META[r.channel].nameEn}
-                <span className="font-semibold text-ink">{egp(r.revenue, lang)}</span>
+          {chart.length === 0 ? (
+            <div className="mx-5 mb-5 rounded-xl border border-dashed border-line p-5 text-sm text-ink-muted">
+              <div className="font-medium text-ink">{ar ? "لا توجد زيارات من حملات بعد" : "No campaign visits yet"}</div>
+              <p className="mt-1 text-xs leading-relaxed">
+                {ar
+                  ? "الحملة تُحسب عندما يدخل الشخص من رابط عليه اسم الحملة. استخدمي «منشئ روابط الحملات» بالأسفل لكل رسالة واتساب أو منشور أو إعلان، وستظهر هنا الزيارات والطلبات والمبيعات لكل حملة."
+                  : "A campaign is counted when someone arrives on a link tagged with its name. Use the campaign link builder below for every WhatsApp message, post or ad, and each campaign's visits, orders and sales show up here."}
+              </p>
+            </div>
+          ) : (
+            <div className="h-56 w-full px-2 pb-2" dir="ltr">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chart} margin={{ top: 8, right: 12, left: 12, bottom: 0 }}>
+                  <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#94a3b8" }} interval={0} />
+                  <YAxis hide />
+                  <Tooltip
+                    cursor={{ fill: "#f6f7f9" }}
+                    contentStyle={{ borderRadius: 12, border: "1px solid #e7eaee", fontSize: 12, boxShadow: "0 8px 30px rgba(15,23,42,0.12)" }}
+                    formatter={(v: number) => [egp(v, lang), ar ? "المبيعات" : "Sales"]}
+                  />
+                  <Bar dataKey="sales" fill="#7c3aed" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-5 py-3">
+            <span className="text-xs text-ink-soft">{ar ? "المبيعات حسب مصدر الزيارة:" : "Sales by where the visit came from:"}</span>
+            {(data?.channels ?? []).filter((c) => c.sales > 0 || c.sessions > 0).slice(0, 8).map((c) => (
+              <span key={c.key} className="flex items-center gap-1.5 text-xs text-ink-muted">
+                {(SOURCE_LABEL[c.key] ?? { ar: c.key, en: c.key })[ar ? "ar" : "en"]}
+                <span className="font-semibold text-ink">{egp(c.sales, lang)}</span>
               </span>
             ))}
           </div>
         </Card>
 
-        {/* ---- WhatsApp broadcast quick action ---- */}
-        <div id="broadcast" className="scroll-mt-4">
-          <Card>
-            <SectionHeader title={t("whatsapp_broadcast")} />
-            <div className="space-y-3 px-5 pb-5">
-              <textarea
-                value={message}
-                onChange={(e) => {
-                  setMessage(e.target.value);
-                  setBroadcastSent(false);
-                }}
-                placeholder={
-                  lang === "ar" ? "اكتب رسالة العرض التي سترسل للعملاء…" : "Write the offer message to broadcast…"
-                }
-                rows={4}
-                className="w-full resize-none rounded-xl border border-line bg-surface-page p-3 text-sm outline-none focus:border-brand-600 focus:bg-surface"
-              />
-              <div className="flex items-center gap-3 rounded-xl bg-emerald-50/60 p-3">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface text-emerald-600 shadow-card">
-                  🌙
-                </span>
-                <span className="text-xs font-medium text-emerald-800">{t("quiet_hours")}</span>
-              </div>
-              <button
-                className="btn-primary w-full"
-                disabled={!message.trim()}
-                onClick={() => {
-                  setBroadcastSent(true);
-                  setMessage("");
-                }}
-              >
-                <IcWhatsApp className="h-4 w-4" />
-                {lang === "ar" ? "إرسال للجميع" : "Broadcast to all"}
-              </button>
-              {broadcastSent && (
-                <p className="text-center text-xs font-medium text-emerald-700">
-                  {lang === "ar" ? "تم جدولة الإرسال بنجاح" : "Broadcast scheduled successfully"}
-                </p>
-              )}
-            </div>
-          </Card>
-        </div>
+        <BroadcastCard wa={wa} ar={ar} lang={lang} />
       </div>
+
+      <LinkBuilder ar={ar} />
 
       {/* ---- Campaigns table ---- */}
       <Card className="mt-4 overflow-hidden">
         <SectionHeader title={t("campaigns")} />
-        <Toolbar>
-          <SearchInput
-            value={q}
-            onChange={setQ}
-            placeholder={lang === "ar" ? "ابحث عن حملة…" : "Search campaigns…"}
-          />
-          <Select value={channel} onChange={(v) => setChannel(v as "all" | Channel)}>
-            <option value="all">{t("col_channel")}: {t("filter_all")}</option>
-            <option value="whatsapp">{CHANNEL_META.whatsapp[lang === "ar" ? "nameAr" : "nameEn"]}</option>
-            <option value="email">{CHANNEL_META.email[lang === "ar" ? "nameAr" : "nameEn"]}</option>
-            <option value="sms">{CHANNEL_META.sms[lang === "ar" ? "nameAr" : "nameEn"]}</option>
-          </Select>
-          <Select value={status} onChange={(v) => setStatus(v as "all" | CampaignStatus)}>
-            <option value="all">{t("col_status")}: {t("filter_all")}</option>
-            <option value="active">{STATUS_META.active[lang === "ar" ? "ar" : "en"]}</option>
-            <option value="scheduled">{STATUS_META.scheduled[lang === "ar" ? "ar" : "en"]}</option>
-            <option value="done">{STATUS_META.done[lang === "ar" ? "ar" : "en"]}</option>
-          </Select>
-          {filtersActive && (
-            <button onClick={clearFilters} className="btn-ghost h-9 gap-1 px-2.5 text-xs text-ink-muted">
-              <IcX className="h-3.5 w-3.5" /> {t("clear_filters")}
-            </button>
-          )}
-          <span className="ms-auto text-xs text-ink-soft">
-            {num(filtered.length, lang)} {t("results_word")}
-          </span>
-        </Toolbar>
-
         <DataTable
           flush
-          rows={pg.items}
+          rows={data?.campaigns ?? []}
           columns={columns}
-          getKey={(c) => c.id}
+          getKey={(c) => c.name}
           empty={
-            <div className="flex flex-col items-center gap-3 py-8 text-center">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-page text-ink-muted">
-                <IcMarketing className="h-6 w-6" />
-              </span>
-              <div>
-                <div className="font-semibold text-ink">
-                  {lang === "ar" ? "لا توجد حملات مطابقة" : "No matching campaigns"}
-                </div>
-                <p className="mt-1 text-sm text-ink-soft">
-                  {lang === "ar" ? "جرّب تعديل البحث أو الفلاتر." : "Try adjusting your search or filters."}
-                </p>
-              </div>
-              {filtersActive && (
-                <button className="btn-outline mt-1" onClick={clearFilters}>
-                  <IcX className="h-4 w-4" /> {t("clear_filters")}
-                </button>
-              )}
+            <div className="py-8 text-center text-sm text-ink-soft">
+              {loading ? (ar ? "جارٍ التحميل…" : "Loading…") : ar ? "لا توجد حملات في هذه الفترة" : "No campaigns in this period"}
             </div>
           }
         />
-
-        <Pagination {...pg} />
       </Card>
 
       {/* ---- Abandoned carts ---- */}
@@ -474,51 +230,273 @@ export default function MarketingPage() {
           title={t("abandoned_carts")}
           action={
             <span className="text-sm text-ink-muted">
-              {lang === "ar" ? "قابلة للاسترجاع بقيمة" : "Recoverable, worth"}{" "}
-              <span className="font-semibold text-ink">{egp(abandonedValue, lang)}</span>
+              {ar ? "بقيمة" : "Worth"} <span className="font-semibold text-ink">{egp(cartValue, lang)}</span>
+              {" · "}
+              {num(reachable, lang)} {ar ? "لديهم رقم" : "with a phone"}
             </span>
           }
         />
-        {ABANDONED_CARTS.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-12 text-center">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
-              <IcCash className="h-5 w-5" />
-            </span>
-            <p className="text-sm text-ink-soft">
-              {lang === "ar" ? "لا توجد سلات متروكة الآن" : "No abandoned carts right now"}
-            </p>
-          </div>
+        {carts === null ? (
+          <div className="mx-5 mb-5 h-16 animate-pulse rounded-xl bg-surface-page" />
+        ) : withItems.length === 0 ? (
+          <p className="py-12 text-center text-sm text-ink-soft">{ar ? "لا توجد سلات متروكة الآن" : "No abandoned carts right now"}</p>
         ) : (
           <ul className="divide-y divide-line px-2 pb-2">
-            {ABANDONED_CARTS.map((a) => (
-              <li key={a.id} className="flex items-center gap-3 px-3 py-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-50 text-sm font-semibold text-rose-600">
-                  {(lang === "ar" ? a.customerAr : a.customerEn).charAt(0)}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium text-ink">
-                    {lang === "ar" ? a.customerAr : a.customerEn}
-                  </div>
-                  <div className="text-xs text-ink-soft">
-                    {num(a.items, lang)} {lang === "ar" ? "منتجات" : "items"} · {lang === "ar" ? a.agoAr : a.agoEn}
-                  </div>
-                </div>
-                <span className="text-sm font-semibold text-ink">{egp(a.value, lang)}</span>
-                <button
-                  className="btn-outline h-8 gap-1.5 px-2.5 text-xs"
-                  aria-label={lang === "ar" ? "إرسال تذكير واتساب" : "Send WhatsApp reminder"}
-                >
-                  <IcWhatsApp className="h-3.5 w-3.5 text-emerald-500" />
-                  {lang === "ar" ? "تذكير" : "Remind"}
-                </button>
-              </li>
+            {withItems.map((a) => (
+              <CartRow key={a.visitorId} a={a} ar={ar} lang={lang} />
             ))}
           </ul>
         )}
         <div className="border-t border-line px-5 py-3 text-center text-xs text-ink-soft">
-          {lang === "ar" ? "معدل استرجاع متوقع ١٠–٢٥٪" : "Expected 10–25% recovery"}
+          {ar
+            ? "سلة متروكة = منتجات في السلة بدون طلب لمدة ٣٠ دقيقة على الأقل. «تذكير» يفتح واتساب برسالة جاهزة للعميل."
+            : "Abandoned = items in the bag and no order for at least 30 minutes. “Remind” opens WhatsApp with a ready message to the customer."}
         </div>
       </Card>
     </>
+  );
+}
+
+function CartRow({ a, ar, lang }: { a: AbandonedCart; ar: boolean; lang: "ar" | "en" }) {
+  const who = a.name || a.phone || (ar ? "زائر بدون رقم" : "Guest without a phone");
+  const items = a.items.map((i) => i.name).filter(Boolean);
+  const href = useMemo(() => {
+    if (!a.phone) return null;
+    const names = a.items.map((i) => i.name).filter(Boolean);
+    const digits = a.phone.replace(/\D/g, "").replace(/^0(?=1\d{9}$)/, "20");
+    const first = (a.name ?? "").split(/\s+/)[0];
+    const link = typeof window !== "undefined" ? `${window.location.origin}/shop/cart` : "";
+    const list = names.slice(0, 3).join(ar ? "، " : ", ");
+    const msg = ar
+      ? `أهلاً${first ? " " + first : ""} 🤍 لاحظنا إنك سبتي ${list || "منتجات"} في سلتك. لسه محجوزة لك، تقدري تكملي طلبك من هنا: ${link}`
+      : `Hi${first ? " " + first : ""} 🤍 you left ${list || "some items"} in your bag. They're still waiting for you — finish your order here: ${link}`;
+    return `https://wa.me/${digits}?text=${encodeURIComponent(msg)}`;
+  }, [a, ar]);
+
+  return (
+    <li className="flex items-center gap-3 px-3 py-3">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-50 text-sm font-semibold text-rose-600">
+        {who.charAt(0).toUpperCase()}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium text-ink">
+          {who}
+          {a.name && a.phone && <span className="ms-2 text-xs font-normal text-ink-soft" dir="ltr">{a.phone}</span>}
+        </div>
+        <div className="truncate text-xs text-ink-soft">
+          {num(a.itemCount, lang)} {ar ? "منتج" : "items"} · {ago(a.updatedAt, ar)} · {a.channel === "app" ? (ar ? "التطبيق" : "App") : ar ? "الموقع" : "Website"}
+          {items.length > 0 && ` · ${items.slice(0, 2).join(", ")}${items.length > 2 ? "…" : ""}`}
+        </div>
+      </div>
+      <span className="text-sm font-semibold text-ink">{egp(a.subtotal, lang)}</span>
+      {href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="btn-outline h-8 gap-1.5 px-2.5 text-xs">
+          <IcWhatsApp className="h-3.5 w-3.5 text-emerald-500" />
+          {ar ? "تذكير" : "Remind"}
+        </a>
+      ) : (
+        <span className="w-[74px] text-center text-[11px] text-ink-soft">{ar ? "بدون رقم" : "No phone"}</span>
+      )}
+    </li>
+  );
+}
+
+function LinkBuilder({ ar }: { ar: boolean }) {
+  const [url, setUrl] = useState("");
+  const [source, setSource] = useState(SOURCES_FOR_LINKS[0].v);
+  const [name, setName] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setUrl((u) => u || `${window.location.origin}/shop`);
+  }, []);
+
+  const built = useMemo(() => {
+    const c = slug(name);
+    if (!c || !url.trim()) return "";
+    try {
+      const u = new URL(url.trim());
+      const s = SOURCES_FOR_LINKS.find((x) => x.v === source) ?? SOURCES_FOR_LINKS[0];
+      u.searchParams.set("utm_source", s.v);
+      u.searchParams.set("utm_medium", s.m);
+      u.searchParams.set("utm_campaign", c);
+      return u.toString();
+    } catch {
+      return "";
+    }
+  }, [url, source, name]);
+
+  const input = "h-10 w-full rounded-xl border border-line bg-surface-page px-3 text-sm outline-none focus:border-brand-600 focus:bg-surface";
+  return (
+    <Card className="mt-4">
+      <SectionHeader title={ar ? "منشئ روابط الحملات" : "Campaign link builder"} />
+      <div className="grid gap-3 px-5 pb-5 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
+        <label className="text-xs text-ink-muted">
+          {ar ? "الصفحة (منتج، مجموعة، أو الرئيسية)" : "Page (a product, collection or the home page)"}
+          <input value={url} onChange={(e) => setUrl(e.target.value)} className={`${input} mt-1`} dir="ltr" />
+        </label>
+        <label className="text-xs text-ink-muted">
+          {ar ? "أين ستنشرين الرابط" : "Where you'll share it"}
+          <select value={source} onChange={(e) => setSource(e.target.value)} className={`${input} mt-1`}>
+            {SOURCES_FOR_LINKS.map((s) => (
+              <option key={s.v} value={s.v}>
+                {ar ? s.ar : s.en}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs text-ink-muted">
+          {ar ? "اسم الحملة" : "Campaign name"}
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={ar ? "مثال: تخفيضات الشتاء" : "e.g. Winter sale"} className={`${input} mt-1`} />
+        </label>
+        <div className="flex items-center gap-2 md:col-span-3">
+          <div className="min-w-0 flex-1 truncate rounded-xl bg-surface-page px-3 py-2.5 font-mono text-xs text-ink" dir="ltr">
+            {built || (ar ? "اكتبي اسم الحملة لإنشاء الرابط" : "Type a campaign name to make the link")}
+          </div>
+          <button
+            disabled={!built}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(built);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1800);
+              } catch {
+                /* clipboard blocked: the link is on screen to copy by hand */
+              }
+            }}
+            className="btn-primary h-10 gap-1.5 px-3 text-xs"
+          >
+            {copied ? <IcLink className="h-4 w-4" /> : <IcCopy className="h-4 w-4" />}
+            {copied ? (ar ? "تم النسخ" : "Copied") : ar ? "نسخ الرابط" : "Copy link"}
+          </button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function BroadcastCard({ wa, ar, lang }: { wa: WhatsAppSetup | null; ar: boolean; lang: "ar" | "en" }) {
+  const [pick, setPick] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<BroadcastResult | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const templates = wa && wa.configured && wa.ok ? wa.templates : [];
+  const chosen = templates.find((x) => `${x.name}|${x.language}` === pick) ?? null;
+  const audience = wa && wa.configured ? wa.audience : 0;
+
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Africa/Cairo" }).format(new Date()));
+  const quiet = hour < 9 || hour >= 21;
+
+  async function send() {
+    if (!chosen) return;
+    const ok = window.confirm(
+      ar
+        ? `إرسال القالب «${chosen.name}» إلى ${audience} عميل على واتساب؟ لا يمكن التراجع.`
+        : `Send the template "${chosen.name}" to ${audience} customers on WhatsApp? This can't be undone.`,
+    );
+    if (!ok) return;
+    setBusy(true);
+    setErr(null);
+    setResult(null);
+    const r = await broadcastWhatsApp(chosen.name, chosen.language);
+    setBusy(false);
+    if (r.ok) setResult(r.data);
+    else setErr(r.error);
+  }
+
+  return (
+    <div id="broadcast" className="scroll-mt-4">
+      <Card>
+        <SectionHeader title={ar ? "رسالة واتساب جماعية" : "WhatsApp broadcast"} />
+        <div className="space-y-3 px-5 pb-5">
+          {!wa ? (
+            <div className="h-24 animate-pulse rounded-xl bg-surface-page" />
+          ) : !wa.configured ? (
+            <div className="rounded-xl border border-dashed border-line p-3 text-sm text-ink-muted">
+              <div className="font-medium text-ink">{ar ? "واتساب بيزنس غير متصل بعد" : "WhatsApp Business not connected yet"}</div>
+              <p className="mt-1 text-xs leading-relaxed">
+                {ar
+                  ? "الإرسال الجماعي يستخدم WhatsApp Cloud API بقوالب معتمدة من ميتا. أضيفي هذه القيم في إعدادات الخادم:"
+                  : "Broadcasts go through the WhatsApp Cloud API using templates Meta has approved. Set these values on the server:"}
+              </p>
+              <ul className="mt-1.5 space-y-0.5 font-mono text-[11px] text-ink" dir="ltr">
+                {(wa.missing.length ? wa.missing : ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_BUSINESS_ACCOUNT_ID"]).map((m) => (
+                  <li key={m}>{m}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs">
+                {ar ? "حتى ذلك الحين، زر «تذكير» في السلات المتروكة يفتح واتساب من جهازك." : "Until then, “Remind” on abandoned carts opens WhatsApp on your own device."}
+              </p>
+            </div>
+          ) : !wa.ok ? (
+            <div className="rounded-xl bg-rose-50 p-3 text-xs text-rose-700">
+              {ar ? "تعذّر قراءة القوالب من واتساب: " : "Could not read the templates from WhatsApp: "}
+              <span dir="ltr">{wa.error}</span>
+            </div>
+          ) : (
+            <>
+              <select
+                value={pick}
+                onChange={(e) => {
+                  setPick(e.target.value);
+                  setResult(null);
+                }}
+                className="h-10 w-full rounded-xl border border-line bg-surface-page px-3 text-sm"
+              >
+                <option value="">{ar ? "اختاري قالباً معتمداً…" : "Choose an approved template…"}</option>
+                {templates.map((x) => (
+                  <option key={`${x.name}|${x.language}`} value={`${x.name}|${x.language}`}>
+                    {x.name} · {x.language} · {x.category.toLowerCase()}
+                  </option>
+                ))}
+              </select>
+              {chosen && <p className="whitespace-pre-line rounded-xl bg-surface-page p-3 text-xs text-ink">{chosen.body}</p>}
+              {templates.length === 0 && (
+                <p className="text-xs text-ink-muted">
+                  {ar ? "لا توجد قوالب معتمدة قابلة للإرسال الجماعي (نص فقط، ومتغير واحد على الأكثر للاسم)." : "No approved templates that can be broadcast (text only, at most one variable, for the name)."}
+                </p>
+              )}
+              {wa.skipped > 0 && (
+                <p className="text-[11px] text-ink-soft">
+                  {ar ? `تم تجاهل ${wa.skipped} قالب يحتاج صورة أو متغيرات أخرى.` : `${wa.skipped} templates skipped: they need an image or other variables.`}
+                </p>
+              )}
+            </>
+          )}
+
+          <div className={`flex items-center gap-3 rounded-xl p-3 ${quiet ? "bg-amber-50/70" : "bg-emerald-50/60"}`}>
+            <span className="text-base">{quiet ? "🌙" : "☀️"}</span>
+            <span className={`text-xs font-medium ${quiet ? "text-amber-800" : "text-emerald-800"}`}>
+              {quiet
+                ? ar
+                  ? "الوقت الآن خارج ساعات الإرسال المناسبة (٩ص–٩م بتوقيت القاهرة)"
+                  : "It's outside good sending hours now (9am–9pm Cairo)"
+                : ar
+                  ? "ساعات إرسال مناسبة (٩ص–٩م بتوقيت القاهرة)"
+                  : "Good sending hours (9am–9pm Cairo)"}
+            </span>
+          </div>
+
+          <button className="btn-primary w-full" disabled={!chosen || busy || audience === 0} onClick={send}>
+            <IcWhatsApp className="h-4 w-4" />
+            {busy ? (ar ? "جارٍ الإرسال…" : "Sending…") : ar ? `إرسال إلى ${num(audience, lang)} عميل` : `Send to ${num(audience, lang)} customers`}
+          </button>
+          {result && (
+            <p className="text-center text-xs font-medium text-emerald-700">
+              {ar ? `أُرسلت ${num(result.sent, lang)} · فشلت ${num(result.failed, lang)}` : `${num(result.sent, lang)} sent · ${num(result.failed, lang)} failed`}
+              {result.firstError && (
+                <span className="mt-1 block font-normal text-rose-600" dir="ltr">
+                  {result.firstError}
+                </span>
+              )}
+            </p>
+          )}
+          {err && (
+            <p className="text-center text-xs text-rose-600" dir="ltr">
+              {err}
+            </p>
+          )}
+        </div>
+      </Card>
+    </div>
   );
 }

@@ -1,6 +1,6 @@
-import { appCatalog, appMenus, SYNTHETIC, toCard, toCollection } from "@/lib/api/catalog";
+import { appCatalog, appMenus, requestLang, SYNTHETIC, toCard, toCollection } from "@/lib/api/catalog";
 import { attachSold, soldByProduct } from "@/lib/api/sold";
-import { getAppTheme } from "@/lib/app-theme-service";
+import { themeForRequest } from "@/lib/app-theme-request";
 import { getPaymentMethods } from "@/lib/payments-server";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { fail, ok } from "@/lib/api/http";
@@ -92,9 +92,14 @@ async function featuredReviews(limit: number) {
   }));
 }
 
-export async function GET() {
+/** `?lang=ar|en` (or Accept-Language) picks the language of product and collection names. */
+export async function GET(request: Request) {
   try {
-    const [theme, catalog] = await Promise.all([getAppTheme(), appCatalog()]);
+    const lang = requestLang(request);
+    // The theme and the home screen have to come from the same app, or the
+    // rows would be arranged by one brand's blocks and painted in another's
+    // colours. One helper decides it for all three theme endpoints.
+    const [theme, catalog] = await Promise.all([themeForRequest(request), appCatalog(lang)]);
     const collections = catalog.collections.filter((c) => c.handle !== SYNTHETIC);
 
     // Which collections any block actually asks for, and how many products
@@ -200,6 +205,7 @@ export async function GET() {
       reviews: reviewsLimit ? await featuredReviews(reviewsLimit) : [],
       lives: wantsLives ? await homeLives() : [],
       productCount: catalog.products.length,
+      lang,
       // What the checkout will actually offer, so a strip on the home screen
       // cannot name a provider that was switched off in settings. Both
       // languages travel: this route does not know which one is reading it.

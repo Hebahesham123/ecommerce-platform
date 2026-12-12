@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n, egp, num } from "@/lib/i18n";
 import { collectionHandle } from "@/lib/collections";
@@ -52,6 +52,7 @@ type Product = {
   image: string | null;
   category: string;
   vendor: string | null;
+  productType: string | null;
   status: ProductStatus;
   variants: number;
   available: number;
@@ -78,6 +79,7 @@ function groupProducts(items: InventoryItem[]): Product[] {
       image: first.imageUrl ?? null,
       category: group[0].category ?? "—",
       vendor: group[0].vendor ?? null,
+      productType: group[0].productType ?? null,
       status: group[0].status ?? "active",
       variants: group.length,
       available,
@@ -151,6 +153,20 @@ export default function ProductsPage() {
     [items],
   );
 
+  // /products?edit=<product id> opens that product's editor straight away
+  // (Products → Translations links here), as /collections?edit= does.
+  const openedFromQuery = useRef(false);
+  useEffect(() => {
+    if (openedFromQuery.current || loading || allProducts.length === 0) return;
+    const wanted = new URLSearchParams(window.location.search).get("edit");
+    if (!wanted) return;
+    openedFromQuery.current = true;
+    const hit = allProducts.find((p) => p.items.some((i) => i.productId === wanted || i.id === wanted));
+    if (hit) openProduct(hit);
+    // openProduct only sets state; running again on its identity would reopen a closed editor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, allProducts]);
+
   const categories = useMemo(() => {
     const s = new Set<string>();
     for (const p of allProducts) if (p.category?.trim() && p.category !== "—") s.add(p.category.trim());
@@ -185,7 +201,7 @@ export default function ProductsPage() {
       if (category !== "all" && p.category !== category) return false;
       if (stock !== "all" && withStatus(p) !== stock) return false;
       if (needle) {
-        const hay = `${p.name} ${p.category} ${p.vendor ?? ""}`.toLowerCase();
+        const hay = `${p.name} ${p.category} ${p.vendor ?? ""} ${p.productType ?? ""}`.toLowerCase();
         if (!hay.includes(needle)) return false;
       }
       return true;
@@ -304,18 +320,16 @@ export default function ProductsPage() {
             )}
           </span>
           <span className="min-w-0">
-            <span className="block truncate font-medium text-ink">{p.name}</span>
-            {p.vendor && <span className="block truncate text-xs font-normal text-ink-soft">{p.vendor}</span>}
+            <span className="block max-w-[22rem] truncate font-medium text-ink" title={p.name}>{p.name}</span>
           </span>
         </span>
       ),
     },
     {
-      key: "price",
-      header: t("col_price"),
-      rank: "primary",
-      align: "end",
-      cell: (p) => <span className="font-semibold text-ink">{priceLabel(p)}</span>,
+      key: "status",
+      header: t("col_status"),
+      rank: "secondary",
+      cell: (p) => <StatusPill label={t(`st_${p.status}`)} tone={statusPill[p.status]} />,
     },
     {
       key: "inventory",
@@ -324,10 +338,11 @@ export default function ProductsPage() {
       cell: (p) => <span className={invTone(withStatus(p))}>{invLabel(p)}</span>,
     },
     {
-      key: "status",
-      header: t("col_status"),
-      rank: "secondary",
-      cell: (p) => <StatusPill label={t(`st_${p.status}`)} tone={statusPill[p.status]} />,
+      key: "price",
+      header: t("col_price"),
+      rank: "primary",
+      align: "end",
+      cell: (p) => <span className="font-semibold text-ink">{priceLabel(p)}</span>,
     },
     {
       key: "category",
@@ -348,6 +363,40 @@ export default function ProductsPage() {
           <Badge className="bg-slate-100 text-ink-muted">{p.category}</Badge>
         ),
       hideBelow: "lg",
+    },
+    {
+      key: "type",
+      header: t("fld_product_type"),
+      rank: "secondary",
+      cell: (p) => <span className="text-ink-muted">{p.productType?.trim() || "—"}</span>,
+      hideBelow: "lg",
+    },
+    {
+      key: "vendor",
+      header: t("fld_vendor"),
+      rank: "secondary",
+      cell: (p) => <span className="text-ink-muted">{p.vendor?.trim() || "—"}</span>,
+      hideBelow: "lg",
+    },
+    {
+      // How a customer sees it, in the published theme, drafts too.
+      // See /products/open.
+      key: "open",
+      header: "",
+      rank: "secondary",
+      align: "end",
+      cell: (p) => {
+        const id = p.items[0]?.id;
+        if (!id) return null;
+        const href = (mode: "preview") => `/products/open?id=${encodeURIComponent(id)}&mode=${mode}`;
+        return (
+          <span className="inline-flex gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+            <a href={href("preview")} target="_blank" rel="noopener" className="btn-ghost h-7 px-2 text-xs">
+              {ar ? "معاينة" : "Preview"}
+            </a>
+          </span>
+        );
+      },
     },
   ];
 

@@ -92,7 +92,7 @@ import { loadThemeEditor, saveTheme, type ThemeEditorData } from "./actions";
 const input =
   "h-9 w-full rounded-xl border border-line bg-surface-page px-3 text-sm text-ink outline-none transition focus:border-brand-600 focus:bg-surface";
 
-export function ThemeEditor() {
+export function ThemeEditor({ themeId }: { themeId?: string }) {
   const { lang } = useI18n();
   const ar = lang === "ar";
 
@@ -340,7 +340,7 @@ export function ThemeEditor() {
   }, [page, data, home]);
 
   useEffect(() => {
-    loadThemeEditor().then((r) => {
+    loadThemeEditor(themeId).then((r) => {
       if (!r.ok) return setMsg({ tone: "err", text: r.error });
       setData(r.data);
       dispatch({ kind: "load", theme: r.data.theme });
@@ -370,7 +370,9 @@ export function ThemeEditor() {
         ),
       )
       .catch(() => setHome({ collections: [], rows: {}, newArrivals: [], reviews: [] }));
-  }, []);
+    // Which theme to edit comes from the URL, so a different ?theme= is a
+    // different load rather than the same editor with the wrong row in it.
+  }, [themeId]);
 
   const dirty = useMemo(
     () => Boolean(draft) && JSON.stringify(draft) !== savedJson,
@@ -531,7 +533,10 @@ export function ThemeEditor() {
     if (!draft) return;
     setSaving(true);
     setMsg(null);
-    const res = await saveTheme(normalizeTheme(draft));
+    // The id the server resolved when it loaded, so a save with no ?theme= in
+    // the URL writes the row that was actually opened rather than resolving it
+    // a second time against a list that may have changed since.
+    const res = await saveTheme(normalizeTheme(draft), data?.themeId ?? themeId);
     setSaving(false);
     if (!res.ok) {
       setMsg({
@@ -1498,7 +1503,7 @@ export function ThemeEditor() {
                 }}
                 className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                   page === key
-                    ? "bg-ink text-white"
+                    ? "bg-brand-600 text-white"
                     : "bg-surface-page text-ink-muted hover:bg-surface-hover"
                 }`}
               >

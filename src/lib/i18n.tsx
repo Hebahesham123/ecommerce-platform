@@ -38,6 +38,7 @@ const dict = {
   nav_orders: { ar: "الطلبات", en: "Orders" },
   nav_products: { ar: "المنتجات", en: "Products" },
   nav_customers: { ar: "العملاء", en: "Customers" },
+  nav_segments: { ar: "الشرائح", en: "Segments" },
   nav_couriers: { ar: "الشحن والمندوبين", en: "Couriers" },
   nav_payments: { ar: "تكامل الدفع", en: "Payment integration" },
   nav_inbox: { ar: "المحادثات", en: "Inbox" },
@@ -68,6 +69,13 @@ const dict = {
   dt_less: { ar: "إخفاء التفاصيل", en: "Hide details" },
   dt_select_all: { ar: "تحديد الكل", en: "Select all" },
   group_store: { ar: "المتجر", en: "Store" },
+  group_orders: { ar: "الطلبات", en: "Orders" },
+  menu_title: { ar: "القائمة", en: "Menu" },
+  group_products: { ar: "المنتجات", en: "Products" },
+  group_customers: { ar: "العملاء", en: "Customers" },
+  group_delivery: { ar: "الشحن والتوصيل", en: "Delivery" },
+  group_marketing: { ar: "التسويق", en: "Marketing" },
+  group_finance: { ar: "الحسابات والدفع", en: "Finance" },
   group_engage: { ar: "التواصل", en: "Engage" },
 
   // Beauty Bar Society (loyalty)
@@ -361,6 +369,58 @@ const dict = {
   group_app: { ar: "التطبيق", en: "App" },
   nav_app_home: { ar: "نظرة عامة", en: "Overview" },
   nav_app_theme: { ar: "مظهر التطبيق", en: "App theme" },
+  // ---- App → Themes: more than one app, and more than one theme in each ----
+  app_themes_subtitle: {
+    ar: "تطبيق لكل علامة، ومظاهر متعددة لكل تطبيق — واحد مباشر والباقي مسودات",
+    en: "An app per brand, and as many themes in each as you like — one live, the rest drafts",
+  },
+  app_brand: { ar: "التطبيق", en: "App" },
+  app_brands: { ar: "التطبيقات", en: "Apps" },
+  add_app: { ar: "إضافة تطبيق", en: "Add app" },
+  add_app_theme: { ar: "إضافة مظهر", en: "Add theme" },
+  app_default_brand: { ar: "الافتراضي", en: "Default" },
+  app_make_default: { ar: "اجعله الافتراضي", en: "Make default" },
+  app_bundle_id: { ar: "معرّف الحزمة", en: "Bundle id" },
+  app_bundle_id_hint: {
+    ar: "مثل com.beautybar.app — لا يمكن تغييره بعد النشر في المتاجر",
+    en: "Like com.beautybar.app — it can never be changed once the app is published",
+  },
+  app_theme_live: { ar: "مباشر", en: "Live" },
+  app_theme_draft: { ar: "مسودة", en: "Draft" },
+  app_theme_customize: { ar: "تخصيص", en: "Customize" },
+  no_app_themes: { ar: "لا توجد مظاهر بعد", en: "No themes yet" },
+  delete_app_confirm: {
+    ar: "حذف هذا التطبيق وكل مظاهره؟ لا يمكن التراجع.",
+    en: "Delete this app and every theme in it? This cannot be undone.",
+  },
+  delete_app_theme_confirm: {
+    ar: "حذف هذا المظهر؟ لا يمكن التراجع.",
+    en: "Delete this theme? This cannot be undone.",
+  },
+  app_brand_err_last: {
+    ar: "هذا هو التطبيق الوحيد — التطبيقات المثبتة لن تجد مظهرًا تقرأه.",
+    en: "This is the only app — the installed apps would have no theme to read.",
+  },
+  app_brand_err_default: {
+    ar: "هذا هو التطبيق الافتراضي. اجعلي تطبيقًا آخر الافتراضي أولًا.",
+    en: "This is the default app. Make another app the default first.",
+  },
+  app_theme_err_live: {
+    ar: "هذا هو المظهر المباشر. انشري مظهرًا آخر أولًا.",
+    en: "This is the live theme. Publish another one first.",
+  },
+  app_theme_err_last: {
+    ar: "هذا هو المظهر الوحيد لهذا التطبيق.",
+    en: "This is the app's only theme.",
+  },
+  app_bundle_err: {
+    ar: "معرّف الحزمة يقبل الحروف والأرقام والنقاط فقط، مثل com.beautybar.app",
+    en: "A bundle id takes letters, digits and dots only, like com.beautybar.app",
+  },
+  app_brands_migration_missing: {
+    ar: "شغّلي supabase/migrations/0094_app_brands.sql لإضافة تطبيقات ومظاهر متعددة.",
+    en: "Run supabase/migrations/0094_app_brands.sql to add more apps and themes.",
+  },
   nav_app_orders: { ar: "طلبات التطبيق", en: "App orders" },
   nav_app_requests: { ar: "طلبات التطبيق", en: "App requests" },
   nav_app_connect: { ar: "ربط التطبيق", en: "Connect" },
@@ -418,6 +478,7 @@ const dict = {
   group_inventory: { ar: "المخزون", en: "Inventory" },
   nav_inventory: { ar: "المخزون", en: "Inventory" },
   nav_locations: { ar: "المواقع", en: "Locations" },
+  nav_translations: { ar: "الترجمات", en: "Translations" },
   inventory_subtitle: { ar: "تتبّع الكميات لكل منتج عبر مواقعك", en: "Track quantities for each product across your locations" },
   locations_subtitle: { ar: "مخازنك وفروعك التي تحتفظ بالمخزون", en: "The warehouses & branches that hold your stock" },
 
@@ -562,6 +623,7 @@ const dict = {
 
   // ---- Collections (merchandising groups rendered by the theme) ----
   nav_collections: { ar: "التصنيفات", en: "Collections" },
+  nav_bundles: { ar: "الباقات", en: "Bundles" },
   collections_subtitle: {
     ar: "جمّع منتجاتك في تصنيفات تظهر مباشرة في القالب",
     en: "Group products into collections your theme renders live",
@@ -580,6 +642,7 @@ const dict = {
   coll_rule_category: { ar: "حسب الفئة", en: "By category" },
   coll_rule_vendor: { ar: "حسب المورّد", en: "By vendor" },
   coll_rule_tag: { ar: "حسب الوسم", en: "By tag" },
+  coll_rule_smart: { ar: "تلقائية (شروط)", en: "Automated" },
   coll_rule_value: { ar: "القيمة", en: "Value" },
   coll_select_all: { ar: "تحديد الكل", en: "Select all" },
   coll_deselect_all: { ar: "إلغاء التحديد", en: "Deselect all" },
@@ -639,7 +702,7 @@ export function LangProvider({
 }) {
   // English is the default; Arabic is one tap away in the top bar and is
   // remembered per browser.
-  const [lang, setLang] = useState<Lang>(initialLang ?? "en");
+  const [lang, setLang] = useState<Lang>(initialLang ?? "ar");
 
   useEffect(() => {
     // The server already knew the language: trusting localStorage here would

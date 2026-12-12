@@ -1,5 +1,7 @@
 "use client";
 
+import { ProductThumb, ThumbStack } from "@/components/product-thumb";
+
 import { useEffect, useMemo, useState } from "react";
 import { useI18n, egp, num } from "@/lib/i18n";
 import {
@@ -28,7 +30,7 @@ import {
   usePagination,
   type PillTone,
 } from "@/components/dashboard-ui";
-import { IcRefresh, IcCash, IcAlert, IcX, IcImage, IcInventory } from "@/components/icons";
+import { IcRefresh, IcCash, IcAlert, IcX, IcInventory } from "@/components/icons";
 import { ChannelBadge } from "@/components/channel-badge";
 import { CHANNELS, CHANNEL_LABELS, type Channel } from "@/lib/channel";
 
@@ -165,6 +167,20 @@ export function ReturnsList({ lockChannel }: { lockChannel?: Channel } = {}) {
             #{r.orderNumber}
           </span>
         </span>
+      ),
+    },
+    {
+      // What is being sent back, at a glance: the merchant knows the
+      // products by sight long before by SKU.
+      key: "products",
+      header: ar ? "المنتجات" : "Products",
+      rank: "primary",
+      cell: (r) => (
+        <ThumbStack
+          items={r.lines
+            .filter((l) => l.direction === "return")
+            .map((l) => ({ src: l.imageUrl, title: l.productName }))}
+        />
       ),
     },
     {
@@ -484,14 +500,7 @@ function RequestDrawer({
         <ul className="divide-y divide-line rounded-xl border border-line">
           {lines.map((l) => (
             <li key={l.id} className="flex items-center gap-3 px-3 py-2.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-surface-page">
-                {l.imageUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={l.imageUrl} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  <IcImage className="h-4 w-4 text-ink-soft" />
-                )}
-              </div>
+              <ProductThumb src={l.imageUrl} title={l.productName} size={56} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium text-ink">{l.productName}</div>
                 <div className="text-xs text-ink-soft">

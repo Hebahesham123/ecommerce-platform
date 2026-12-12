@@ -30,7 +30,9 @@ const config: Config = {
         line: "rgb(var(--line) / <alpha-value>)",
       },
       fontFamily: {
-        sans: ["var(--font-app)", "system-ui", "sans-serif"],
+        // --font-ui is Tajawal everywhere, and Nunito-then-Tajawal inside .admin-ui
+        // (globals.css), so the storefront keeps its face.
+        sans: ["var(--font-ui)", "system-ui", "sans-serif"],
       },
       boxShadow: {
         card: "0 1px 2px rgba(15,23,42,0.04), 0 1px 3px rgba(15,23,42,0.06)",

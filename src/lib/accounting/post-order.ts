@@ -35,12 +35,16 @@ const DEBIT_CODE_BY_METHOD: Record<string, string> = {
 };
 
 const SALES_CODE = "401";
+/** Sales returns (0090). A refund debits it; without it, Sales itself. */
+const RETURNS_CODE = "402";
 
 export async function postOrderSaleToJournal(input: {
   method: string;
   amount: number;
   orderNumber?: string | null;
   note?: string;
+  /** "refund": money going back — Debit sales returns / Credit cash·bank·card. */
+  kind?: "sale" | "refund";
 }): Promise<string | null> {
   try {
     const amount = Number(input.amount);
@@ -60,10 +64,15 @@ export async function postOrderSaleToJournal(input: {
       .from("accounts")
       .select("id,code")
       .eq("entity_id", entityId)
-      .in("code", [debitCode, SALES_CODE]);
+      .in("code", [debitCode, SALES_CODE, RETURNS_CODE]);
     const byCode = new Map((accs ?? []).map((a: Record<string, unknown>) => [String(a.code), String(a.id)]));
-    const debitId = byCode.get(debitCode);
-    const creditId = byCode.get(SALES_CODE);
+    const isRefund = input.kind === "refund";
+    // A sale: Debit cash·bank·card / Credit sales. A refund is the mirror:
+    // Debit sales returns (or sales) / Credit the account the money left from.
+    const moneyId = byCode.get(debitCode);
+    const incomeId = isRefund ? byCode.get(RETURNS_CODE) ?? byCode.get(SALES_CODE) : byCode.get(SALES_CODE);
+    const debitId = isRefund ? incomeId : moneyId;
+    const creditId = isRefund ? moneyId : incomeId;
     if (!debitId || !creditId) return null; // chart not seeded — nothing to post to
 
     let entryNo = 1;
@@ -81,7 +90,7 @@ export async function postOrderSaleToJournal(input: {
         entity_id: entityId,
         entry_no: entryNo,
         date: new Date().toISOString().slice(0, 10),
-        description: `${input.note || "تحصيل طلب"}${ref ? ` · ${ref}` : ""} (${method})`,
+        description: `${input.note || (isRefund ? "مردودات" : "تحصيل طلب")}${ref ? ` · ${ref}` : ""} (${method})`,
         ref_no: ref,
       })
       .select("id")
@@ -90,8 +99,8 @@ export async function postOrderSaleToJournal(input: {
 
     const entryId = String(entry.id);
     await sb.from("journal_lines").insert([
-      { entry_id: entryId, account_id: debitId, debit: amount, credit: 0, line_no: 0, description: "تحصيل" },
-      { entry_id: entryId, account_id: creditId, debit: 0, credit: amount, line_no: 1, description: "مبيعات" },
+      { entry_id: entryId, account_id: debitId, debit: amount, credit: 0, line_no: 0, description: isRefund ? "مردودات مبيعات" : "تحصيل" },
+      { entry_id: entryId, account_id: creditId, debit: 0, credit: amount, line_no: 1, description: isRefund ? "رد للعميل" : "مبيعات" },
     ]);
     return entryId;
   } catch {
