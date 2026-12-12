@@ -1,5 +1,6 @@
 import { priceCart, type CartRequestLine } from "@/lib/cart-pricing";
 import { bodyOf, int, ok, str } from "@/lib/api/http";
+import { localizedProductNameByVariant, requestLang } from "@/lib/api/catalog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,5 +23,13 @@ export async function POST(request: Request) {
     })
     .filter((l) => l.itemId && l.quantity > 0);
 
-  return ok(await priceCart(lines));
+  const priced = await priceCart(lines);
+  // Product names in the language asked for (?lang / Accept-Language); prices,
+  // stock and ids are the database's, untouched.
+  try {
+    const nameOf = await localizedProductNameByVariant(requestLang(request));
+    return ok({ ...priced, lines: priced.lines.map((l) => ({ ...l, productName: nameOf(l.itemId, l.productName) })) });
+  } catch {
+    return ok(priced);
+  }
 }

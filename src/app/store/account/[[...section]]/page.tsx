@@ -4,8 +4,9 @@ import { getMyLoyalty } from "../../loyalty-actions";
 import { getPageCopy } from "@/lib/page-copy-server";
 import { PAGE_COPY } from "@/lib/page-copy";
 import AccountApp, { type PageKey } from "../account-app";
+import { localTitle } from "@/lib/store-locale";
 
-export const metadata = { title: "My account" };
+export const generateMetadata = () => localTitle("My account", "حسابي");
 
 // The session lives in a cookie, so this can never be static.
 export const dynamic = "force-dynamic";

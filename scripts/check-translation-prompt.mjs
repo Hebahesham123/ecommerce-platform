@@ -14,7 +14,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = path.join(ROOT, "node_modules", ".cache", "check-translation-prompt");
 fs.mkdirSync(tmp, { recursive: true });
 // The pure modules, compiled next door; "@/lib/x" imports point at each other.
-for (const n of ["ai-copy-rules", "content-translations", "translation-backfill", "source-fix"]) {
+for (const n of ["ai-copy-rules", "content-translations", "translation-backfill", "source-fix", "translate-guard", "translation-sweep", "money-format"]) {
   fs.writeFileSync(
     path.join(tmp, `${n}.mjs`),
     ts.transpileModule(
@@ -26,6 +26,10 @@ for (const n of ["ai-copy-rules", "content-translations", "translation-backfill"
 const R = await import(pathToFileURL(path.join(tmp, "ai-copy-rules.mjs")).href);
 const B = await import(pathToFileURL(path.join(tmp, "translation-backfill.mjs")).href);
 const F = await import(pathToFileURL(path.join(tmp, "source-fix.mjs")).href);
+const G = await import(pathToFileURL(path.join(tmp, "translate-guard.mjs")).href);
+const S = await import(pathToFileURL(path.join(tmp, "translation-sweep.mjs")).href);
+const M = await import(pathToFileURL(path.join(tmp, "money-format.mjs")).href);
+const C = await import(pathToFileURL(path.join(tmp, "content-translations.mjs")).href);
 
 // Both prompts must go through copyRulesFor, or the rules below never reach the model.
 const content = fs.readFileSync(path.join(ROOT, "src/lib/ai-content.ts"), "utf8");
@@ -296,7 +300,7 @@ ok("the page's actions run the shared module", /from "@\/lib\/translation-backfi
 ok("each page request translates one item", /export async function translateOne\(kind: "products" \| "collections", id: string/.test(actions));
 ok("the page's AI timeout keeps two calls under the proxy's 120 s", (() => { const m = actions.match(/AI_TIMEOUT_MS = ([\d_]+)/); return m && 2 * Number(m[1].replace(/_/g, "")) < 120_000; })());
 const exported = [...actions.matchAll(/export async function (\w+)\([^)]*\)[^\n]*\{\s*\n\s*(.*)/g)];
-ok("every page action starts with requireAdmin()", exported.length === 6 && exported.every((m) => /^await requireAdmin\(\);/.test(m[2])), exported.map((m) => m[1]).join());
+ok("every page action starts with requireAdmin()", exported.length === 10 && exported.every((m) => /^await requireAdmin\(\);/.test(m[2])), exported.map((m) => m[1]).join());
 
 // ---- 10. bulk fixes for source problems (src/lib/source-fix.ts) --------------------
 {
@@ -418,6 +422,204 @@ ok("the plan asks products_sync_is_scoped() first", /const scoped = await syncIs
 ok("the products row gets only the columns that change", /if \(to\.description !== from\.description\) patch\.description/.test(fixActions) && /update\(patch\)/.test(fixActions));
 ok("delete_line is no longer accepted", !/"delete_line"/.test(fixActions.match(/function validFix[\s\S]*?\n\}/)[0]));
 ok("writes check the text is still what was read", /\.eq\("title", from\.title\)/.test(fixActions) && /q\.eq\("description", was\)/.test(fixActions));
+
+
+// ---- 11. the /translate proxy (src/lib/translate-guard.ts) ----------------------------
+{
+  const H = (o) => ({ get: (k) => o[k.toLowerCase()] ?? null });
+  const url = "http://127.0.0.1:3000/shop/translate";
+  ok("translate: same host by Origin is accepted", G.fromOwnPage(H({ origin: "https://shop.example", host: "shop.example" }), url));
+  ok("translate: same host behind the proxy (x-forwarded-host)", G.fromOwnPage(H({ origin: "https://shop.example", "x-forwarded-host": "shop.example", host: "web:3000" }), url));
+  ok("translate: another site's Origin is refused", !G.fromOwnPage(H({ origin: "https://evil.example", host: "shop.example" }), url));
+  ok("translate: no Origin, same-host Referer is accepted", G.fromOwnPage(H({ referer: "https://shop.example/shop/products/x", host: "shop.example" }), url));
+  ok("translate: neither Origin nor Referer is refused", !G.fromOwnPage(H({ host: "shop.example" }), url));
+  ok("translate: Origin wins over a matching Referer", !G.fromOwnPage(H({ origin: "https://evil.example", referer: "https://shop.example/", host: "shop.example" }), url));
+
+  const lim = G.createRateLimiter(G.TRANSLATE_LIMIT.max, G.TRANSLATE_LIMIT.windowMs);
+  let allowed = 0;
+  for (let i = 0; i < 31; i++) if (lim.take("1.2.3.4", 1000)) allowed++;
+  ok("translate: 30 calls a minute per IP, the 31st is refused", allowed === 30 && G.TRANSLATE_LIMIT.max === 30);
+  ok("translate: another IP has its own count", lim.take("5.6.7.8", 1000));
+  ok("translate: a new minute starts again", lim.take("1.2.3.4", 1000 + 60_000));
+  ok("translate: callerIp is the first X-Forwarded-For", G.callerIp(H({ "x-forwarded-for": "9.9.9.9, 10.0.0.1" })) === "9.9.9.9");
+
+  for (const [txt, want] of [
+    ["Silk scarf in soft pink", true],
+    ["Size 38", true],
+    ["Add to cart", true],
+    ["mona@example.com", false],
+    ["01012345678", false],
+    ["+20 101 234 5678", false],
+    ["Order #1234", false],
+    ["#1234", false],
+    ["EGP 1,250.00", false],
+    ["1,250.00", false],
+    ["250 ج.م", false],
+    ["E£990", false],
+    ["123-456 / 789", false],
+    ["—", false],
+    ["x".repeat(301), false],
+  ])
+    ok(`translate: translatable(${JSON.stringify(txt.length > 40 ? txt.slice(0, 12) + "…" : txt)}) = ${want}`, G.translatable(txt) === want);
+  for (const p of ["/account", "/account/orders", "/checkout", "/cart/checkout", "/order/1001", "/login", "/signup", "/requests", "/returns", "/exchange", "/account?x=1"])
+    ok(`translate: no translator on ${p}`, !G.machineTranslationAllowed(p));
+  for (const p of ["/", "/products/silk-scarf", "/collections/bags", "/reviews", "/happy-customers", "/cart", "/search", "/accounts-info"])
+    ok(`translate: translator on ${p}`, G.machineTranslationAllowed(p));
+
+  const handler = fs.readFileSync(path.join(ROOT, "src/lib/storefront-handler.ts"), "utf8");
+  const tr = handler.slice(handler.indexOf('if (path === "/translate")'), handler.indexOf('if (path === "/nudge/event")'));
+  ok("translate: the handler checks the origin, then the limit, before translating", tr.indexOf("fromOwnPage(") >= 0 && tr.indexOf("fromOwnPage(") < tr.indexOf("translateLimiter.take(") && tr.indexOf("translateLimiter.take(") < tr.indexOf("translateBatch("));
+  ok("translate: 403 and 429", /403\)/.test(tr) && /429\)/.test(tr) && /Retry-After/.test(tr));
+  ok("translate: only translatable strings are sent, the rest come back as they were", /q\.filter\(translatable\)/.test(tr) && /got\.get\(s\) \?\? s/.test(tr));
+  ok("translate: the script is injected per page with machineTranslationAllowed(path)", /localizationScript\(mount, keepAsIs, machineTranslationAllowed\(path\)\)/.test(handler));
+  ok("translate: without translation the script keeps the toggle and RTL and stops", /\$\{translate \? "" : "return;\\n"\}var CK=/.test(handler));
+}
+
+// ---- 12. stale translations (source_hash / ai_hash) -----------------------------------
+{
+  const t = store();
+  const sb = db(t);
+  const r = await B.translateProduct(sb, ID(1), fakeTranslate([]));
+  const saved = t.products[0].translations.ar;
+  ok("stamps: a machine translation keeps source_hash and ai_hash", r.status === "ok" && /^[0-9a-f]{8}$/.test(saved.source_hash ?? "") && saved.ai_hash === C.textHash(saved), JSON.stringify(saved));
+  ok("stamps: the cleaner keeps valid stamps, drops others", C.cleanProductTranslations({ ar: { title: "x", source_hash: "abcdef12", ai_hash: "nope" } }).ar.source_hash === "abcdef12" && !("ai_hash" in C.cleanProductTranslations({ ar: { title: "x", ai_hash: "nope" } }).ar));
+  ok("stamps: no stamps without text", !C.cleanProductTranslations({ ar: { source_hash: "abcdef12" } }).ar);
+  let plan = await B.planProducts(sb);
+  ok("stale: a fresh translation is not out of date", plan.stale.length === 0 && plan.staleEdited.length === 0);
+  ok("stale: old translations without a hash are never counted", !plan.stale.some((x) => x.id === ID(2)) && !plan.staleEdited.some((x) => x.id === ID(2)));
+  t.inventory_items[0].description = "A roomy tote, now in suede. • Gold zip • Inner pocket";
+  plan = await B.planProducts(sb);
+  ok("stale: the original changed → out of date", plan.stale.map((x) => x.id).join() === ID(1), JSON.stringify(plan.stale));
+  const calls = [];
+  const r2 = await B.retranslateProduct(sb, ID(1), fakeTranslate(calls));
+  ok("stale: re-translate makes it again, with the new source hash", r2.status === "ok" && calls.length === 1 && t.products[0].translations.ar.source_hash === C.sourceHash("Black Tote Bag", t.inventory_items[0].description));
+  plan = await B.planProducts(sb);
+  ok("stale: and it is no longer out of date", plan.stale.length === 0);
+  // Edited by hand, then the original changes: listed, never replaced.
+  t.products[0].translations.ar.title = "حقيبة توت سوداء (معدّلة)";
+  t.inventory_items[0].description = "Changed again.";
+  plan = await B.planProducts(sb);
+  ok("stale: edited by hand → listed apart", plan.stale.length === 0 && plan.staleEdited.map((x) => x.id).join() === ID(1));
+  const c3 = [];
+  const r3 = await B.retranslateProduct(sb, ID(1), fakeTranslate(c3));
+  ok("stale: an edited translation is never re-translated (no AI call)", r3.status === "skipped" && r3.reason === "edited_by_hand" && !c3.length && t.products[0].translations.ar.title === "حقيبة توت سوداء (معدّلة)");
+  const r4 = await B.retranslateProduct(sb, ID(2), fakeTranslate([]));
+  ok("stale: a translation without a hash is 'up to date'", r4.status === "skipped" && r4.reason === "up_to_date");
+  // Edited while the AI works: kept.
+  const t5 = store();
+  const sb5 = db(t5);
+  await B.translateProduct(sb5, ID(1), fakeTranslate([]));
+  t5.inventory_items[0].description = "New source.";
+  const r5 = await B.retranslateProduct(sb5, ID(1), fakeTranslate([], async () => { t5.products[0].translations.ar.title = "typed meanwhile"; }));
+  ok("stale: an edit made while the AI works wins", r5.status === "skipped" && r5.reason === "translated_meanwhile" && t5.products[0].translations.ar.title === "typed meanwhile");
+  // Collections too.
+  const t6 = store();
+  const sb6 = db(t6);
+  await B.translateCollection(sb6, ID(5), fakeTranslate([]));
+  t6.collections[0].description = "Every bag we make";
+  const pc = await B.planCollections(sb6);
+  ok("stale: collections are checked the same way", pc.stale.map((x) => x.id).join() === ID(5));
+  // Filling SEO is not an edit.
+  const t7 = store();
+  const sb7 = db(t7);
+  await B.translateProduct(sb7, ID(1), fakeTranslate([]));
+  const p7 = await B.planProducts(sb7);
+  await B.fillMissingSeo(sb7, p7.seoMissing);
+  const a7 = t7.products[0].translations.ar;
+  ok("stale: filling SEO keeps the translation 'as the AI wrote it'", Boolean(a7.seo_title) && a7.ai_hash === C.textHash(a7), JSON.stringify(a7));
+  const editor = fs.readFileSync(path.join(ROOT, "src/app/(admin)/inventory/product-editor.tsx"), "utf8");
+  ok("stale: the editor keeps the stamps when it saves a translation", /\.\.\.\(trAll\[otherLang\] \?\? \{\}\),\s*title: other\.title/.test(editor));
+}
+
+// ---- 13. the automatic sweep (src/lib/translation-sweep.ts) ----------------------------
+{
+  const NOW = new Date("2026-12-12T10:00:00Z");
+  const rig = (config, over = {}) => {
+    const t = store();
+    t.products.push(P(ID(7), "Gold Ring"), P(ID(8), "Leather Belt"), P(ID(9), "Wool Hat"), { ...P("aaaaaaaa-0000-4000-8000-000000000000", "Cotton Tee") }, P("bbbbbbbb-0000-4000-8000-000000000000", "Linen Dress"), P("cccccccc-0000-4000-8000-000000000000", "Silk Tie"));
+    const rows = { [S.CONFIG_ROW]: config, [S.STATUS_ROW]: over.status ?? null };
+    const audits = [];
+    const calls = [];
+    const deps = {
+      sb: db(t),
+      translate: over.translate ?? fakeTranslate(calls),
+      aiEnabled: async () => over.ai ?? true,
+      readRow: async (id) => structuredClone(rows[id] ?? null),
+      writeRow: async (id, d) => { rows[id] = structuredClone(d); },
+      audit: async (e) => { audits.push(e); },
+      now: () => over.now ?? NOW,
+    };
+    return { t, rows, audits, calls, deps };
+  };
+  {
+    const x = rig(null);
+    const run = await S.runSweep(x.deps);
+    ok("sweep: OFF by default: nothing translated, nothing written", !run.ran && run.reason === "off" && !x.calls.length && x.rows[S.STATUS_ROW] === null);
+    ok("sweep: default cap 50, OFF", S.cleanConfig(null).enabled === false && S.cleanConfig(null).daily_cap === 50);
+  }
+  {
+    const x = rig({ enabled: true, daily_cap: 50 });
+    const before = JSON.stringify(x.t.products[1].translations);
+    const run = await S.runSweep(x.deps);
+    const okIds = run.results.filter((r) => r.status === "ok").map((r) => r.id);
+    ok("sweep: ON: at most 5 per run", run.ran && run.results.length === 5 && x.calls.length === 5, run.results.map((r) => r.name).join());
+    ok("sweep: never touches an existing translation", JSON.stringify(x.t.products[1].translations) === before && !okIds.includes(ID(2)));
+    ok("sweep: never translates a flagged product", !run.results.some((r) => r.id === ID(3)));
+    ok("sweep: each write recorded in admin_audit", x.audits.length === okIds.length && x.audits.every((a) => a.action === "translations.auto_translate" && a.after_data?.ai_hash));
+    ok("sweep: today's counts and the last run are saved", x.rows[S.STATUS_ROW].translated === 5 && x.rows[S.STATUS_ROW].attempts === 5 && x.rows[S.STATUS_ROW].last_run_at === NOW.toISOString());
+  }
+  {
+    const x = rig({ enabled: true, daily_cap: 2 });
+    const r1 = await S.runSweep(x.deps);
+    const r2 = await S.runSweep(x.deps);
+    ok("sweep: the daily cap stops it", r1.results.length === 2 && x.calls.length === 2 && r2.reason === "cap_reached");
+    const r3 = await S.runSweep({ ...x.deps, now: () => new Date("2026-12-13T10:00:00Z") });
+    ok("sweep: a new day (Cairo) starts at zero", r3.ran && r3.results.length === 2 && x.calls.length === 4);
+  }
+  {
+    let n = 0;
+    const flaky = async (input) => (n++ === 0 ? null : { title: `عنوان ${input.title}`, description: "وصف", seoTitle: "", seoDescription: "" });
+    const x = rig({ enabled: true, daily_cap: 50 }, { translate: flaky });
+    const r1 = await S.runSweep(x.deps);
+    const failedId = r1.results.find((r) => r.status === "failed")?.id;
+    ok("sweep: a failure is recorded, not thrown", Boolean(failedId) && x.rows[S.STATUS_ROW].last_error?.includes("no_answer"));
+    const r2 = await S.runSweep({ ...x.deps, now: () => new Date(NOW.getTime() + 5 * 60_000) });
+    ok("sweep: a failed item waits before the next try", !r2.results.some((r) => r.id === failedId));
+    const r3 = await S.runSweep({ ...x.deps, now: () => new Date(NOW.getTime() + S.RETRY_AFTER_MS + 60_000) });
+    ok("sweep: …and is tried again later, and saved", r3.results.some((r) => r.id === failedId && r.status === "ok"));
+  }
+  {
+    const x = rig({ enabled: true, daily_cap: 50 }, { translate: async () => { throw new Error("boom"); } });
+    let threw = false;
+    try { await S.runSweep(x.deps); } catch { threw = true; }
+    ok("sweep: a translator that throws never makes the sweep throw", !threw && /boom/.test(x.rows[S.STATUS_ROW].last_error ?? ""));
+    const y = rig({ enabled: true, daily_cap: 50 }, { ai: false });
+    const ry = await S.runSweep(y.deps);
+    ok("sweep: AI off: no calls, says why", ry.reason === "ai_off" && !y.calls.length && y.rows[S.STATUS_ROW].last_error === "ai_off");
+    const z = rig({ enabled: true, daily_cap: 50 });
+    z.deps.sb = { from: () => { throw new Error("db down"); }, rpc: async () => ({ data: null, error: null }) };
+    const rz = await S.runSweep(z.deps);
+    ok("sweep: a database failure never throws either", rz.reason === "error" && /db down/.test(z.rows[S.STATUS_ROW].last_error ?? ""));
+  }
+  const inst = fs.readFileSync(path.join(ROOT, "src/instrumentation.ts"), "utf8");
+  const route = fs.readFileSync(path.join(ROOT, "src/app/api/translations/dispatch/route.ts"), "utf8");
+  ok("sweep: ticks every 5 minutes, with its own key", /every\("\/api\/translations\/dispatch", key, 90_000, 5 \* 60_000\)/.test(inst) && /TRANSLATE_DISPATCH_KEY = key/.test(inst));
+  ok("sweep: the route answers 404 without the key", /timingSafeEqual/.test(route) && /status: 404/.test(route));
+  ok("sweep: settings are stored in store_settings rows of its own", S.CONFIG_ROW === "translation_sweep" && S.STATUS_ROW === "translation_sweep_status");
+}
+
+// ---- 14. money in the Liquid storefront (src/lib/money-format.ts) -------------------------
+{
+  const old = (v) => { const n = Number(v); return Number.isFinite(n) ? (n / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"; };
+  const same = [0, 5, 99900, 123456, 1234567890, -500, "2500", null].every((v) => M.formatMoney(v, "EGP", "en") === `EGP ${old(v)}` && M.formatAmount(v, "en") === old(v));
+  ok("money: English is exactly as before", same && M.formatMoney(123400, "EGP") === "EGP 1,234.00");
+  ok("money: English without trailing zeros as before", M.formatMoney(123400, "EGP", "en", false) === "EGP 1234" && M.formatMoney(123450, "EGP", "en", false) === "EGP 1,234.50");
+  const arWant = `${(1234).toLocaleString("ar-EG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م`;
+  ok("money: Arabic as the checkout shows it (ar-EG digits, ج.م after)", M.formatMoney(123400, "EGP", "ar") === arWant && /[٠-٩]/.test(arWant), M.formatMoney(123400, "EGP", "ar"));
+  ok("money: theme money_format per language", M.moneyFormatString("EGP", "en") === "EGP {{amount}}" && M.moneyFormatString("EGP", "ar") === "{{amount}} ج.م");
+  const lr = fs.readFileSync(path.join(ROOT, "src/lib/liquid-render.ts"), "utf8");
+  ok("money: the Liquid filters use it with the shopper's locale", /const money = \(v: unknown\) => formatMoney\(v, currency, moneyLocale\)/.test(lr) && /money_without_trailing_zeros: \(v\) => formatMoney\(v, currency, moneyLocale, false\)/.test(lr));
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

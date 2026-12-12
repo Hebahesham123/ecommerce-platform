@@ -10,11 +10,16 @@ import type { ItemResult, PlanItem } from "@/lib/translation-backfill";
 import type { FixAction, Seg } from "@/lib/source-fix";
 import {
   fillSeoBatch,
+  getAutoTranslate,
   getTranslationReport,
+  nextOutOfDate,
   nextToTranslate,
   nextWithoutDescription,
+  retranslateOne,
+  saveAutoTranslate,
   translateOne,
   writeDescriptionOne,
+  type AutoTranslate,
   type SectionReport,
   type TranslationReport,
 } from "./actions";
@@ -39,6 +44,8 @@ function errorText(e: string, ar: boolean): string {
     not_configured: ["قاعدة البيانات غير متصلة.", "The database is not configured."],
     nothing_to_change: ["لا يوجد ما يتغيّر في هذه المجموعة.", "Nothing in this group would change."],
     already_undone: ["تم التراجع عن هذا الإصلاح من قبل.", "This fix was already undone."],
+    bad_cap: ["الحد اليومي لازم يكون رقم من 1 لـ 1000.", "The daily cap must be a number from 1 to 1000."],
+    cap_reached: ["وصل للحد اليومي.", "Daily cap reached."],
   };
   if (e.startsWith("audit_failed")) return ar ? "لم يُحفظ سجل الإصلاح، فلم يتغيّر شيء." : "The fix could not be recorded, so nothing was changed.";
   return m[e] ? m[e][ar ? 0 : 1] : e;
@@ -56,6 +63,8 @@ function reasonText(r: string | undefined, ar: boolean): string {
     described_meanwhile: ["أُضيف وصف أثناء العمل، لم يُغيَّر", "described meanwhile; left as is"],
     title_kept: ["العنوان لم يتغيّر: كان سيغيّر رابط المنتج", "title kept: it would change the product's address"],
     nothing_to_change: ["لا يتغيّر شيء", "nothing changes"],
+    up_to_date: ["الترجمة محدّثة بالفعل", "already up to date"],
+    edited_by_hand: ["اتعدّلت يدوياً بعد الترجمة الآلية، فما اتغيّرتش", "edited by hand since; left as is"],
     variants_differ: [
       "لم يُحفظ: تنويعاته تختلف عن بيانات المنتج، والحفظ كان سيستبدل وصفها. يحتاج migration 0089.",
       "Not saved: its variants differ from the product, and saving would replace their description. Needs migration 0089.",
@@ -311,6 +320,7 @@ export default function TranslationsPage() {
       {error && <Card className="mb-4 p-4 text-sm text-red-700">{errorText(error, ar)}</Card>}
       {loading && !report && <Card className="p-6 text-sm text-ink-soft">{ar ? "جارٍ التحميل…" : "Loading…"}</Card>}
       {report && !report.aiEnabled && <Card className="mb-4 p-4 text-sm text-amber-800">{errorText("ai_off", ar)}</Card>}
+      {report && <AutoTranslateCard ar={ar} />}
       {report && (
         <div className="space-y-6">
           <Section kind="products" data={report.products} aiOn={report.aiEnabled} ar={ar} onChanged={load} />
@@ -325,7 +335,7 @@ export default function TranslationsPage() {
 
 function Section({ kind, data, aiOn, ar, onChanged }: { kind: Kind; data: SectionReport; aiOn: boolean; ar: boolean; onChanged: () => void }) {
   const [includeFlagged, setIncludeFlagged] = useState(false);
-  const [mode, setMode] = useState<"translate" | "seo">("translate");
+  const [mode, setMode] = useState<"translate" | "seo" | "redo">("translate");
   const { s, setS, run, halt } = useRunner(ar);
   const products = kind === "products";
 
@@ -335,6 +345,16 @@ function Section({ kind, data, aiOn, ar, onChanged }: { kind: Kind; data: Sectio
       all,
       (exclude) => nextToTranslate(kind, includeFlagged, exclude),
       (it) => translateOne(kind, it.id, includeFlagged),
+      onChanged,
+    );
+  };
+
+  const redo = () => {
+    setMode("redo");
+    run(
+      false,
+      (exclude) => nextOutOfDate(kind, exclude),
+      (it) => retranslateOne(kind, it.id),
       onChanged,
     );
   };
@@ -406,11 +426,126 @@ function Section({ kind, data, aiOn, ar, onChanged }: { kind: Kind; data: Sectio
         </label>
       </div>
 
+      <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-line p-3 text-sm">
+        <span>
+          {ar ? "ترجمات قديمة (اتغيّر الأصل بعد الترجمة): " : "Translations out of date (original changed since): "}
+          <b className={data.stale ? "text-amber-700" : ""}>{data.stale}</b>
+          {data.staleEdited.length > 0 && (
+            <span className="text-ink-muted">{ar ? ` · ${data.staleEdited.length} منها اتعدّل يدوياً` : ` · ${data.staleEdited.length} more edited by hand`}</span>
+          )}
+        </span>
+        <button className="btn-outline h-8 px-3 text-xs" disabled={s.running || !aiOn || !data.stale} onClick={redo}>
+          {ar ? "إعادة ترجمة القديمة (الـ 10 التالية)" : "Re-translate out-of-date (next 10)"}
+        </button>
+      </div>
+      {data.staleEdited.length > 0 && (
+        <details className="mb-4 text-sm">
+          <summary className="cursor-pointer text-xs text-ink-soft">
+            {ar
+              ? `${data.staleEdited.length} ترجمة قديمة اتعدّلت يدوياً: مش هتتغيّر تلقائياً، راجعيها من المحرر`
+              : `${data.staleEdited.length} out-of-date translation(s) edited by hand: never replaced, review them in the editor`}
+          </summary>
+          <ul className="mt-1 max-h-48 overflow-auto ps-4">
+            {data.staleEdited.map((f) => (
+              <li key={f.id}>
+                <Link href={editorHref(kind, f)} className="text-brand hover:underline">
+                  {f.name || f.handle}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
       <Progress s={s} ar={ar} />
       {s.note && <p className={`mb-3 text-sm ${s.note.ok ? "text-emerald-700" : "text-red-700"}`}>{s.note.text}</p>}
       <Results kind={kind} s={s} ar={ar} titleHead={mode === "seo" ? (ar ? "عنوان SEO" : "SEO title") : ar ? "العنوان الجديد" : "New title"} />
 
       {!products && data.flagged.length > 0 && <FlaggedList kind={kind} items={data.flagged} ar={ar} />}
+    </Card>
+  );
+}
+
+// ---- automatic translation (lib/translation-sweep) -----------------------------------
+
+function AutoTranslateCard({ ar }: { ar: boolean }) {
+  const [d, setD] = useState<AutoTranslate | null>(null);
+  const [cap, setCap] = useState("50");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const load = useCallback(async () => {
+    const r = await getAutoTranslate();
+    if (r.ok) {
+      setD(r.data);
+      setCap(String(r.data.config.daily_cap));
+    } else setNote({ ok: false, text: errorText(r.error, ar) });
+  }, [ar]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function save(enabled: boolean) {
+    setBusy(true);
+    const r = await saveAutoTranslate(enabled, Number(cap));
+    setBusy(false);
+    if (!r.ok) return setNote({ ok: false, text: errorText(r.error, ar) });
+    setNote({ ok: true, text: ar ? "اتحفظ." : "Saved." });
+    await load();
+  }
+
+  if (!d) return note ? <Card className="mb-4 p-4 text-sm text-red-700">{note.text}</Card> : null;
+  const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(ar ? "ar-EG" : "en-GB") : ar ? "لم يعمل بعد" : "not run yet");
+  return (
+    <Card className="mb-6 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-ink">{ar ? "الترجمة التلقائية" : "Automatic translation"}</h2>
+          <p className="text-xs text-ink-soft">
+            {ar
+              ? `كل ${d.everyMinutes} دقائق يترجم حتى ${d.batch} منتجات/مجموعات جديدة مالهاش ترجمة. ما بيغيّرش أي ترجمة موجودة، وبيتخطّى اللي فيه مشاكل في النص الأصلي.`
+              : `Every ${d.everyMinutes} minutes it translates up to ${d.batch} new products/collections that have none. It never replaces a translation and skips items with source problems.`}
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" role="switch" aria-label={ar ? "تشغيل الترجمة التلقائية" : "Automatic translation on"} checked={d.config.enabled} disabled={busy} onChange={(e) => save(e.target.checked)} />
+          <span className={d.config.enabled ? "font-semibold text-emerald-700" : "text-ink-muted"}>{d.config.enabled ? (ar ? "شغّالة" : "On") : ar ? "مقفولة" : "Off"}</span>
+        </label>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        <span>{ar ? "الحد اليومي:" : "Daily cap:"}</span>
+        <input
+          className="h-8 w-24 rounded-lg border border-line bg-surface px-2 text-sm"
+          type="number"
+          min={1}
+          max={d.maxCap}
+          value={cap}
+          disabled={busy}
+          onChange={(e) => setCap(e.target.value)}
+        />
+        <button className="btn-outline h-8 px-3 text-xs" disabled={busy || cap === String(d.config.daily_cap)} onClick={() => save(d.config.enabled)}>
+          {ar ? "حفظ" : "Save"}
+        </button>
+      </div>
+      <p className="mt-3 text-sm text-ink" data-testid="auto-translate-status">
+        {ar ? "اتترجم النهاردة: " : "Translated today: "}
+        <b>
+          {d.status.translated} / {d.config.daily_cap}
+        </b>
+        {d.status.attempts !== d.status.translated && (
+          <span className="text-ink-muted">{ar ? ` (محاولات: ${d.status.attempts})` : ` (attempts: ${d.status.attempts})`}</span>
+        )}
+        {" · "}
+        {ar ? "آخر تشغيل: " : "Last run: "}
+        {when(d.status.last_run_at)}
+        {d.status.last_result ? ` (${d.status.last_result})` : ""}
+      </p>
+      {d.status.last_error && (
+        <p className="mt-1 text-xs text-red-700">
+          {ar ? "آخر خطأ: " : "Last error: "}
+          {errorText(d.status.last_error, ar)} — {when(d.status.last_error_at)}
+        </p>
+      )}
+      {note && <p className={`mt-2 text-xs ${note.ok ? "text-emerald-700" : "text-red-700"}`}>{note.text}</p>}
     </Card>
   );
 }

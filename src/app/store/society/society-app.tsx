@@ -46,7 +46,17 @@ function useText(scope: SectionScope) {
 // is deliberately standalone (the luxury brown/beige palette from the design) so
 // it can be lifted into the real app shell later without depending on it.
 
-const fmt = (n: number) => new Intl.NumberFormat("en-US").format(n);
+/** The shopper's language (sf_locale, read by the page): numbers and dates follow it. */
+const LocaleContext = createContext<"ar" | "en">("en");
+const tag = (l: "ar" | "en") => (l === "ar" ? "ar-EG" : "en-US");
+function useFmt() {
+  const l = useContext(LocaleContext);
+  return (n: number) => new Intl.NumberFormat(tag(l)).format(n);
+}
+function useDate() {
+  const l = useContext(LocaleContext);
+  return (d: string | number | Date, o?: Intl.DateTimeFormatOptions) => new Date(d).toLocaleDateString(tag(l), o);
+}
 
 const TABS = [
   "overview",
@@ -66,9 +76,12 @@ export default function SocietyApp({
   summary,
   theme = DEFAULT_LOYALTY_THEME,
   preview = false,
+  locale = "en",
 }: {
   summary: LoyaltySummary;
   theme?: LoyaltyTheme;
+  /** sf_locale: numbers and dates in this language. */
+  locale?: "ar" | "en";
   /**
    * Draw the screens without letting anything happen.
    *
@@ -125,6 +138,7 @@ export default function SocietyApp({
   const shared = (key: string) => sectionText(theme, "shared", key);
 
   return (
+    <LocaleContext.Provider value={locale}>
     <ThemeContext.Provider value={theme}>
     <div
       dir={theme.design.direction}
@@ -194,6 +208,7 @@ export default function SocietyApp({
       {reveal && <RevealModal reveal={reveal} onClose={() => setReveal(null)} />}
     </div>
     </ThemeContext.Provider>
+    </LocaleContext.Provider>
   );
 }
 
@@ -301,6 +316,7 @@ function StatusCard({
   data: LoyaltySummary;
   onLevels: () => void;
 }) {
+  const fmt = useFmt();
   const theme = useContext(ThemeContext);
   const w = theme.words;
   const SIG = w.glyph;
@@ -491,6 +507,7 @@ function Overview({
   );
 }
 function Levels({ data }: { data: LoyaltySummary }) {
+  const fmt = useFmt();
   const w = useWords();
   const t = useText("levels");
   const d = useDesign();
@@ -756,6 +773,7 @@ function Rewards({ data, onRedeem, pending }: { data: LoyaltySummary; onRedeem: 
 }
 /** One reward: a picture, what it is, and the one thing to do with it. */
 function RewardRow({ r, onRedeem, pending, compact }: { r: RewardView; onRedeem: () => void; pending: boolean; compact?: boolean }) {
+  const fmt = useFmt();
   const SIG = useWords().glyph;
   const t = useText("rewards");
   const d = useDesign();
@@ -871,6 +889,7 @@ function Privileges({ data }: { data: LoyaltySummary }) {
  * read the rest of it.
  */
 function Events({ data }: { data: LoyaltySummary }) {
+  const fmtDate = useDate();
   const t = useText("events");
   const h = useHeading();
 
@@ -923,9 +942,9 @@ function Events({ data }: { data: LoyaltySummary }) {
                   </span>
                 )}
                 <span className="mt-1 block text-[10px] uppercase tracking-wide text-[var(--ls-ink-soft)]">
-                  {new Date(e.startDate).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                  {fmtDate(e.startDate, { month: "short", day: "numeric" })}
                   {" – "}
-                  {new Date(e.endDate).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                  {fmtDate(e.endDate, { month: "short", day: "numeric" })}
                 </span>
               </span>
             </div>
@@ -943,6 +962,7 @@ function Events({ data }: { data: LoyaltySummary }) {
  * go reads immediately, "3" does not.
  */
 function Streak({ data }: { data: LoyaltySummary }) {
+  const fmtDate = useDate();
   const SIG = useWords().glyph;
   const t = useText("streak");
   const h = useHeading();
@@ -961,9 +981,7 @@ function Streak({ data }: { data: LoyaltySummary }) {
           {/* The thread the marks sit on. */}
           <span className="absolute inset-x-4 top-1/2 -z-0 h-px -translate-y-1/2 bg-[var(--ls-line)]" />
           {s.months.map((m) => {
-            const label = new Date(m.month + "-01")
-              .toLocaleDateString("en-US", { month: "short" })
-              .toUpperCase();
+            const label = fmtDate(m.month + "-01", { month: "short" }).toUpperCase();
             return (
               <span key={m.month} className="relative z-10 flex flex-col items-center gap-1.5">
                 <span
@@ -1017,6 +1035,8 @@ function Streak({ data }: { data: LoyaltySummary }) {
   );
 }
 function Activity({ initial }: { initial: Transaction[] }) {
+  const fmt = useFmt();
+  const fmtDate = useDate();
   const SIG = useWords().glyph;
   const t = useText("activity");
   const [rows, setRows] = useState<Transaction[]>(initial);
@@ -1040,7 +1060,7 @@ function Activity({ initial }: { initial: Transaction[] }) {
             <div key={t.id} className="flex items-center justify-between rounded-xl bg-[var(--ls-card)] px-3 py-2.5 ring-1 ring-[var(--ls-line)]">
               <div className="min-w-0">
                 <div className="truncate text-sm text-[var(--ls-ink)]">{t.description || labelFor(t.sourceType)}</div>
-                <div className="text-[11px] text-[var(--ls-ink-soft)]">{new Date(t.createdAt).toLocaleDateString()}</div>
+                <div className="text-[11px] text-[var(--ls-ink-soft)]">{fmtDate(t.createdAt)}</div>
               </div>
               <div className={`text-sm font-bold ${credit ? "text-[var(--ls-success)]" : "text-[var(--ls-accent)]"}`}>
                 {credit ? "+" : "−"}{fmt(t.amount)} {SIG}

@@ -4,8 +4,9 @@ import { watchable } from "@/lib/live";
 import { getPageCopy } from "@/lib/page-copy-server";
 import { PAGE_COPY, say } from "@/lib/page-copy";
 import { Reels } from "./reels";
+import { localTitle } from "@/lib/store-locale";
 
-export const metadata = { title: "Reels" };
+export const generateMetadata = () => localTitle("Reels", "ريلز");
 
 // Stock and the list of replays both move while the page is open.
 export const dynamic = "force-dynamic";

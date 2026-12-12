@@ -35,7 +35,10 @@ attribution all live in `src/lib` and are shared.
   the original when the original is Arabic, else the English text, else the
   original; English shows its own, else the original. The reply's `data.lang`
   says which language was used. Prices, ids, handles, SKUs and stock never
-  change with the language.
+  change with the language. `/recommendations`, `/ai-search` and
+  `/cart/price` take the same `lang` for the product names they return, and
+  `/menus` for the fallback menu (Home + collections); menu titles the
+  merchant typed come back as typed.
 
 ## Routes
 
