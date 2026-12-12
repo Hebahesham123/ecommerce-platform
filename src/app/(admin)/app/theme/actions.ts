@@ -2,7 +2,15 @@
 
 import JSZip from "jszip";
 import { revalidatePath } from "next/cache";
-import { getAppTheme, saveAppTheme } from "@/lib/app-theme-service";
+import {
+  brandOfTheme,
+  getAppTheme,
+  getThemeById,
+  listBrands,
+  listThemes,
+  saveAppTheme,
+} from "@/lib/app-theme-service";
+import { brandSlug, liveThemeOf, resolveBrand, type AppIdentity } from "@/lib/app-brands";
 import { getCatalog } from "@/lib/storefront-data";
 import { generateApp, type GeneratedFile } from "@/lib/app-theme-codegen";
 import { headers } from "next/headers";
@@ -27,18 +35,61 @@ const imageOf = (v: unknown): string | null => {
 
 export type ThemeEditorData = {
   theme: AppTheme;
+  /**
+   * Which theme is open, and whose.
+   *
+   * Sent back rather than assumed from the URL because the URL can leave it
+   * off — the sidebar link and every bookmark do — and in that case the answer
+   * is "the default app's live theme", which only the server can work out.
+   * The editor needs the resolved id to save to the right row.
+   */
+  themeId: string;
+  themeName: string;
+  appId: string;
+  appName: string;
+  isLive: boolean;
   collections: { handle: string; title: string; count: number; image: string | null }[];
   menus: { handle: string; title: string }[];
 };
 
-export async function loadThemeEditor(): Promise<ActionResult<ThemeEditorData>> {
+/**
+ * Which theme the editor is pointed at.
+ *
+ * No id means the default app's live theme, which is what /app/theme meant
+ * before there was more than one of either — so the sidebar link, and any
+ * bookmark anyone has, still open the thing they always opened.
+ */
+async function resolveEditorTarget(themeId?: string | null) {
+  const asked = String(themeId ?? "").trim();
+  const brands = await listBrands();
+  const all = await listThemes(null);
+  const wanted = asked ? all.find((t) => t.id === asked) : null;
+  const brand = resolveBrand(brands, wanted?.appId ?? null);
+  const mine = all.filter((t) => t.appId === (brand?.id ?? ""));
+  const theme = wanted ?? liveThemeOf(mine) ?? mine[0] ?? null;
+  return { brand, theme };
+}
+
+export async function loadThemeEditor(themeId?: string | null): Promise<ActionResult<ThemeEditorData>> {
   await requireAdmin();
   try {
-    const [theme, catalog] = await Promise.all([getAppTheme(), getCatalog("")]);
+    const { brand, theme: row } = await resolveEditorTarget(themeId);
+    // An id that names a real row is read directly, so a draft opens as the
+    // draft. Anything else falls back to the live theme, which is also what
+    // seeds a store that has never saved one.
+    const [theme, catalog] = await Promise.all([
+      (row ? await getThemeById(row.id) : null) ?? getAppTheme(brand?.id),
+      getCatalog(""),
+    ]);
     return {
       ok: true,
       data: {
         theme,
+        themeId: row?.id ?? "",
+        themeName: row?.name ?? "Default",
+        appId: brand?.id ?? "default",
+        appName: brand?.name ?? "App",
+        isLive: row?.isLive ?? true,
         collections: catalog.collections
           .filter((c) => c.handle !== "all")
           .map((c) => ({
@@ -57,11 +108,14 @@ export async function loadThemeEditor(): Promise<ActionResult<ThemeEditorData>> 
   }
 }
 
-export async function saveTheme(theme: AppTheme): Promise<ActionResult> {
+export async function saveTheme(theme: AppTheme, themeId?: string | null): Promise<ActionResult> {
   await requireAdmin();
-  const res = await saveAppTheme(theme);
+  // The same resolution as loading: saving with no id writes the row that was
+  // opened with no id, never a different one.
+  const res = await saveAppTheme(theme, themeId);
   if (!res.ok) return { ok: false, error: res.error };
   revalidatePath("/app/theme");
+  revalidatePath("/app/themes");
   return { ok: true, data: undefined };
 }
 
@@ -88,9 +142,10 @@ export async function saveTheme(theme: AppTheme): Promise<ActionResult> {
  */
 export async function downloadApp(
   theme: AppTheme,
+  themeId?: string | null,
 ): Promise<ActionResult<{ name: string; base64: string }>> {
   await requireAdmin();
-  const made = await generatedFiles(theme);
+  const made = await generatedFiles(theme, themeId);
   if (!made.ok) return made;
   try {
     const zip = new JSZip();
@@ -160,17 +215,21 @@ export async function downloadApp(
     );
 
     const base64 = await zip.generateAsync({ type: "base64" });
-    const name = (theme.settings.storeName || "shop")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "shop";
+    // Named after the app rather than the theme's store name, so two brands'
+    // downloads do not land in the same folder with the same name. The theme's
+    // own name is the fallback, which is what it was before brands existed.
+    const brand = await brandOfTheme(themeId);
+    const name = brandSlug(brand?.name || theme.settings.storeName || "shop");
     return { ok: true, data: { name: `${name}-app.zip`, base64 } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
 }
 
-export async function generatedFiles(theme: AppTheme): Promise<ActionResult<GeneratedFile[]>> {
+export async function generatedFiles(
+  theme: AppTheme,
+  themeId?: string | null,
+): Promise<ActionResult<GeneratedFile[]>> {
   await requireAdmin();
   try {
     // The base URL is this deployment's, so the generated api.ts points at the
@@ -178,7 +237,22 @@ export async function generatedFiles(theme: AppTheme): Promise<ActionResult<Gene
     const h = await headers();
     const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
     const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
-    return { ok: true, data: generateApp(theme, `${proto}://${host}/api/storefront`) };
+
+    /*
+     * Which app this project is.
+     *
+     * The id goes into api.ts so the built app says which theme it wants on
+     * every request, and the bundle id into app.json. Both are left out for a
+     * store that has not run 0094 — there is one app there, and a header
+     * naming an app that does not exist resolves to it anyway, but generating
+     * a file that mentions a brand the store has never had is a lie about what
+     * it is reading.
+     */
+    const brand = await brandOfTheme(themeId);
+    const app: AppIdentity | undefined = brand
+      ? { id: brand.id, name: brand.name, bundleId: brand.bundleId }
+      : undefined;
+    return { ok: true, data: generateApp(theme, `${proto}://${host}/api/storefront`, app) };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
