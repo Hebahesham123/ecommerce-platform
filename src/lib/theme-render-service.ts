@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
+import { getStoreLanguages, themeTranslationsFor } from "@/lib/theme-i18n-server";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import * as storage from "@/lib/storage";
 import { renderThemePage, type FileMap, type RenderRoute } from "@/lib/liquid-render";
@@ -331,6 +332,14 @@ export async function loadCustomization(themeId: string): Promise<ThemeCustomiza
   return value;
 }
 
+/** A theme's source files as text (Liquid themes only), for scanning its
+ *  translatable keys. `fresh` skips the caches: right after an upload or edit. */
+export async function loadThemeFiles(themeId: string, fresh = false): Promise<Record<string, string> | null> {
+  const bundle = await loadBundle(themeId, fresh);
+  if ("error" in bundle || bundle.kind !== "liquid") return null;
+  return bundle.files;
+}
+
 /** The customizer's editable view of a theme: sections, settings, templates. */
 export async function getThemeMap(
   themeId: string,
@@ -449,6 +458,13 @@ export type StorefrontRequest = {
    * its locales/<lang>.json. Absent means English, as before.
    */
   locale?: Locale;
+  /**
+   * The shopper's language code from store_locales ("en", "ar", "fr"…): the
+   * theme's `t` filter reads stored translations for it first, and the
+   * language selector lists the store's published languages. Absent: the
+   * same as `locale`.
+   */
+  language?: string;
 };
 
 export type StorefrontResponse = { html: string; status: number };
@@ -655,6 +671,14 @@ export async function renderStorefront(
       ? { ...bundle.files, ...resolveOverrideKeys(bundle.files, overrides) }
       : bundle.files;
 
+    // Translate & Adapt: the store's languages and the stored translations of
+    // the theme's own text for this shopper's language (none before 0095/0096).
+    const language = req.language ?? locale;
+    const [languages, themeTranslations] = await Promise.all([
+      getStoreLanguages(),
+      themeTranslationsFor(req.themeId, files, language),
+    ]);
+
     const html = await renderThemePage({
       files,
       assetBase: bundle.assetBase,
@@ -668,6 +692,9 @@ export async function renderStorefront(
       collectLinks: req.collectLinks,
       inspect: req.inspect,
       locale,
+      language,
+      languages,
+      themeTranslations,
     });
     // A product page tells Meta which product was viewed, by SKU (the catalog's id).
     const viewed = pixel && route.type === "product" ? productViewEvent(route) : "";

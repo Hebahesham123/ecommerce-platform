@@ -127,6 +127,7 @@ const groups: Group[] = [
     label: "group_online_store",
     items: [
       { href: "/online-store/themes", key: "nav_themes", icon: IcTheme },
+      { href: "/online-store/translate", key: "nav_translate_adapt", icon: IcGlobe },
       { href: "/pages", key: "nav_pages", icon: IcEye },
       { href: "/blog", key: "nav_blog", icon: IcContent },
       { href: "/navigation", key: "nav_navigation", icon: IcMenu },
