@@ -1,12 +1,15 @@
+import { ADMIN_COOKIE, sessionLoginOn } from "@/lib/admin-session";
+
 /**
  * Log out of the dashboard.
  *
- * The dashboard is behind the browser's own password box (Caddy basic_auth,
- * realm "restricted"), which browsers remember and offer no way to forget.
- * The way out is the one every browser understands: this page answers 401 for
+ * With the sign-in page (ADMIN_LOGIN_MODE=session): the session cookie is
+ * cleared and the browser goes to /admin-login.
+ *
+ * With the browser's password box (Caddy basic_auth, realm "restricted"),
+ * which browsers remember and offer no way to forget: this answers 401 for
  * the same realm, so the browser drops the password it just sent and asks
- * again. Pressing Cancel shows the page below; nothing of the dashboard is
- * reachable until the password is entered again.
+ * again; Cancel shows the page below.
  */
 export const dynamic = "force-dynamic";
 
@@ -15,6 +18,16 @@ const PAGE = `<!doctype html><html lang="ar" dir="auto"><head><meta charset="utf
 <body><main><div class="b">BEAUTY BAR</div><h1>تم تسجيل الخروج · Signed out</h1><p>تم تسجيل خروجك من لوحة التحكم.</p><p>You've signed out of the dashboard.</p><a href="/">تسجيل الدخول مرة أخرى · Sign in again</a></main></body></html>`;
 
 export function GET() {
+  if (sessionLoginOn()) {
+    return new Response(null, {
+      status: 303,
+      headers: {
+        Location: "/admin-login?signedout=1",
+        "Set-Cookie": `${ADMIN_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
   return new Response(PAGE, {
     status: 401,
     headers: {
