@@ -1,5 +1,6 @@
 "use client";
 
+import { formatMoney } from "@/lib/money-format";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -31,13 +32,16 @@ const GOVERNORATES = [
 type Step = "idle" | "channel" | "sending" | "code_sent" | "verified";
 type Channel = "whatsapp" | "sms";
 
-/** Checkout prices always carry 2 decimals (E£23,000.00), like Shopify's. */
+/** Checkout prices. English always carries 2 decimals (E£23,000.00), like
+ *  Shopify's; Arabic is the storefront's Arabic form (money-format: Western
+ *  digits, ج.م after, no .00), the same as on the theme pages. */
 function money(n: number, ar: boolean) {
-  const v = new Intl.NumberFormat(ar ? "ar-EG" : "en-US", {
+  if (ar) return formatMoney(Math.round(Number(n || 0) * 100), "EGP", "ar");
+  const v = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(n);
-  return ar ? `${v} ج.م` : `E£${v}`;
+  return `E£${v}`;
 }
 
 // Remember verified numbers on this device so we never ask for the code again.
@@ -845,7 +849,7 @@ export default function CheckoutClient({
       <div className="flex items-center justify-between border-t border-[var(--co-line-soft)] pt-4">
         <span className="text-[17px] font-semibold text-[var(--co-text)]">{ar ? "الإجمالي" : "Total"}</span>
         <span className="flex items-baseline gap-2">
-          <span className="text-[13px] text-[var(--co-muted)]">EGP</span>
+          {!ar && <span className="text-[13px] text-[var(--co-muted)]">EGP</span>}
           <span className="text-[21px] font-semibold text-[var(--co-text)]">{money(total, ar)}</span>
         </span>
       </div>
@@ -863,7 +867,7 @@ export default function CheckoutClient({
               {ar ? "المطلوب الآن" : "Due now"}
             </span>
             <span className="flex items-baseline gap-2">
-              <span className="text-[13px] text-[var(--co-muted)]">EGP</span>
+              {!ar && <span className="text-[13px] text-[var(--co-muted)]">EGP</span>}
               <span className="text-[19px] font-semibold text-[var(--co-text)]">{money(dueNow, ar)}</span>
             </span>
           </div>
@@ -1152,7 +1156,7 @@ export default function CheckoutClient({
                   </div>
                 </div>
                 <span className="flex items-center gap-2">
-                  <span className="text-[12px] text-[var(--co-muted)]">EGP</span>
+                  {!ar && <span className="text-[12px] text-[var(--co-muted)]">EGP</span>}
                   <span className="text-[20px] font-semibold text-[var(--co-text)]">{money(total, ar)}</span>
                   <IcChevron className={`h-4 w-4 text-[var(--co-muted)] transition-transform ${summaryOpen ? "rotate-180" : ""}`} />
                 </span>

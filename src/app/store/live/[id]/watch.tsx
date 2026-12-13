@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useI18n, egp } from "@/lib/i18n";
+import { useI18n, storeEgp } from "@/lib/i18n";
 import { useLiveChat } from "@/lib/live-chat";
 import { isTestStream, type LiveProduct, type WatchableLive } from "@/lib/live";
 import { LiveComments } from "@/components/live-comments";
@@ -173,7 +173,7 @@ export function Watch({ live: initial }: { live: WatchableLive }) {
                   {pinned.productName}
                 </span>
                 <span className="block text-xs text-ink-muted">
-                  {pinned.price != null ? egp(pinned.price, lang) : ""}
+                  {pinned.price != null ? storeEgp(pinned.price, lang) : ""}
                 </span>
               </span>
               <span
@@ -284,7 +284,7 @@ export function Watch({ live: initial }: { live: WatchableLive }) {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium text-ink">{p.productName}</span>
                       <span className="block text-xs text-ink-soft">
-                        {p.price != null ? egp(p.price, lang) : "—"}
+                        {p.price != null ? storeEgp(p.price, lang) : "—"}
                         {p.discountCode && (
                           <span className="ms-2 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700">
                             {p.discountCode}

@@ -38,7 +38,7 @@ import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
 import { latinArabicStrings } from "@/lib/catalog-locale";
 import { localeOf, type Locale } from "@/lib/content-translations";
-import { formatMoney } from "@/lib/money-format";
+import { arabicPriceText, formatMoney } from "@/lib/money-format";
 import {
   TRANSLATE_LIMIT,
   callerIp,
@@ -107,34 +107,83 @@ function shopperLocale(req: Request): Locale {
   return m && localeOf(decodeURIComponent(m[1])) === "ar" ? "ar" : "en";
 }
 
-/** Injected on every storefront page: a guaranteed always-on-top language toggle
- *  plus, when Arabic is selected, RTL + client-side machine translation of the
- *  visible text that has no stored translation, via our same-origin /translate
- *  proxy. Products and collections with stored Arabic arrive in Arabic from the
- *  server and are skipped: anything with Arabic letters is left alone, and
- *  `keep` names the stored Arabic strings that have none.
+/** Set the shopper's language and send them on (303, never cached). */
+function localeRedirect(loc: "ar" | "en", to: string): Response {
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: to,
+      "Set-Cookie": `sf_locale=${loc}; Path=/; Max-Age=31536000; SameSite=Lax`,
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+/** How the page script recognises a theme's own language selector. Shopify
+ *  themes build it as {% form 'localization' %} (rendered here as
+ *  form.shopify-form--localization), Dawn-style <localization-form>, or a
+ *  field named locale_code / language_code; a few mark it with a data
+ *  attribute. Any of these on the page means the theme switches the language
+ *  itself, and the floating toggle is not added. */
+export const THEME_LANGUAGE_SELECTOR =
+  'form.shopify-form--localization,localization-form,[name="locale_code"],[name="language_code"],[data-locale-selector],[data-language-selector]';
+
+/** Injected on every storefront page.
+ *  - Language: the theme's own selector posts to /localization (see
+ *    liquid-render's {% form 'localization' %}); clicking one of its items
+ *    (data-value / data-locale / data-language / hreflang = ar|en) switches
+ *    directly too. Only a theme WITHOUT a selector gets the floating toggle,
+ *    placed above any fixed bar at the bottom of the screen.
+ *  - Arabic: RTL, prices rewritten to "8,999 ج.م" (money-format's
+ *    arabicPriceText), and client-side machine translation of the visible text
+ *    that has no stored translation, via our same-origin /translate proxy.
+ *    Requests are gathered (one per 40 strings, debounced), and after a
+ *    refusal (429/403/5xx) it waits instead of retrying on every DOM change.
+ *    Products and collections with stored Arabic arrive in Arabic from the
+ *    server and are skipped: anything with Arabic letters is left alone, and
+ *    `keep` names the stored Arabic strings that have none.
  *  `translate: false` (pages where customer data lives, see translate-guard):
- *  the toggle and RTL only, no text is sent anywhere. */
+ *  language switching, RTL and prices only; no text is sent anywhere. */
 function localizationScript(mount: string, keep: string[] = [], translate = true): string {
   const keepMap = JSON.stringify(Object.fromEntries(keep.map((s) => [s, 1]))).replace(/</g, "\\u003c");
   return `<script>(function(){
 var M=${JSON.stringify(mount)};
 var KEEP=${keepMap};
+var SEL=${JSON.stringify(THEME_LANGUAGE_SELECTOR)};
 function ck(n){var m=document.cookie.match('(?:^|; )'+n+'=([^;]*)');return m?decodeURIComponent(m[1]):''}
 function setLoc(l){document.cookie='sf_locale='+l+';path=/;max-age=31536000;samesite=lax';location.reload()}
 var L=ck('sf_locale');if(L!=='ar'&&L!=='en'){L='en';document.cookie='sf_locale='+L+';path=/;max-age=31536000;samesite=lax'}
-function toggle(){if(document.getElementById('sf-lang-toggle'))return;var b=document.createElement('button');b.id='sf-lang-toggle';b.type='button';b.textContent=L==='ar'?'EN':'\\u0639\\u0631\\u0628\\u064a';b.style.cssText='position:fixed;z-index:2147483647;bottom:18px;'+(L==='ar'?'left':'right')+':18px;min-width:54px;height:44px;padding:0 14px;border-radius:24px;border:none;background:#111;color:#fff;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.28)';b.onclick=function(){setLoc(L==='ar'?'en':'ar')};document.body.appendChild(b)}
-if(document.body)toggle();else document.addEventListener('DOMContentLoaded',toggle);
+document.addEventListener('click',function(e){var t=e.target&&e.target.closest&&e.target.closest('[data-value],[data-locale],[data-language],[hreflang]');if(!t||!t.closest(SEL+',[data-locale-selector],[data-language-selector]'))return;var v=(t.getAttribute('data-value')||t.getAttribute('data-locale')||t.getAttribute('data-language')||t.getAttribute('hreflang')||'').toLowerCase().slice(0,2);if(v!=='ar'&&v!=='en')return;e.preventDefault();e.stopPropagation();if(v!==L)setLoc(v)},true);
+function fixedAt(x,y,b){var els=document.elementsFromPoint?document.elementsFromPoint(x,y):[];for(var i=0;i<els.length;i++){var e=els[i];if(e===b||b.contains(e))continue;for(var n=e;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement){var p=getComputedStyle(n).position;if(p==='fixed'||p==='sticky'){var r=n.getBoundingClientRect();if(r.height<window.innerHeight*0.6)return n}}}return null}
+function place(b){var bottom=18;for(var k=0;k<6;k++){b.style.bottom=bottom+'px';var r=b.getBoundingClientRect();var hit=fixedAt(r.left+r.width/2,r.top+r.height/2,b)||fixedAt(r.left+3,r.top+3,b)||fixedAt(r.right-3,r.bottom-3,b);if(!hit)return;bottom=Math.max(bottom+8,Math.ceil(window.innerHeight-hit.getBoundingClientRect().top)+10)}}
+function toggle(){var b=document.getElementById('sf-lang-toggle');if(document.querySelector(SEL)){if(b)b.remove();return}if(b)return;b=document.createElement('button');b.id='sf-lang-toggle';b.type='button';b.textContent=L==='ar'?'EN':'\\u0639\\u0631\\u0628\\u064a';b.style.cssText='position:fixed;z-index:2147483000;bottom:18px;'+(L==='ar'?'left':'right')+':18px;min-width:54px;height:44px;padding:0 14px;border-radius:24px;border:none;background:#111;color:#fff;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.28)';b.onclick=function(){setLoc(L==='ar'?'en':'ar')};document.body.appendChild(b);place(b);window.addEventListener('resize',function(){place(b)});setTimeout(function(){place(b)},1500);setTimeout(function(){place(b)},4000)}
+function boot(){toggle();setTimeout(toggle,1200)}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 if(L!=='ar')return;
 var de=document.documentElement;de.setAttribute('dir','rtl');de.setAttribute('lang','ar');
-${translate ? "" : "return;\n"}var CK='sf_tr_ar',cache={};try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}
-var AR=/[\\u0600-\\u06FF]/,LAT=/[A-Za-z]/;
-function collect(root){var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n,a=[];while(n=w.nextNode()){var s=n.nodeValue;if(!s||!s.trim())continue;var p=n.parentNode,t=p&&p.nodeName;if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA')continue;if(AR.test(s)||!LAT.test(s)||KEEP[s.trim()])continue;a.push(n)}return a}
-function apply(nodes){nodes.forEach(function(n){var s=n.nodeValue,k=s.trim(),v=cache[k];if(v)n.nodeValue=s.replace(k,v)})}
-function run(nodes){var need=[],seen={};nodes.forEach(function(n){var k=n.nodeValue.trim();if(!cache[k]&&!seen[k]){seen[k]=1;need.push(k)}});if(!need.length){apply(nodes);return}var i=0;(function nx(){if(i>=need.length){try{sessionStorage.setItem(CK,JSON.stringify(cache))}catch(e){}apply(nodes);return}var c=need.slice(i,i+40);i+=40;fetch(M+'/translate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({q:c})}).then(function(r){return r.json()}).then(function(j){var t=(j&&j.t)||[];c.forEach(function(s,x){if(t[x])cache[s]=t[x]});nx()}).catch(function(){nx()})})()}
-document.addEventListener('DOMContentLoaded',function(){run(collect(document.body));var mo=new MutationObserver(function(ms){var ns=[];ms.forEach(function(m){[].forEach.call(m.addedNodes,function(x){if(x.nodeType===3){if(x.nodeValue&&x.nodeValue.trim())ns.push(x)}else if(x.nodeType===1){ns=ns.concat(collect(x))}})});if(ns.length)run(ns)});mo.observe(document.body,{childList:true,subtree:true})});
+var PF=(${PRICE_FN});
+function skip(n){var p=n.parentNode,t=p&&p.nodeName;return t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA'}
+function priceNode(n){var s=n.nodeValue;if(!s||skip(n)||!/[0-9\\u0660-\\u0669]/.test(s))return;var t=PF(s);if(t!==s)n.nodeValue=t}
+function prices(root){if(!root)return;if(root.nodeType===3){priceNode(root);return}if(root.nodeType!==1)return;var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n;while(n=w.nextNode())priceNode(n)}
+var TR=${translate ? "true" : "false"};
+var CK='sf_tr_ar',cache={};if(TR){try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}}
+var AR=/[\\u0600-\\u06FF]/,LAT=/[A-Za-z]/,PR=/([0-9][0-9,.]*\\s?\\u062c\\.\\u0645)/;
+function parts(s){return String(s||'').split(PR)}
+function wants(s){var p=parts(s),k=[];for(var i=0;i<p.length;i+=2){var x=p[i].trim();if(x&&LAT.test(x)&&!AR.test(x)&&!KEEP[x])k.push(x)}return k}
+function target(get,set){return{g:get,s:set}}
+function collect(root){var a=[];if(!root)return a;if(root.nodeType===3){if(!skip(root)&&wants(root.nodeValue).length)a.push(target(function(){return root.nodeValue},function(v){root.nodeValue=v}));return a}if(root.nodeType!==1)return a;var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n;while(n=w.nextNode()){if(skip(n)||!wants(n.nodeValue).length)continue;(function(n){a.push(target(function(){return n.nodeValue},function(v){n.nodeValue=v}))})(n)}var els=root.querySelectorAll?root.querySelectorAll('input[type=submit][value],input[type=button][value],[placeholder]'):[];[].forEach.call(els,function(el){var at=el.hasAttribute('placeholder')?'placeholder':'value';if(wants(el.getAttribute(at)).length)a.push(target(function(){return el.getAttribute(at)},function(v){el.setAttribute(at,v)}))});return a}
+function apply(ts){ts.forEach(function(t){var p=parts(t.g()),ch=false;for(var i=0;i<p.length;i+=2){var k=p[i].trim(),v=k&&cache[k];if(v&&v!==k){p[i]=p[i].replace(k,v);ch=true}}if(ch)t.s(p.join(''))})}
+function save(){try{sessionStorage.setItem(CK,JSON.stringify(cache))}catch(e){}}
+var waiting=[],timer=0,busy=false,pauseUntil=0,fails=0;
+function queue(ts){if(!TR||!ts.length)return;waiting=waiting.concat(ts);if(!timer)timer=setTimeout(flush,Math.max(300,pauseUntil-Date.now()))}
+function flush(){timer=0;if(busy){timer=setTimeout(flush,400);return}var ts=waiting;waiting=[];apply(ts);var need=[],seen={};ts.forEach(function(t){wants(t.g()).forEach(function(k){if(!cache[k]&&!seen[k]){seen[k]=1;need.push(k)}})});if(!need.length)return;busy=true;var i=0;(function nx(){if(i>=need.length){busy=false;fails=0;save();apply(ts);return}var c=need.slice(i,i+40);fetch(M+'/translate',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({q:c})}).then(function(r){if(!r.ok)throw r.status;return r.json()}).then(function(j){var t=(j&&j.t)||[];c.forEach(function(s,x){if(typeof t[x]==='string'&&t[x])cache[s]=t[x]});i+=40;nx()}).catch(function(st){busy=false;save();apply(ts);if(++fails>3)return;pauseUntil=Date.now()+(st===429?61000:15000);waiting=ts.concat(waiting);if(!timer)timer=setTimeout(flush,pauseUntil-Date.now())})})()}
+function start(){prices(document.body);queue(collect(document.body));var mo=new MutationObserver(function(ms){var ns=[];ms.forEach(function(m){if(m.type==='characterData'){prices(m.target);ns=ns.concat(collect(m.target));return}[].forEach.call(m.addedNodes,function(x){prices(x);ns=ns.concat(collect(x))})});queue(ns)});mo.observe(document.body,{childList:true,subtree:true,characterData:true})}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();</script>`;
 }
+
+/** money-format's arabicPriceText, as page-script source. */
+const PRICE_FN = arabicPriceText.toString();
 
 /** A shared edge-cached page always ships the cart-LESS variant, so its cart
  *  badge reads empty. This tiny script re-syncs the common cart-count elements
@@ -511,7 +560,7 @@ function alsoLikeScript(mount: string): string {
         if (!d || !d.products || !d.products.length || document.querySelector("[data-bb-also]")) return;
         var ar = (document.documentElement.lang || "").toLowerCase().indexOf("ar") === 0 || document.documentElement.dir === "rtl";
         function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
-        function money(c) { var v = (Number(c || 0) / 100).toLocaleString(ar ? "ar-EG" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); return ar ? v + " ج.م" : "EGP " + v; }
+        function money(c) { var n = Number(c || 0), d = ar && Math.round(n) % 100 === 0 ? 0 : 2, v = (n / 100).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }); return ar ? v + " ج.م" : "EGP " + v; }
         var cards = d.products.map(function (p) {
           var sale = p.compare_at_price && p.compare_at_price > p.price;
           return '<a class="bb-also__card" href="' + esc(p.url) + '">' +
@@ -1258,6 +1307,16 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   const locale = shopperLocale(req);
   const shown = () => getStorefrontCatalog(mount, locale);
 
+  // A theme's language links ({{ language.root_url }} = <mount>/ar or <mount>/en,
+  // see liquid-render's available_languages): set the language and go on to
+  // the rest of the address, which never leaves this shop.
+  const langPrefix = path.match(/^\/(ar|en)(\/.*)?$/);
+  if (langPrefix) {
+    const rest = langPrefix[2] && langPrefix[2] !== "/" ? langPrefix[2] : "/";
+    const inShop = mount && (rest === mount || rest.startsWith(`${mount}/`)) ? rest : `${mount}${rest}`;
+    return localeRedirect(langPrefix[1] === "ar" ? "ar" : "en", `${encodeURI(inShop.replace(/^[\\/]+/, "/"))}${new URL(req.url).search}`);
+  }
+
   // A product's address follows its title, so renaming one would break every
   // link already shared on WhatsApp, printed in an advert or indexed by
   // Google. The old handle is kept in product_handle_redirects and answered
@@ -1565,7 +1624,11 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
   // customer's data (or is too long, or has no words) comes back unchanged
   // without being sent anywhere (lib/translate-guard).
   if (path === "/translate") {
-    if (!fromOwnPage(req.headers, req.url)) return json({ ok: false, error: "forbidden" }, 403);
+    if (!fromOwnPage(req.headers, req.url, process.env.NEXT_PUBLIC_SITE_URL)) {
+      // Hosts only (no text, no address), so a wrongly refused page shows up in the logs.
+      console.warn("[translate] refused: origin", req.headers.get("origin") ?? "-", "host", req.headers.get("host") ?? "-", "x-forwarded-host", req.headers.get("x-forwarded-host") ?? "-");
+      return json({ ok: false, error: "forbidden" }, 403);
+    }
     if (!translateLimiter.take(callerIp(req.headers))) {
       const res = json({ ok: false, error: "too_many_requests" }, 429);
       res.headers.set("Retry-After", String(Math.ceil(TRANSLATE_LIMIT.windowMs / 1000)));
@@ -1608,7 +1671,13 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
   }
 
   // Theme's native language switcher (Shopify posts here) — set the locale cookie.
-  if (path === "/localization") {
+  // Also a POST to the shop root carrying form_type=localization: themes (and
+  // pages cached before this fix) that send the form to routes.root_url.
+  const localizationAtRoot =
+    (path === "/" || path === "") &&
+    (req.headers.get("content-type") ?? "").includes("form") &&
+    String((await req.clone().formData().catch(() => null))?.get("form_type") ?? "") === "localization";
+  if (path === "/localization" || localizationAtRoot) {
     const fd = await req.formData().catch(() => null);
     const code = String(fd?.get("locale_code") ?? fd?.get("locale") ?? "").toLowerCase();
     const loc = code.startsWith("ar") ? "ar" : "en";
@@ -1623,10 +1692,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     } catch {
       /* keep the shop home */
     }
-    return new Response(null, {
-      status: 303,
-      headers: { Location: back, "Set-Cookie": `sf_locale=${loc}; Path=/; Max-Age=31536000; SameSite=Lax` },
-    });
+    return localeRedirect(loc, back);
   }
 
   const lines = readCart(req);

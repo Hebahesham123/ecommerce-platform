@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useI18n, egp, num } from "@/lib/i18n";
+import { useI18n, storeEgp, num } from "@/lib/i18n";
 import { listStoreProducts, type StoreProduct } from "./actions";
 import { IcSearch } from "@/components/icons";
 import { track } from "@/lib/shopper-client";
@@ -114,10 +114,10 @@ export default function StorePage() {
                   {p.vendor && <div className="text-xs text-ink-soft">{p.vendor}</div>}
                   <h3 className="line-clamp-2 min-h-[2.5rem] text-sm font-medium text-ink">{p.name}</h3>
                   <div className="mt-1.5 flex items-baseline gap-2">
-                    <span className="font-bold text-ink">{p.priceMin != null ? egp(p.priceMin, lang) : "—"}</span>
+                    <span className="font-bold text-ink">{p.priceMin != null ? storeEgp(p.priceMin, lang) : "—"}</span>
                     {onSale && (
                       <span className="text-xs text-ink-soft line-through">
-                        {egp(Math.max(...p.variants.map((v) => v.compareAt ?? 0)), lang)}
+                        {storeEgp(Math.max(...p.variants.map((v) => v.compareAt ?? 0)), lang)}
                       </span>
                     )}
                   </div>

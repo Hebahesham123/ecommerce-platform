@@ -3,7 +3,7 @@
 import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useI18n, egp, num } from "@/lib/i18n";
+import { useI18n, storeEgp, num } from "@/lib/i18n";
 import { getStoreProduct, type StoreProduct, type StoreVariant } from "../../actions";
 import { useCart } from "../../cart";
 import { IcChevron } from "@/components/icons";
@@ -229,8 +229,8 @@ export default function ProductPage({ params }: { params: Promise<{ id: string }
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">{product.name}</h1>
 
           <div className="mt-3 flex items-baseline gap-3">
-            <span className="text-2xl font-extrabold text-ink">{price != null ? egp(price, lang) : "—"}</span>
-            {onSale && <span className="text-lg text-ink-soft line-through">{egp(compareAt!, lang)}</span>}
+            <span className="text-2xl font-extrabold text-ink">{price != null ? storeEgp(price, lang) : "—"}</span>
+            {onSale && <span className="text-lg text-ink-soft line-through">{storeEgp(compareAt!, lang)}</span>}
             {onSale && (
               <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-700">
                 {ar ? "خصم" : "Sale"}
@@ -372,8 +372,8 @@ function AlsoLike({ productId, ar, lang }: { productId: string; ar: boolean; lan
               {p.vendor && <span className="mt-2 block text-[10px] uppercase tracking-widest text-ink-soft">{p.vendor}</span>}
               <span className="line-clamp-2 block text-sm text-ink">{p.title}</span>
               <span className="block text-sm font-semibold text-ink">
-                {egp(p.price / 100, lang)}
-                {sale && <s className="ms-1.5 font-normal text-ink-soft">{egp((p.compare_at_price ?? 0) / 100, lang)}</s>}
+                {storeEgp(p.price / 100, lang)}
+                {sale && <s className="ms-1.5 font-normal text-ink-soft">{storeEgp((p.compare_at_price ?? 0) / 100, lang)}</s>}
               </span>
             </Link>
           );

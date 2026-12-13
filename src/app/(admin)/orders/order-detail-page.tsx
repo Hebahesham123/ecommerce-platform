@@ -85,6 +85,8 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
   const [returns, setReturns] = useState<ReturnRequest[]>([]);
   /** The return / exchange being completed (its dialog is open). */
   const [completing, setCompleting] = useState<ReturnRequest | null>(null);
+  /** An item whose Discount button was pressed: the editor opens on it. */
+  const [discountLine, setDiscountLine] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [conv, setConv] = useState<OrderConversion | null>(null);
   const [shipment, setShipment] = useState<Shipment | null>(null);
@@ -214,9 +216,11 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
               ar={ar}
               lang={lang}
               detail={d}
-              onClose={() => setModal(null)}
+              initialDiscountFor={discountLine}
+              onClose={() => { setModal(null); setDiscountLine(null); }}
               onDone={async (entry, summary) => {
                 setModal(null);
+                setDiscountLine(null);
                 if (entry) setTimeline((prev) => [entry, ...prev]);
                 flashOk(summary);
                 await load();
@@ -245,6 +249,7 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
           )}
 
           <FulfillmentCards
+            onDiscount={cancelled ? undefined : (id) => { setDiscountLine(id); setModal("edit"); }}
             d={d}
             loading={loading}
             cancelled={cancelled}
@@ -817,8 +822,10 @@ function RiskBar({ risk, ar }: { risk: "low" | "medium" | "high"; ar: boolean })
  */
 function FulfillmentCards({
   d, loading, cancelled, remaining, shipment, ar, lang, fm, holdLabel, fmtTime,
-  onFulfill, onHold, onUndo, onDelivered, loadingText,
+  onFulfill, onHold, onUndo, onDelivered, loadingText, onDiscount,
 }: {
+  /** The item's Discount button; absent on a cancelled order. */
+  onDiscount?: (lineId: string) => void;
   d: OrderDetail | null;
   loading: boolean;
   cancelled: boolean;
@@ -892,6 +899,7 @@ function FulfillmentCards({
                 originalPrice={li.originalPrice}
                 discountLabel={li.discountLabel}
                 quantity={remainingOf(li)}
+                onDiscount={onDiscount ? () => onDiscount(li.id) : undefined}
                 lang={lang}
                 ar={ar}
               />
@@ -912,6 +920,7 @@ function FulfillmentCards({
           liveFulfillments={live}
           shipment={shipment}
           cancelled={cancelled}
+          onDiscount={onDiscount}
           ar={ar}
           lang={lang}
           fmtTime={fmtTime}
@@ -976,8 +985,9 @@ function FulfillmentCards({
 /** One fulfillment: #33-F1, what was in it, and who says it arrived. */
 function FulfillmentCard({
   f, orderNumber, items, speaks, hasShipment, liveFulfillments, shipment, cancelled,
-  ar, lang, fmtTime, onUndo, onDelivered,
+  ar, lang, fmtTime, onUndo, onDelivered, onDiscount,
 }: {
+  onDiscount?: (lineId: string) => void;
   f: OrderFulfillmentRow;
   orderNumber: string;
   items: OrderDetail["items"];
@@ -1035,6 +1045,7 @@ function FulfillmentCard({
               originalPrice={line?.originalPrice ?? null}
               discountLabel={line?.discountLabel ?? null}
               quantity={fi.quantity}
+              onDiscount={onDiscount && line ? () => onDiscount(line.id) : undefined}
               lang={lang}
               ar={ar}
               hidePrice={!line}
@@ -1104,8 +1115,9 @@ function FulfillmentCard({
 
 /** One product row, shared by all three kinds of card. */
 function LineRow({
-  name, variantTitle, sku, imageUrl, price, quantity, lang, ar, struck, footnote, hidePrice, originalPrice, discountLabel,
+  name, variantTitle, sku, imageUrl, price, quantity, lang, ar, struck, footnote, hidePrice, originalPrice, discountLabel, onDiscount,
 }: {
+  onDiscount?: () => void;
   originalPrice?: number | null;
   discountLabel?: string | null;
   name: string;
@@ -1135,6 +1147,11 @@ function LineRow({
           {sku ? <span dir="ltr">{sku}</span> : null}
         </div>
         {footnote && <div className="mt-0.5 text-xs text-ink-soft">{footnote}</div>}
+        {onDiscount && (
+          <button onClick={onDiscount} className="no-print mt-0.5 text-xs font-medium text-brand-700 hover:underline">
+            {originalPrice != null && originalPrice > price ? (ar ? "تغيير الخصم" : "Change discount") : ar ? "+ خصم" : "+ Discount"}
+          </button>
+        )}
       </div>
       <div className="text-end text-sm">
         {hidePrice ? (
@@ -1509,11 +1526,13 @@ function CustomerModal({ orderNumber, ar, detail, onClose, onDone }: {
  * lowered, and cannot be removed: the order must not claim to hold less than
  * what physically left.
  */
-function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
+function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone, initialDiscountFor }: {
   orderNumber: string;
   ar: boolean;
   lang: "ar" | "en";
   detail: OrderDetail;
+  /** Open this line's discount box straight away (the item's Discount button). */
+  initialDiscountFor?: string | null;
   onClose: () => void;
   onDone: (entry: TimelineEntry | null, summary: string) => void;
 }) {
@@ -1545,7 +1564,11 @@ function OrderEditorPanel({ orderNumber, ar, lang, detail, onClose, onDone }: {
     })),
   );
   // The line whose discount box is open, and what is typed in it.
-  const [discFor, setDiscFor] = useState<string | null>(null);
+  const [discFor, setDiscFor] = useState<string | null>(initialDiscountFor ?? null);
+  // Another item's Discount pressed while the editor is open: switch to it.
+  useEffect(() => {
+    if (initialDiscountFor) setDiscFor(initialDiscountFor);
+  }, [initialDiscountFor]);
   const [discKind, setDiscKind] = useState<"code" | "percentage" | "fixed">("code");
   const [discValue, setDiscValue] = useState("");
   const [discErr, setDiscErr] = useState<string | null>(null);

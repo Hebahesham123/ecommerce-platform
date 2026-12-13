@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { useI18n, egp } from "@/lib/i18n";
+import { useI18n, storeEgp } from "@/lib/i18n";
 import { CartProvider, useCart } from "./cart";
 import { IcX } from "@/components/icons";
 import { AnalyticsBeacon } from "@/components/analytics-beacon";
@@ -242,14 +242,14 @@ function CartDrawer() {
                       <button onClick={() => remove(i.itemId)} className="text-xs text-rose-600">{ar ? "حذف" : "Remove"}</button>
                     </div>
                   </div>
-                  <div className="text-sm font-semibold">{egp(i.price * i.quantity, lang)}</div>
+                  <div className="text-sm font-semibold">{storeEgp(i.price * i.quantity, lang)}</div>
                 </div>
               ))}
             </div>
             <div className="border-t border-line p-4">
               <div className="mb-3 flex items-center justify-between text-sm">
                 <span className="text-ink-muted">{ar ? "الإجمالي الفرعي" : "Subtotal"}</span>
-                <span className="text-lg font-bold">{egp(subtotal, lang)}</span>
+                <span className="text-lg font-bold">{storeEgp(subtotal, lang)}</span>
               </div>
               <Link
                 href="/store/checkout"
