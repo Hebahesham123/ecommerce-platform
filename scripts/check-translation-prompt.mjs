@@ -686,5 +686,35 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   ok("money: 'You may also like' prices follow the same Arabic form", /d = ar && Math\.round\(n\) % 100 === 0 \? 0 : 2, v = \(n \/ 100\)\.toLocaleString\("en-US"/.test(h));
 }
 
+// ---- 16. prices on the TSX store pages (fix/lang-switch) ---------------------------------
+{
+  const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
+  const i18n = read("src/lib/i18n.tsx");
+  ok("store prices: storeEgp is formatMoney in Arabic and the old egp() in English", /export function storeEgp\(amount: number, lang: Lang = "ar"\) \{\s*return lang === "ar" \? formatMoney\(Math\.round\(Number\(amount \|\| 0\) \* 100\), "EGP", "ar"\) : egp\(amount, lang\);/.test(i18n));
+  ok("store prices: egp() itself is unchanged (the dashboard and English use it)", /export function egp\(amount: number, lang: Lang = "ar"\) \{\s*return new Intl\.NumberFormat\(lang === "ar" \? "ar-EG" : "en-EG", \{\s*style: "currency",\s*currency: "EGP",\s*maximumFractionDigits: 0,\s*\}\)\.format\(amount\);/.test(i18n));
+  // What storeEgp gives in Arabic, for the amounts the store shows (pounds in, as the pages pass them).
+  for (const [pounds, want] of [[8999, "8,999 ج.م"], [15000, "15,000 ج.م"], [1499.83, "1,499.83 ج.م"], [0, "0 ج.م"]])
+    ok(`store prices: Arabic ${pounds} -> ${want}`, M.formatMoney(Math.round(pounds * 100), "EGP", "ar") === want);
+  const storeFiles = [
+    "src/app/store/account/account-app.tsx",
+    "src/app/store/live/[id]/watch.tsx",
+    "src/app/store/order/[number]/order-client.tsx",
+    "src/app/store/page.tsx",
+    "src/app/store/product/[id]/page.tsx",
+    "src/app/store/reels/reels.tsx",
+    "src/app/store/returns/request-form.tsx",
+    "src/app/store/store-chrome.tsx",
+  ];
+  for (const f of storeFiles) {
+    const src = read(f);
+    ok(`store prices: ${f.replace("src/app/store/", "")} uses storeEgp, not egp`, /storeEgp\(/.test(src) && !/(^|[^A-Za-z])egp\(/.test(src));
+  }
+  const co = read("src/app/store/checkout/checkout-client.tsx");
+  ok("store prices: checkout Arabic goes through formatMoney", /if \(ar\) return formatMoney\(Math\.round\(Number\(n \|\| 0\) \* 100\), "EGP", "ar"\);/.test(co));
+  ok("store prices: checkout English is E£ with 2 decimals as before", /new Intl\.NumberFormat\("en-US", \{\s*minimumFractionDigits: 2,\s*maximumFractionDigits: 2,\s*\}\)\.format\(n\);\s*return `E£\$\{v\}`;/.test(co));
+  ok("store prices: checkout's separate EGP label shows in English only", (co.match(/\{!ar && <span className="text-\[1[23]px\] text-\[var\(--co-muted\)\]">EGP<\/span>\}/g) || []).length === 3 && !/[^&] <span className="text-\[1[23]px\] text-\[var\(--co-muted\)\]">EGP<\/span>/.test(co.replace(/\{!ar && <span[^}]*EGP<\/span>\}/g, "")));
+  ok("store prices: no store page formats money with ar-EG digits any more", ![...storeFiles, "src/app/store/checkout/checkout-client.tsx"].some((f) => /NumberFormat\(ar \? "ar-EG"[^)]*\{\s*minimumFractionDigits: 2/.test(read(f))));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

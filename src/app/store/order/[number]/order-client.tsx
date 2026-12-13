@@ -2,7 +2,7 @@
 
 import { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useI18n, egp, num } from "@/lib/i18n";
+import { useI18n, storeEgp, num } from "@/lib/i18n";
 import { getOrderByNumber, setOrderExperience } from "../../actions";
 import { DELIVERY_SLOTS } from "@/lib/offers";
 import { STOREFRONT_HOME } from "@/lib/storefront";
@@ -194,15 +194,15 @@ export default function OrderClient({ params }: { params: Promise<{ number: stri
                   <div className="line-clamp-1 text-sm font-medium text-slate-900">{String(i.product_name)}</div>
                   <div className="text-xs text-slate-500">{i.variant_title ? `${i.variant_title} · ` : ""}{num(Number(i.quantity), lang)} ×</div>
                 </div>
-                <div className="text-sm font-semibold text-slate-900">{egp(Number(i.price) * Number(i.quantity), lang)}</div>
+                <div className="text-sm font-semibold text-slate-900">{storeEgp(Number(i.price) * Number(i.quantity), lang)}</div>
               </div>
             ))}
           </div>
           <div className="mt-4 space-y-1.5 border-t border-slate-200 pt-3 text-sm">
-            <div className="flex justify-between text-slate-600"><span>{ar ? "الإجمالي الفرعي" : "Subtotal"}</span><span>{egp(subtotal, lang)}</span></div>
-            {discount > 0 && <div className="flex justify-between text-emerald-600"><span>{ar ? "الخصم" : "Discount"}</span><span>−{egp(discount, lang)}</span></div>}
+            <div className="flex justify-between text-slate-600"><span>{ar ? "الإجمالي الفرعي" : "Subtotal"}</span><span>{storeEgp(subtotal, lang)}</span></div>
+            {discount > 0 && <div className="flex justify-between text-emerald-600"><span>{ar ? "الخصم" : "Discount"}</span><span>−{storeEgp(discount, lang)}</span></div>}
             <div className="flex justify-between text-slate-600"><span>{ar ? "الشحن" : "Shipping"}</span><span className="font-medium uppercase text-emerald-600">{ar ? "مجاني" : "Free"}</span></div>
-            <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900"><span>{ar ? "الإجمالي" : "Total"}</span><span>{egp(total, lang)}</span></div>
+            <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900"><span>{ar ? "الإجمالي" : "Total"}</span><span>{storeEgp(total, lang)}</span></div>
             <div className="flex justify-between pt-1 text-xs text-slate-400"><span>{ar ? "الدفع" : "Payment"}</span><span>💵 {ar ? "عند الاستلام" : "Cash on delivery"}</span></div>
           </div>
           <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatMoney } from "@/lib/money-format";
 import {
   createContext,
   useContext,
@@ -692,6 +693,14 @@ export function egp(amount: number, lang: Lang = "ar") {
     currency: "EGP",
     maximumFractionDigits: 0,
   }).format(amount);
+}
+
+/** Prices on the customer-facing store pages. Arabic is the storefront's one
+ *  Arabic price form (money-format: Western digits, ج.م after, no .00, as on
+ *  the theme pages); English is egp() exactly as before. Not for the dashboard,
+ *  which keeps egp(). */
+export function storeEgp(amount: number, lang: Lang = "ar") {
+  return lang === "ar" ? formatMoney(Math.round(Number(amount || 0) * 100), "EGP", "ar") : egp(amount, lang);
 }
 
 export function num(n: number, lang: Lang = "ar") {

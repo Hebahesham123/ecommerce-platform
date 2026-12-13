@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useI18n, egp } from "@/lib/i18n";
+import { useI18n, storeEgp } from "@/lib/i18n";
 import type { LiveProduct, WatchableLive } from "@/lib/live";
 import { say, type Copy } from "@/lib/page-copy";
 import { useHlsSource } from "@/lib/use-hls";
@@ -641,7 +641,7 @@ function Reel({
                         {p.productName}
                       </span>
                       <span className="mt-0.5 block text-center text-[10px] font-bold text-white drop-shadow">
-                        {p.price != null ? egp(p.price, lang as never) : ""}
+                        {p.price != null ? storeEgp(p.price, lang as never) : ""}
                       </span>
                     </Link>
                     {/* The shop's own button, the width of the card it belongs
@@ -749,7 +749,7 @@ function Reel({
                         {p.productName}
                       </span>
                       <span className="block text-xs text-ink-soft">
-                        {p.price != null ? egp(p.price, lang as never) : "—"}
+                        {p.price != null ? storeEgp(p.price, lang as never) : "—"}
                         {p.discountCode && (
                           <span className="ms-2 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700">
                             {p.discountCode}
