@@ -4,7 +4,7 @@ import { ProductThumb, ThumbStack } from "@/components/product-thumb";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useI18n, egp } from "@/lib/i18n";
+import { useI18n, storeEgp } from "@/lib/i18n";
 import {
   formatCountdown,
   kindLabel,
@@ -296,7 +296,7 @@ export default function RequestForm({
             >
               {orders.map((o) => (
                 <option key={o.orderId} value={o.orderId}>
-                  {o.orderNumber} · {new Date(o.createdAt).toLocaleDateString(ar ? "ar-EG" : "en-GB")} · {egp(o.total, lang)}
+                  {o.orderNumber} · {new Date(o.createdAt).toLocaleDateString(ar ? "ar-EG" : "en-GB")} · {storeEgp(o.total, lang)}
                 </option>
               ))}
             </select>
@@ -347,7 +347,7 @@ export default function RequestForm({
                           <div className="truncate text-sm font-medium text-ink">{l.productName}</div>
                           {l.variantTitle && <div className="text-xs text-ink-soft">{l.variantTitle}</div>}
                           <div className="text-xs text-ink-soft">
-                            {egp(l.price, lang)}
+                            {storeEgp(l.price, lang)}
                             {soldOut
                               ? ` · ${ar ? "مطلوب استرجاعه بالفعل" : "already requested"}`
                               : l.returnable > 1
@@ -399,7 +399,7 @@ export default function RequestForm({
                           <ProductThumb src={v.image} title={v.label} size={56} />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-sm font-medium text-ink">{v.label}</div>
-                            <div className="text-xs text-ink-soft">{egp(v.price, lang)}</div>
+                            <div className="text-xs text-ink-soft">{storeEgp(v.price, lang)}</div>
                           </div>
                           <input
                             type="checkbox"
@@ -426,12 +426,12 @@ export default function RequestForm({
             <section className="mt-4 rounded-2xl border border-line p-4">
               <div className="flex items-center justify-between text-sm">
                 <span className="text-ink-muted">{ar ? "قيمة المرتجع" : "Value coming back"}</span>
-                <span className="font-medium text-ink">{egp(returnedValue, lang)}</span>
+                <span className="font-medium text-ink">{storeEgp(returnedValue, lang)}</span>
               </div>
               {isExchange && (
                 <div className="mt-2 flex items-center justify-between text-sm">
                   <span className="text-ink-muted">{ar ? "قيمة البديل" : "Value going out"}</span>
-                  <span className="font-medium text-ink">{egp(replacementValue, lang)}</span>
+                  <span className="font-medium text-ink">{storeEgp(replacementValue, lang)}</span>
                 </div>
               )}
               <div className="mt-3 flex items-center justify-between border-t border-line pt-3">
@@ -443,7 +443,7 @@ export default function RequestForm({
                 <span
                   className={`text-xl font-bold ${money.extraAmount > 0 ? "text-rose-600" : "text-emerald-600"}`}
                 >
-                  {egp(money.extraAmount > 0 ? money.extraAmount : money.refundAmount, lang)}
+                  {storeEgp(money.extraAmount > 0 ? money.extraAmount : money.refundAmount, lang)}
                 </span>
               </div>
               <p className="mt-1.5 text-xs text-ink-soft">
@@ -523,8 +523,8 @@ export default function RequestForm({
                 </span>
                 <span className="font-medium text-ink">
                   {r.extraAmount > 0
-                    ? `+${egp(r.extraAmount, lang)}`
-                    : `−${egp(r.refundAmount, lang)}`}
+                    ? `+${storeEgp(r.extraAmount, lang)}`
+                    : `−${storeEgp(r.refundAmount, lang)}`}
                 </span>
               </li>
             ))}

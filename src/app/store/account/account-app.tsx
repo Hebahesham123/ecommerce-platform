@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { levelPalette, withAlpha } from "@/lib/loyalty/level-colors";
 import { useRouter } from "next/navigation";
-import { useI18n, egp } from "@/lib/i18n";
+import { useI18n, storeEgp } from "@/lib/i18n";
 import { say, type Copy } from "@/lib/page-copy";
 import type { Account } from "@/lib/account-service";
 import type { EarnTask, LoyaltySummary, RewardView, VaultView } from "@/lib/loyalty/types";
@@ -195,7 +195,7 @@ export default function AccountApp({
   const { lang } = useI18n();
   const ar = lang === "ar";
   const router = useRouter();
-  const money = (n: number) => egp(n, lang);
+  const money = (n: number) => storeEgp(n, lang);
 
   const [loyalty, setLoyalty] = useState<LoyaltySummary | null>(initialLoyalty);
   const [avatar, setAvatar] = useState<string | null>(account.avatarUrl);
