@@ -1,0 +1,49 @@
+{%- comment -%}
+  The terms, stated plainly.
+
+  A shopper spending five figures on a watch from a shop they have not used
+  before is asking two questions: is it real, and what happens if it is wrong.
+  These answer both, so they sit directly under the hero rather than in the
+  footer where trust copy usually goes to die.
+{%- endcomment -%}
+
+<section class="section section--tight">
+  <div class="wrap">
+    <div class="promises">
+      {%- for block in section.blocks -%}
+        <div class="promise" {{ block.shopify_attributes }}>
+          <strong>{{ block.settings.title }}</strong>
+          {{ block.settings.note }}
+        </div>
+      {%- endfor -%}
+    </div>
+  </div>
+</section>
+
+{% schema %}
+{
+  "name": "Promises",
+  "blocks": [
+    {
+      "type": "item",
+      "name": "Promise",
+      "settings": [
+        { "type": "text", "id": "title", "label": "Title" },
+        { "type": "text", "id": "note", "label": "One line under it" }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "Promises",
+      "blocks": [
+        { "type": "item", "settings": { "title": "Authenticity checked", "note": "Every piece inspected before it ships." } },
+        { "type": "item", "settings": { "title": "Cash on delivery", "note": "Pay the courier when it reaches you." } },
+        { "type": "item", "settings": { "title": "Free delivery", "note": "Anywhere in Egypt." } },
+        { "type": "item", "settings": { "title": "14-day returns", "note": "Unworn, in its box." } },
+        { "type": "item", "settings": { "title": "Gift-ready", "note": "Boxed and wrapped at no charge." } }
+      ]
+    }
+  ]
+}
+{% endschema %}

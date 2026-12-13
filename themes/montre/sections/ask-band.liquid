@@ -1,0 +1,53 @@
+{%- comment -%}
+  "Ask us for it."
+
+  This is where a newsletter signup would normally go, and there is no
+  subscribe endpoint on this storefront — the form would post into nothing. The
+  shop does have a request page, which for a watch shop is the more useful
+  invitation anyway: somebody hunting a particular reference wants to ask for
+  it, not to join a list.
+{%- endcomment -%}
+
+<section class="section">
+  <div class="wrap">
+    <div class="promises" style="grid-template-columns: 1fr;">
+      <div class="promise" style="padding: 34px 28px;">
+        <h2 style="margin-bottom: 8px;">{{ section.settings.title }}</h2>
+        <p style="max-width: 56ch;">{{ section.settings.note }}</p>
+        <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:20px;">
+          <a class="btn" href="/requests">{{ section.settings.cta }}</a>
+          {%- if section.settings.whatsapp != blank -%}
+            <a
+              class="btn btn--quiet"
+              href="https://wa.me/{{ section.settings.whatsapp | remove: '+' | remove: ' ' }}">
+              {{ 'footer.whatsapp' | t }}
+            </a>
+          {%- endif -%}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{% schema %}
+{
+  "name": "Ask us for a piece",
+  "settings": [
+    {
+      "type": "text",
+      "id": "title",
+      "label": "Title",
+      "default": "Looking for a reference we don't have?"
+    },
+    {
+      "type": "textarea",
+      "id": "note",
+      "label": "Text",
+      "default": "Tell us the brand and the model. We will find it, quote it, and bring it in."
+    },
+    { "type": "text", "id": "cta", "label": "Button", "default": "Request a piece" },
+    { "type": "text", "id": "whatsapp", "label": "WhatsApp number (with country code)" }
+  ],
+  "presets": [{ "name": "Ask us for a piece" }]
+}
+{% endschema %}

@@ -1,0 +1,39 @@
+[
+  {
+    "name": "theme_info",
+    "theme_name": "Montre",
+    "theme_version": "1.0.0",
+    "theme_author": "Montre",
+    "theme_documentation_url": "",
+    "theme_support_url": ""
+  },
+  {
+    "name": "Colours",
+    "settings": [
+      {
+        "type": "paragraph",
+        "content": "The palette is the materials a watch is made of — brushed steel, movement brass, strap oxblood — rather than the black and gold every watch shop uses. Changing these changes the whole shop."
+      },
+      { "type": "color", "id": "ground", "label": "Page", "default": "#e9ecee" },
+      { "type": "color", "id": "ink", "label": "Text and the footer", "default": "#202a31" },
+      { "type": "color", "id": "brass", "label": "Accent (brass)", "default": "#b08d3f" },
+      { "type": "color", "id": "oxblood", "label": "Reduced prices", "default": "#6e2f2b" }
+    ]
+  },
+  {
+    "name": "Shop",
+    "settings": [
+      {
+        "type": "paragraph",
+        "content": "The name, phone, email and address come from Settings → Store details, so they are not repeated here."
+      },
+      {
+        "type": "text",
+        "id": "whatsapp",
+        "label": "WhatsApp number",
+        "info": "With the country code, e.g. 201008218292. Used by the footer and the request band.",
+        "default": ""
+      }
+    ]
+  }
+]

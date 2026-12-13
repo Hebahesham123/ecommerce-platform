@@ -1,0 +1,20 @@
+{%- comment -%}
+  One price, shown the same way everywhere.
+
+  Prices arrive in cents, so `money` does the formatting — in Arabic that
+  means ar-EG digits and ج.م, which the platform handles.
+
+  A reduced price is oxblood with the old price struck through beside it,
+  because that is the one number a shopper compares. Params:
+
+    price        the number to show (cents)
+    compare_at   the price before the reduction, or blank
+{%- endcomment -%}
+
+{%- assign was = compare_at | default: 0 -%}
+{%- if was > price -%}
+  <span class="price price--now">{{ price | money }}</span>
+  <s class="price price--was">{{ was | money }}</s>
+{%- else -%}
+  <span class="price">{{ price | money }}</span>
+{%- endif -%}

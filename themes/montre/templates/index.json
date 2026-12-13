@@ -1,0 +1,40 @@
+{
+  "sections": {
+    "hero": { "type": "hero-doors" },
+    "promises": { "type": "promises" },
+    "categories": {
+      "type": "collection-tiles",
+      "settings": {
+        "title": "Shop by category",
+        "note": "Dress, sport, skeleton or the one you wear every day."
+      }
+    },
+    "best": {
+      "type": "featured-collection",
+      "settings": { "title": "Best sellers", "count": 10 }
+    },
+    "shades": {
+      "type": "shades",
+      "settings": {
+        "title": "Shop by shade",
+        "note": "Steel, gold, rose gold, or the two together."
+      }
+    },
+    "brands": {
+      "type": "brand-row",
+      "settings": { "title": "The brands we carry", "count": 12 }
+    },
+    "says": { "type": "testimonials" },
+    "ask": { "type": "ask-band" }
+  },
+  "order": [
+    "hero",
+    "promises",
+    "categories",
+    "best",
+    "shades",
+    "brands",
+    "says",
+    "ask"
+  ]
+}

@@ -1,0 +1,50 @@
+{%- comment -%}
+  The brands carried.
+
+  Taken from the shop's own vendor list rather than typed into the theme, so
+  adding a brand to the catalogue adds it here and nobody has to remember to.
+
+  Each one links to a SEARCH, deliberately. Shopify's `url_for_vendor` filter
+  points at /collections/vendors, and this storefront has no such route — it
+  would 404. A search for the vendor name finds the same pieces and is a URL
+  that exists.
+{%- endcomment -%}
+
+{%- if shop.vendors.size > 0 -%}
+  <section class="section">
+    <div class="wrap">
+      <div class="head">
+        <div>
+          <h2>{{ section.settings.title }}</h2>
+          {%- if section.settings.note != blank -%}<p>{{ section.settings.note }}</p>{%- endif -%}
+        </div>
+      </div>
+
+      <div class="brands">
+        {%- for vendor in shop.vendors limit: section.settings.count -%}
+          <a class="brand" href="{{ routes.search_url }}?q={{ vendor | url_encode }}">{{ vendor }}</a>
+        {%- endfor -%}
+      </div>
+    </div>
+  </section>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "Brands",
+  "settings": [
+    { "type": "text", "id": "title", "label": "Title", "default": "The brands we carry" },
+    { "type": "text", "id": "note", "label": "One line under it" },
+    {
+      "type": "range",
+      "id": "count",
+      "label": "How many to list",
+      "min": 4,
+      "max": 24,
+      "step": 2,
+      "default": 12
+    }
+  ],
+  "presets": [{ "name": "Brands" }]
+}
+{% endschema %}

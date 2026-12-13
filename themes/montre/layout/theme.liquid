@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="{{ request.locale | default: 'en' }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ page_title }}</title>
+    {% if page_description != blank %}
+      <meta name="description" content="{{ page_description | escape }}">
+    {% endif %}
+    <link rel="canonical" href="{{ canonical_url }}">
+
+    {%- comment -%}
+      Jost for Latin, Cairo for Arabic. Two families split by script rather
+      than by role: Jost carries the geometric lettering of a printed dial,
+      and Cairo is the one Arabic family with matching weights, so the page
+      keeps its proportions when it flips to RTL.
+
+      theme.css is linked by the platform automatically — every assets/*.css
+      is force-linked into the head — so it is not named here. Naming it too
+      would load it twice.
+    {%- endcomment -%}
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500&family=Cairo:wght@300;400;600&display=swap"
+      rel="stylesheet">
+
+    {%- comment -%}
+      The four colour settings, written over the stylesheet's own values.
+
+      Without this they would be settings that change nothing — declared in
+      settings_schema.json, editable in the customizer, and ignored. Each falls
+      back to the stylesheet's default, so clearing one in the customizer puts
+      the theme back rather than painting the page with an empty value.
+    {%- endcomment -%}
+    <style>
+      :root {
+        --ground: {{ settings.ground | default: '#e9ecee' }};
+        --ink: {{ settings.ink | default: '#202a31' }};
+        --brass: {{ settings.brass | default: '#b08d3f' }};
+        --oxblood: {{ settings.oxblood | default: '#6e2f2b' }};
+      }
+    </style>
+
+    {{ content_for_header }}
+  </head>
+
+  <body class="template-{{ template }}">
+    {%- comment -%}
+      Every key below exists in both locales/en.default.json and
+      locales/ar.json. The platform's `t` renders the KEY when it cannot find
+      one, rather than falling back to English, so a missing key is visible
+      rather than silent — and there is no `fallback:` argument to lean on.
+    {%- endcomment -%}
+    <a class="skip" href="#main">{{ 'general.skip_to_content' | t }}</a>
+
+    {% section 'announcement-bar' %}
+    {% section 'header' %}
+
+    <main id="main">
+      {{ content_for_layout }}
+    </main>
+
+    {% section 'footer' %}
+  </body>
+</html>
