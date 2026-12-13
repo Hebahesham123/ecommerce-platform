@@ -394,19 +394,43 @@ export async function saveAppTheme(
       updated_at: new Date().toISOString(),
     };
 
-    let { error } = await db
-      .from("app_theme")
-      .upsert({ ...row, tabs: clean.tabs, screens: carried.screens }, { onConflict: "id" });
+    // A theme that is already stored is UPDATED in place. Since 0094 every
+    // theme belongs to an app (app_id is NOT NULL), and an upsert proposes a
+    // whole new row first, so one without app_id was refused before Postgres
+    // ever reached the conflict: every save failed. Updating never touches
+    // app_id, so the theme stays with the app it belongs to. Only a theme that
+    // does not exist yet is inserted, into the store's first app.
+    let stored = false;
+    try {
+      const { data: hit } = await db.from("app_theme").select("id").eq("id", id).maybeSingle();
+      stored = Boolean(hit);
+    } catch {
+      stored = false;
+    }
+    const write = async (values: Record<string, unknown>) => {
+      if (stored) {
+        const { error: e } = await db.from("app_theme").update(values).eq("id", id);
+        return e;
+      }
+      let { error: e } = await db
+        .from("app_theme")
+        .upsert({ ...values, app_id: (await listBrands())[0]?.id ?? "default" }, { onConflict: "id" });
+      // A store before 0094 has no app_id column: the row needs none there.
+      if (missingColumn(e)) ({ error: e } = await db.from("app_theme").upsert(values, { onConflict: "id" }));
+      return e;
+    };
+    let error = await write({ ...row, tabs: clean.tabs, screens: carried.screens });
     // Before 0026 there is nowhere to put the tab bar or the screen wording.
     // Saving the rest is far better than refusing to save at all, so the brand
     // and the blocks still land and the two that cannot be kept are dropped —
     // the same as before the columns existed.
     if (missingColumn(error)) {
-      ({ error } = await db.from("app_theme").upsert(row, { onConflict: "id" }));
+      error = await write(row);
     }
     if (error) {
-      const missing = /app_theme/i.test(error.message);
-      return { ok: false, error: missing ? "migration_missing" : error.message };
+      // Only a missing table or column means "run the migration"; any other
+      // error is shown as it is, so it is never mistaken for one again.
+      return { ok: false, error: notMigrated(error) ? "migration_missing" : error.message };
     }
     // Every app could be showing this theme; which one it is costs a query to
     // learn and the cache is a minute long either way.
