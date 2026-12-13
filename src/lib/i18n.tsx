@@ -324,6 +324,7 @@ const dict = {
   nav_pages: { ar: "الصفحات", en: "Pages" },
   nav_blog: { ar: "المدونة", en: "Blog" },
   nav_themes: { ar: "القوالب", en: "Themes" },
+  nav_translate_adapt: { ar: "الترجمة والتكييف", en: "Translate & Adapt" },
   nav_navigation: { ar: "قوائم التنقّل", en: "Navigation" },
   nav_seo: { ar: "تحسين محركات البحث (SEO)", en: "SEO" },
   themes_subtitle: { ar: "ارفع قوالب المتجر وعايِنها وانشرها", en: "Upload, preview & publish store themes" },

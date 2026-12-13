@@ -471,7 +471,7 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   ok("translate: the handler checks the origin, then the limit, before translating", tr.indexOf("fromOwnPage(") >= 0 && tr.indexOf("fromOwnPage(") < tr.indexOf("translateLimiter.take(") && tr.indexOf("translateLimiter.take(") < tr.indexOf("translateBatch("));
   ok("translate: 403 and 429", /403\)/.test(tr) && /429\)/.test(tr) && /Retry-After/.test(tr));
   ok("translate: only translatable strings are sent, the rest come back as they were", /q\.filter\(translatable\)/.test(tr) && /got\.get\(s\) \?\? s/.test(tr));
-  ok("translate: the script is injected per page with machineTranslationAllowed(path)", /localizationScript\(mount, keepAsIs, machineTranslationAllowed\(path\)\)/.test(handler));
+  ok("translate: the script is injected per page with machineTranslationAllowed(path)", /localizationScript\(mount, keepAsIs, machineTranslationAllowed\(path\), publishedLanguages\(languages\)\.map\(\(l\) => l\.code\), defaultLanguage\(languages\)\)/.test(handler));
   ok("translate: without translation the script keeps language, RTL and prices, and sends nothing", /var TR=\$\{translate \? "true" : "false"\}/.test(handler) && /function queue\(ts\)\{if\(!TR\|\|/.test(handler));
 
   // Behind Caddy -> Varnish -> web, and under the configured store address (fix/lang-switch).
@@ -492,16 +492,16 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   const handler = fs.readFileSync(path.join(ROOT, "src/lib/storefront-handler.ts"), "utf8");
   const lr = fs.readFileSync(path.join(ROOT, "src/lib/liquid-render.ts"), "utf8");
   ok("language: {% form 'localization' %} posts to /localization", /kind === "localization"\s*\? routes\.localization_url/.test(lr) && /localization_url: `\$\{mount\}\/localization`/.test(lr));
-  ok("language: available_languages lists English and Arabic", /available_languages: \[languages\.en, languages\.ar\]/.test(lr));
-  for (const [k, iso, endo] of [["en", "en", "English"], ["ar", "ar", "العربية"]])
-    ok(`language: ${k} has iso_code, endonym_name, name, primary and root_url`, new RegExp(`${k}: \\{ iso_code: "${iso}", endonym_name: "${endo}", name: "[A-Za-z]+", primary: (true|false), root_url: langRoot\\("${k}"\\) \\}`).test(lr));
-  ok("language: the language shown links to the shop, the other one to <mount>/<code>", /const langRoot = \(code: "en" \| "ar"\) => \(code === shopperLocale \? routes\.root_url : `\$\{mount\}\/\$\{code\}`\)/.test(lr));
+  ok("language: available_languages lists the store's published languages", /available_languages: availableLanguages,/.test(lr) && /publishedLanguages\(storeLanguages\)\.map\(\(l\) => languageDrop\(l\.code, storeLanguages, language, mount\)\)/.test(lr));
+  // Each language's fields (iso_code, endonym_name, name, primary, root_url) are built and tested in theme-i18n (check:translate-adapt).
+  ok("language: languages come from theme-i18n's languageDrop", /import \{[^}]*languageDrop[^}]*\} from "@\/lib\/theme-i18n"/.test(lr));
+  ok("language: localization.language is the shopper's language", /availableLanguages\.find\(\(l\) => l\.iso_code === language\) \?\? languageDrop\(language, storeLanguages, language, mount\)/.test(lr));
   ok("language: localization.language and request.locale are the shopper's", /language: currentLanguage,/.test(lr) && /locale: currentLanguage,/.test(lr));
   ok("language: theme JS posting to /localization reaches the shop", /policies\|apps\|recommendations\|localization\)/.test(lr) && /blogs\|policies\|localization\)\(\?:/.test(lr));
   const post = handler.slice(handler.indexOf("const localizationAtRoot"), handler.indexOf("const lines = readCart(req);", handler.indexOf("const localizationAtRoot")));
   ok("language: a localization form sent to the shop root also switches", /form_type"\) \?\? ""\) === "localization"/.test(post) && /path === "\/localization" \|\| localizationAtRoot/.test(post));
   ok("language: locale_code ar/en sets the cookie, back to the same site only", /locale_code/.test(post) && /return localeRedirect\(loc, back\)/.test(post) && /u\.host === new URL\(req\.url\)\.host/.test(post));
-  ok("language: <mount>/ar and <mount>/en set the language and stay in the shop", /path\.match\(\/\^\\\/\(ar\|en\)\(\\\/\.\*\)\?\$\/\)/.test(handler) && /replace\(\/\^\[\\\\\/\]\+\/, "\/"\)/.test(handler));
+  ok("language: <mount>/<code> sets a published language and stays in the shop", /path\.match\(\/\^\\\/\(\[a-z\]\{2,3\}\(\?:-\[a-z0-9\]\{2,8\}\)\?\)\(\\\/\.\*\)\?\$\/i\)/.test(handler) && /publishedLanguages\(languages\)\.find\(\(l\) => l\.code === langPrefix\[1\]\.toLowerCase\(\)\)/.test(handler) && /replace\(\/\^\[\\\\\/\]\+\/, "\/"\)/.test(handler));
   ok("language: the switch response is never cached", /function localeRedirect[^]*?"Cache-Control": "no-store"/.test(handler));
   ok("language: a theme selector is recognised by the localization form, <localization-form> or locale_code", /THEME_LANGUAGE_SELECTOR =\s*'form\.shopify-form--localization,localization-form,\[name="locale_code"\]/.test(handler));
   ok("language: no floating toggle when the theme has a selector", /function toggle\(\)\{var b=document\.getElementById\('sf-lang-toggle'\);if\(document\.querySelector\(SEL\)\)\{if\(b\)b\.remove\(\);return\}/.test(handler));

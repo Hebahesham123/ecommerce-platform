@@ -6,6 +6,7 @@ import * as storage from "@/lib/storage";
 import { purgeThemeBundle } from "@/lib/theme-render-service";
 import { mimeForPath, isEditablePath } from "@/lib/themes";
 import { requireAdmin } from "@/lib/admin-guard";
+import { rescanThemeQuietly, scanAffects } from "@/lib/theme-scan";
 
 const BUCKET = "themes";
 
@@ -151,6 +152,9 @@ export async function saveThemeFile(
     if (error) return { ok: false, error };
 
     await purgeThemeBundle(themeId);
+    // Translate & Adapt: a changed locale file changes the keys (and a changed
+    // English string turns its translations outdated).
+    if (scanAffects(path)) await rescanThemeQuietly(themeId);
     revalidatePath(`/online-store/themes/${themeId}/code`);
     return { ok: true, data: { modified } };
   } catch (e) {
@@ -192,6 +196,7 @@ export async function revertThemeFile(
       .eq("path", path);
 
     await purgeThemeBundle(themeId);
+    if (scanAffects(path)) await rescanThemeQuietly(themeId);
     revalidatePath(`/online-store/themes/${themeId}/code`);
     return { ok: true, data: { content: original } };
   } catch (e) {
