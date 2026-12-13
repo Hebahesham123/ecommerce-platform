@@ -114,8 +114,17 @@ ok("no t filter with a fallback: argument — it is not supported",
 // ---- the cart actually works ----------------------------------------------
 const product = sources["templates/product.liquid"];
 ok("add to bag posts to the cart", /action="\{\{ routes\.cart_add_url \}\}" method="post"/.test(product));
-ok("and names the variant in `id`, which is what the cart reads",
-   /name="id"/.test(product));
+/*
+ * The form has two paths and BOTH must name the variant in `id`: the <select>
+ * for a watch with several variants, the hidden input for one with a single
+ * variant. A bare /name="id"/ over the whole file is satisfied by either, so
+ * breaking the picker passed the first mutation run while multi-variant
+ * products silently added nothing to the bag.
+ */
+ok("the variant picker names the variant in `id`, which is what the cart reads",
+   /<select name="id">/.test(product));
+ok("and the single-variant form names it in `id` too",
+   /<input type="hidden" name="id" value="\{\{ v\.id \}\}">/.test(product));
 const cart = sources["templates/cart.liquid"];
 ok("the bag changes quantities through cart_change_url",
    /routes\.cart_change_url/.test(cart) && /name="line"/.test(cart));
