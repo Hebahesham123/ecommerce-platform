@@ -11,6 +11,7 @@ import {
   type Item,
 } from "@/lib/app-theme";
 import { projectFiles } from "@/lib/app-project-files";
+import type { AppIdentity } from "@/lib/app-brands";
 import { BRAND_MARKS } from "@/lib/brand-marks";
 
 /**
@@ -443,7 +444,7 @@ export function canApplyLive(input: unknown): boolean {
 }
 
 // ------------------------------------------------------------------ api.ts --
-function apiFile(baseUrl: string): GeneratedFile {
+function apiFile(baseUrl: string, appId?: string | null): GeneratedFile {
   return {
     path: "api.ts",
     language: "ts",
@@ -460,6 +461,16 @@ export const API_BASE = ${q(baseUrl)};
 // The website itself, for the screens that are simply the real site shown in
 // the app: the origin is the API base with its /api/storefront tail cut off.
 export const SITE_ORIGIN = API_BASE.replace(/\\/api\\/storefront\\/?$/, "");
+
+/**
+ * Which of the shop's apps this one is.
+ *
+ * One store can publish more than one app - a second brand with its own name,
+ * logo and colours - and they all talk to the same endpoints. This is how the
+ * shop knows which theme to answer with. It is a label, not a permission:
+ * everything it selects is the app's own public branding.
+ */
+export const APP_ID = ${q(appId ?? "")};
 
 let token: string | null = null;
 export const setToken = (t: string | null) => { token = t; };
@@ -504,6 +515,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     headers: {
       "x-store-channel": "app",
       "x-app-device": encodeURIComponent(JSON.stringify(device)),
+      ...(APP_ID ? { "x-app-id": APP_ID } : {}),
       ...(init?.body ? { "content-type": "application/json" } : {}),
       ...(token ? { authorization: \`Bearer \${token}\` } : {}),
       ...(visitor ? { "x-visitor": visitor } : {}),
@@ -12725,14 +12737,24 @@ export default function Boot() {
   };
 }
 
-export function generateApp(theme: AppTheme, baseUrl: string): GeneratedFile[] {
+/**
+ * `app` says which of the store's apps this project is: its id goes into
+ * api.ts so every request says so, and its bundle id into app.json. Left off,
+ * the project is generated exactly as it was before there was more than one
+ * app — no id header, and a bundle id derived from the store's name.
+ */
+export function generateApp(
+  theme: AppTheme,
+  baseUrl: string,
+  app?: AppIdentity,
+): GeneratedFile[] {
   return [
     // The project first. Without these the rest is a folder of TypeScript
     // that nothing knows how to install, run or name.
-    ...projectFiles(theme, baseUrl),
+    ...projectFiles(theme, baseUrl, app),
     themeFile(theme),
     screensFile(theme),
-    apiFile(baseUrl),
+    apiFile(baseUrl, app?.id),
     bootFile(),
     homeScreenFile(),
     piecesFile(),

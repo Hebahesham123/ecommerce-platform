@@ -370,6 +370,58 @@ const dict = {
   group_app: { ar: "التطبيق", en: "App" },
   nav_app_home: { ar: "نظرة عامة", en: "Overview" },
   nav_app_theme: { ar: "مظهر التطبيق", en: "App theme" },
+  // ---- App → Themes: more than one app, and more than one theme in each ----
+  app_themes_subtitle: {
+    ar: "تطبيق لكل علامة، ومظاهر متعددة لكل تطبيق — واحد مباشر والباقي مسودات",
+    en: "An app per brand, and as many themes in each as you like — one live, the rest drafts",
+  },
+  app_brand: { ar: "التطبيق", en: "App" },
+  app_brands: { ar: "التطبيقات", en: "Apps" },
+  add_app: { ar: "إضافة تطبيق", en: "Add app" },
+  add_app_theme: { ar: "إضافة مظهر", en: "Add theme" },
+  app_default_brand: { ar: "الافتراضي", en: "Default" },
+  app_make_default: { ar: "اجعله الافتراضي", en: "Make default" },
+  app_bundle_id: { ar: "معرّف الحزمة", en: "Bundle id" },
+  app_bundle_id_hint: {
+    ar: "مثل com.beautybar.app — لا يمكن تغييره بعد النشر في المتاجر",
+    en: "Like com.beautybar.app — it can never be changed once the app is published",
+  },
+  app_theme_live: { ar: "مباشر", en: "Live" },
+  app_theme_draft: { ar: "مسودة", en: "Draft" },
+  app_theme_customize: { ar: "تخصيص", en: "Customize" },
+  no_app_themes: { ar: "لا توجد مظاهر بعد", en: "No themes yet" },
+  delete_app_confirm: {
+    ar: "حذف هذا التطبيق وكل مظاهره؟ لا يمكن التراجع.",
+    en: "Delete this app and every theme in it? This cannot be undone.",
+  },
+  delete_app_theme_confirm: {
+    ar: "حذف هذا المظهر؟ لا يمكن التراجع.",
+    en: "Delete this theme? This cannot be undone.",
+  },
+  app_brand_err_last: {
+    ar: "هذا هو التطبيق الوحيد — التطبيقات المثبتة لن تجد مظهرًا تقرأه.",
+    en: "This is the only app — the installed apps would have no theme to read.",
+  },
+  app_brand_err_default: {
+    ar: "هذا هو التطبيق الافتراضي. اجعلي تطبيقًا آخر الافتراضي أولًا.",
+    en: "This is the default app. Make another app the default first.",
+  },
+  app_theme_err_live: {
+    ar: "هذا هو المظهر المباشر. انشري مظهرًا آخر أولًا.",
+    en: "This is the live theme. Publish another one first.",
+  },
+  app_theme_err_last: {
+    ar: "هذا هو المظهر الوحيد لهذا التطبيق.",
+    en: "This is the app's only theme.",
+  },
+  app_bundle_err: {
+    ar: "معرّف الحزمة يقبل الحروف والأرقام والنقاط فقط، مثل com.beautybar.app",
+    en: "A bundle id takes letters, digits and dots only, like com.beautybar.app",
+  },
+  app_brands_migration_missing: {
+    ar: "شغّلي supabase/migrations/0094_app_brands.sql لإضافة تطبيقات ومظاهر متعددة.",
+    en: "Run supabase/migrations/0094_app_brands.sql to add more apps and themes.",
+  },
   nav_app_orders: { ar: "طلبات التطبيق", en: "App orders" },
   nav_app_requests: { ar: "طلبات التطبيق", en: "App requests" },
   nav_app_connect: { ar: "ربط التطبيق", en: "Connect" },

@@ -50,16 +50,25 @@ export function CodeView() {
   const [copied, setCopied] = useState(false);
   const gutterRef = useRef<HTMLDivElement>(null);
 
+  // Which theme's code to show. Left off it is the default app's live theme,
+  // the same as the editor and the same as this page has always meant.
+  const asked = params.get("theme") ?? undefined;
+  const [themeId, setThemeId] = useState<string>("");
+
   useEffect(() => {
     (async () => {
-      const editor = await loadThemeEditor();
+      const editor = await loadThemeEditor(asked);
       if (!editor.ok) return setError(editor.error);
       setTheme(editor.data.theme);
-      const gen = await generatedFiles(editor.data.theme);
+      setThemeId(editor.data.themeId);
+      // The resolved id, not the one in the URL: the generated api.ts and
+      // app.json carry the app this theme belongs to, and with no ?theme= only
+      // the server knows which that is.
+      const gen = await generatedFiles(editor.data.theme, editor.data.themeId);
       if (!gen.ok) return setError(gen.error);
       setFiles(gen.data);
     })();
-  }, []);
+  }, [asked]);
 
   const current = useMemo(
     () => files?.find((f) => f.path === path) ?? files?.[0] ?? null,
@@ -92,7 +101,7 @@ export function CodeView() {
     if (!theme || zipping) return;
     setZipping(true);
     try {
-      const res = await downloadApp(theme);
+      const res = await downloadApp(theme, themeId);
       if (!res.ok) {
         setError(res.error);
         return;

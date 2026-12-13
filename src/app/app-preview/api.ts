@@ -32,6 +32,30 @@ export type LogEntry = {
   at: string;
 };
 
+/**
+ * Which app, and which of its themes, this preview is of.
+ *
+ * Taken from the preview page's own URL (`?app=`, `?theme=`) and passed on the
+ * same way a real phone would: the app id as the `x-app-id` header a generated
+ * project sends, the theme id as a query parameter the storefront honours only
+ * for the dashboard. Neither is required — with neither, this is the default
+ * app's live theme, exactly as the preview has always been.
+ *
+ * Read per request rather than once, because the Pages hub swaps the query
+ * string on the frames it draws without reloading the module.
+ */
+function previewScope(): { appId: string; themeId: string } {
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    return {
+      appId: (sp.get("app") ?? "").trim(),
+      themeId: (sp.get("theme") ?? "").trim(),
+    };
+  } catch {
+    return { appId: "", themeId: "" };
+  }
+}
+
 let log: LogEntry[] = [];
 let nextId = 1;
 const listeners = new Set<() => void>();
@@ -101,6 +125,10 @@ async function request<T>(
     // App section rather than being counted as website traffic.
     "x-store-channel": "app",
   };
+  const scope = previewScope();
+  // The same header a generated project sends, so previewing a second brand
+  // exercises the same path the built app takes rather than a special case.
+  if (scope.appId) headers["x-app-id"] = scope.appId;
   const token = getToken();
   if (token) headers.authorization = `Bearer ${token}`;
   // FormData sets its own multipart boundary — setting content-type breaks it.
@@ -109,7 +137,15 @@ async function request<T>(
   let status = 0;
   let error: string | undefined;
   try {
-    const res = await fetch(BASE + path, {
+    // A named theme may be a draft, which is the point of previewing one. The
+    // endpoints that do not know the parameter ignore it.
+    const url =
+      BASE +
+      path +
+      (scope.themeId
+        ? `${path.includes("?") ? "&" : "?"}theme=${encodeURIComponent(scope.themeId)}`
+        : "");
+    const res = await fetch(url, {
       method,
       headers,
       body: opts?.form ?? (body !== undefined ? JSON.stringify(body) : undefined),
