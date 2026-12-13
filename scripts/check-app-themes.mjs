@@ -300,6 +300,11 @@ const probe = read("scripts/migration-test/0094/after.sql");
   // back to it is a store whose app has no theme to read.
   ok("a store without app_brands still has one app",
      /list\.length \? list : \[LEGACY_BRAND\]/.test(service) && /notMigrated\(/.test(service));
+  // A dropped connection is not a store with one app. Remembering the
+  // fallback through a blip would answer a second brand's phones with the
+  // first brand's theme for a whole minute.
+  ok("a blip is not cached as 'this store has one app'",
+     /if \(error && !notMigrated\(error\)\) return \[LEGACY_BRAND\];/.test(service));
   ok("a store with no saved blocks is still seeded from the website",
      /seedFromWebsite\(/.test(service));
 }

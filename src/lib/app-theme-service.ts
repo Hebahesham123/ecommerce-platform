@@ -131,10 +131,23 @@ export async function listBrands(): Promise<Brand[]> {
       .select(BRAND_COLUMNS)
       .order("is_default", { ascending: false })
       .order("created_at", { ascending: true });
-    // No table yet, or a store with no row: the single app 0023 gave it.
-    // Cached like any other answer, so a store that has not run 0094 does not
-    // pay for a failed query on every app launch. A minute later it asks
-    // again, which is how it notices the migration landing.
+    /*
+     * Three different failures, and only two of them may be remembered.
+     *
+     * No table yet, or a store with no row, is a *durable* condition: the
+     * store has the single app 0023 gave it and will have it until somebody
+     * runs 0094. Worth caching, so it does not pay for a failed query on
+     * every app launch, and a minute later it asks again, which is how it
+     * notices the migration landing.
+     *
+     * Anything else — a dropped connection, a pool timeout, PostgREST
+     * restarting — is a blip, and caching the fallback through a blip would
+     * tell a store that genuinely has two apps that it has one, for a whole
+     * minute, with the second brand's phones answered by the first brand's
+     * theme. So the answer is still the safe one and it is not remembered.
+     */
+    if (error && !notMigrated(error)) return [LEGACY_BRAND];
+
     const list = error
       ? []
       : (data ?? []).map((r) => brandOf(r as Record<string, unknown>)).filter((b) => b.id);
