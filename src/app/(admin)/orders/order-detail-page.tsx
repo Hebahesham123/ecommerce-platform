@@ -920,6 +920,7 @@ function FulfillmentCards({
           liveFulfillments={live}
           shipment={shipment}
           cancelled={cancelled}
+          onDiscount={onDiscount}
           ar={ar}
           lang={lang}
           fmtTime={fmtTime}
@@ -984,8 +985,9 @@ function FulfillmentCards({
 /** One fulfillment: #33-F1, what was in it, and who says it arrived. */
 function FulfillmentCard({
   f, orderNumber, items, speaks, hasShipment, liveFulfillments, shipment, cancelled,
-  ar, lang, fmtTime, onUndo, onDelivered,
+  ar, lang, fmtTime, onUndo, onDelivered, onDiscount,
 }: {
+  onDiscount?: (lineId: string) => void;
   f: OrderFulfillmentRow;
   orderNumber: string;
   items: OrderDetail["items"];
