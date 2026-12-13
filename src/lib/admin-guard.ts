@@ -1,6 +1,7 @@
 import "server-only";
 
 import { headers } from "next/headers";
+import { readSessionCookie } from "@/lib/admin-session";
 
 /**
  * Refuse unless this request came from someone who got past the dashboard login.
@@ -48,7 +49,15 @@ import { headers } from "next/headers";
 /** The dashboard login name, or "" when nobody authenticated. */
 export async function adminUser(): Promise<string> {
   try {
-    return (await headers()).get("x-admin-user")?.trim() ?? "";
+    const h = await headers();
+    // Set by Caddy: after basic_auth (the old browser box) or copied from
+    // /api/admin-auth/verify (the sign-in page). Either way never a client value.
+    const fromCaddy = h.get("x-admin-user")?.trim() ?? "";
+    if (fromCaddy) return fromCaddy;
+    // The sign-in session itself (lib/admin-session): an HMAC-signed cookie
+    // only /api/admin-auth/login hands out, so it holds even on a request
+    // that reached the app without Caddy copying the header.
+    return readSessionCookie(h.get("cookie"));
   } catch {
     // headers() throws outside a request (module evaluation, a script). There
     // is no caller to authorise in that case, so there is no admin either.

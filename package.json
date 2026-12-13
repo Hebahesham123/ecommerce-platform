@@ -48,6 +48,7 @@
     "@aws-sdk/client-sesv2": "^3.1187.0",
     "@supabase/supabase-js": "2.48.1",
     "aws4fetch": "1.0.20",
+    "bcryptjs": "^2.4.3",
     "hls.js": "^1.7.3",
     "jszip": "^3.10.1",
     "liquidjs": "^10.27.1",
