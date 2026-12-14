@@ -10,11 +10,13 @@ import { LinkPicker, type LinkValue } from "@/components/pickers";
 import { ImagePicker } from "@/components/image-picker";
 import type { AppNotification } from "@/lib/app-notifications";
 import {
+  appsAction,
   audienceSizeAction,
   collectionsAction,
   deleteNotificationAction,
   listNotificationsAction,
   sendNotificationAction,
+  type AppOption,
   type CollectionOption,
 } from "./actions";
 
@@ -47,7 +49,7 @@ function when(iso: string | null, ar: boolean) {
 }
 
 /** How it will look on a phone's lock screen. */
-function PhonePreview({ title, body, image, ar }: { title: string; body: string; image: string; ar: boolean }) {
+function PhonePreview({ title, body, image, ar, appName }: { title: string; body: string; image: string; ar: boolean; appName: string }) {
   // An address that does not open is said so, not shown as a broken picture:
   // a phone would not be able to show it either.
   const [broken, setBroken] = useState<string | null>(null);
@@ -56,8 +58,8 @@ function PhonePreview({ title, body, image, ar }: { title: string; body: string;
       <div className="mb-6 text-center text-3xl font-light text-white/90">9:41</div>
       <div className="rounded-2xl bg-white/85 p-3 backdrop-blur" dir="auto">
         <div className="mb-1 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-black/50">
-          <span className="grid h-4 w-4 place-items-center rounded bg-[#8a5a2b] text-[8px] font-bold text-white">B</span>
-          BeautyBar · {ar ? "الآن" : "now"}
+          <span className="grid h-4 w-4 place-items-center rounded bg-[#8a5a2b] text-[8px] font-bold uppercase text-white">{appName.slice(0, 1) || "A"}</span>
+          {appName} · {ar ? "الآن" : "now"}
         </div>
         <div className="flex gap-2">
           <div className="min-w-0 flex-1">
@@ -83,6 +85,10 @@ export default function AppNotificationsPage() {
   const { lang } = useI18n();
   const ar = lang === "ar";
 
+  // Which app: each app has its own customers, history and sends.
+  const [apps, setApps] = useState<AppOption[]>([]);
+  const [appId, setAppId] = useState<string | null>(null);
+  const appName = apps.find((a) => a.id === appId)?.name ?? "App";
   const [list, setList] = useState<AppNotification[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -100,8 +106,9 @@ export default function AppNotificationsPage() {
   const [confirm, setConfirm] = useState(false);
   const [picking, setPicking] = useState(false);
 
-  async function load() {
-    const res = await listNotificationsAction();
+  async function load(id = appId) {
+    if (!id) return;
+    const res = await listNotificationsAction(id);
     if (res.ok) {
       setList(res.data);
       setError(null);
@@ -112,24 +119,36 @@ export default function AppNotificationsPage() {
   }
 
   useEffect(() => {
-    load();
+    appsAction().then((list) => {
+      setApps(list);
+      setAppId(list.find((a) => a.isDefault)?.id ?? list[0]?.id ?? "default");
+    });
     collectionsAction().then(setCollections);
   }, []);
 
+  // A different app is a different history.
+  useEffect(() => {
+    if (!appId) return;
+    setList(null);
+    setNotice(null);
+    load(appId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appId]);
+
   // Who it will reach, counted again whenever the audience changes.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !appId) return;
     let live = true;
     setSize(null);
     const t = setTimeout(async () => {
-      const res = await audienceSizeAction(audience, phones);
+      const res = await audienceSizeAction(appId, audience, phones);
       if (live && res.ok) setSize(res.data);
     }, 350);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [open, audience, phones]);
+  }, [open, audience, phones, appId]);
 
   const totals = useMemo(() => {
     const sent = (list ?? []).filter((n) => n.status === "sent");
@@ -149,9 +168,10 @@ export default function AppNotificationsPage() {
   }
 
   async function send() {
+    if (!appId) return;
     setSending(true);
     setNotice(null);
-    const res = await sendNotificationAction({ title, body, imageUrl: image, link, audience, phones });
+    const res = await sendNotificationAction({ appId, title, body, imageUrl: image, link, audience, phones });
     setSending(false);
     setConfirm(false);
     if (!res.ok) {
@@ -179,8 +199,12 @@ export default function AppNotificationsPage() {
   const errorText = (e: string) =>
     e === "migration_missing"
       ? ar
-        ? "شغّلي ملف قاعدة البيانات 0056_app_notifications.sql في Supabase ثم حدّثي الصفحة."
-        : "Run the database file 0056_app_notifications.sql in Supabase, then refresh this page."
+        ? "شغّلي ملفات قاعدة البيانات 0056_app_notifications.sql و0097_app_notifications_per_app.sql ثم حدّثي الصفحة."
+        : "Run the database files 0056_app_notifications.sql and 0097_app_notifications_per_app.sql, then refresh this page."
+      : e === "app_not_found"
+        ? ar
+          ? "هذا التطبيق لم يعد موجوداً. حدّثي الصفحة واختاري التطبيق من جديد."
+          : "That app no longer exists. Refresh the page and choose the app again."
       : e === "title_required"
         ? ar
           ? "اكتبي عنواناً للإشعار."
@@ -201,6 +225,36 @@ export default function AppNotificationsPage() {
         subtitle={ar ? "رسائل تظهر في جرس التطبيق وتنبيهات على الهاتف" : "Messages in the app's bell, and pop-ups on the phone"}
         primary={{ label: ar ? "إشعار جديد" : "New notification", onClick: () => setOpen(true), icon: <IcBell className="h-4 w-4" /> }}
       />
+
+      {apps.length > 1 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-ink-muted">{ar ? "التطبيق:" : "App:"}</span>
+          <div className="inline-flex rounded-xl border border-line bg-surface p-1">
+            {apps.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                disabled={sending}
+                onClick={() => {
+                  if (a.id === appId) return;
+                  setOpen(false);
+                  reset();
+                  setAppId(a.id);
+                }}
+                className={
+                  "h-8 rounded-lg px-3 text-sm font-medium capitalize transition " +
+                  (a.id === appId ? "bg-brand-600 text-white shadow-sm" : "text-ink-soft hover:bg-surface-page")
+                }
+              >
+                {a.name}
+              </button>
+            ))}
+          </div>
+          <span className="text-xs text-ink-muted">
+            {ar ? `يصل الإشعار إلى عملاء ${appName} فقط.` : `Notifications reach ${appName}'s customers only.`}
+          </span>
+        </div>
+      )}
 
       <div className="mb-4">
         <KpiRow cols={3}>
@@ -365,7 +419,7 @@ export default function AppNotificationsPage() {
 
             <div>
               <span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-ink-soft">{ar ? "معاينة" : "Preview"}</span>
-              <PhonePreview title={title} body={body} image={image} ar={ar} />
+              <PhonePreview title={title} body={body} image={image} ar={ar} appName={appName} />
             </div>
           </div>
         </Card>

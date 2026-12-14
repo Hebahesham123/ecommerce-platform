@@ -2,6 +2,8 @@ import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { isPhoneComplete, normalizePhone } from "@/lib/phone";
 import { sendFcm } from "@/lib/fcm";
+import { listBrands } from "@/lib/app-theme-service";
+import { resolveBrand } from "@/lib/app-brands";
 
 /**
  * App notifications: a message written in the dashboard reaches every install
@@ -16,7 +18,22 @@ import { sendFcm } from "@/lib/fcm";
  * or through Expo's push service to one that registered an Expo token.
  *
  * Tables: supabase/migrations/0056_app_notifications.sql.
+ *
+ * One store, several apps (0094): every install and every message belongs to
+ * one app (0097). A message reaches only its own app's installs, so Montre's
+ * "everyone" is never BeautyBar's customers. Which app an install is comes
+ * from the x-app-id it sends, resolved against the store's apps; an unknown id
+ * or none at all (every build from before) is the default app.
  */
+
+/** The app an id names, or the store's default app for an unknown id or none. */
+export async function appIdFor(asked: string | null | undefined): Promise<string> {
+  try {
+    return resolveBrand(await listBrands(), asked)?.id ?? "default";
+  } catch {
+    return "default";
+  }
+}
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -27,6 +44,8 @@ export type Audience = "all" | "signed_in" | "buyers" | "cart" | "phones";
 
 export type AppNotification = {
   id: string;
+  /** The app it was written for: only that app's installs get it. */
+  appId: string;
   title: string;
   body: string;
   imageUrl: string | null;
@@ -78,6 +97,7 @@ function cleanLink(v: unknown): NotificationLink {
 function rowToNotification(r: Record<string, unknown>): AppNotification {
   return {
     id: String(r.id),
+    appId: String(r.app_id ?? "default"),
     title: String(r.title ?? ""),
     body: String(r.body ?? ""),
     imageUrl: (r.image_url as string | null) ?? null,
@@ -121,6 +141,8 @@ const FCM_TOKEN = /^[A-Za-z0-9_:-]{100,4096}$/;
  */
 export async function registerDevice(input: {
   visitor: string;
+  /** Already resolved with appIdFor. */
+  appId: string;
   phone: string | null;
   platform: string;
   pushToken: string | null;
@@ -138,6 +160,7 @@ export async function registerDevice(input: {
   }
   const row: Record<string, unknown> = {
     visitor_id: visitor,
+    app_id: input.appId || "default",
     platform: input.platform === "ios" || input.platform === "android" ? input.platform : null,
     last_seen: new Date().toISOString(),
   };
@@ -228,10 +251,15 @@ export async function markOpened(id: string, visitor: string): Promise<Result<{ 
 type Device = { visitor_id: string; phone: string | null; push_token: string | null; push_enabled: boolean };
 
 /** The installs a message is for. */
-async function devicesFor(audience: Audience, phones: string[]): Promise<Device[]> {
+async function devicesFor(appId: string, audience: Audience, phones: string[]): Promise<Device[]> {
   const sb = getServerSupabase();
   const cols = "visitor_id, phone, push_token, push_enabled";
-  const devices = await allRows<Device>((a, b) => sb.from("app_devices").select(cols).order("visitor_id").range(a, b));
+  // This app's installs only. Before 0097 the column is not there and the
+  // query fails, which is reported as the migration to run rather than
+  // quietly sending to every app's phones.
+  const devices = await allRows<Device>((a, b) =>
+    sb.from("app_devices").select(cols).eq("app_id", appId).order("visitor_id").range(a, b),
+  );
 
   if (audience === "all") return devices;
   if (audience === "signed_in") return devices.filter((d) => d.phone);
@@ -263,21 +291,22 @@ async function devicesFor(audience: Audience, phones: string[]): Promise<Device[
 }
 
 /** How many installs, and how many of them will get a pop-up, before sending. */
-export async function audienceSize(audience: Audience, phones: string[]): Promise<Result<{ installs: number; popups: number }>> {
+export async function audienceSize(appId: string, audience: Audience, phones: string[]): Promise<Result<{ installs: number; popups: number }>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
-    const d = await devicesFor(audience, phones);
+    const d = await devicesFor(appId, audience, phones);
     return { ok: true, data: { installs: d.length, popups: d.filter((x) => x.push_enabled && x.push_token).length } };
   } catch (e) {
     return fail(e instanceof Error ? e.message : "failed");
   }
 }
 
-export async function listNotifications(limit = 100): Promise<Result<AppNotification[]>> {
+export async function listNotifications(appId: string, limit = 100): Promise<Result<AppNotification[]>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const { data, error } = await getServerSupabase()
     .from("app_notifications")
     .select("*")
+    .eq("app_id", appId)
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) return fail(error.message);
@@ -296,6 +325,8 @@ export async function deleteNotification(id: string): Promise<Result<{ deleted: 
  * for, then popped up on each of those phones that allowed it.
  */
 export async function sendNotification(input: {
+  /** Already resolved with appIdFor. */
+  appId: string;
   title: string;
   body: string;
   imageUrl: string | null;
@@ -315,7 +346,7 @@ export async function sendNotification(input: {
 
   const { data: created, error } = await sb
     .from("app_notifications")
-    .insert({ title, body, image_url: imageUrl, link, audience: input.audience, audience_phones: phones, status: "sending" })
+    .insert({ app_id: input.appId, title, body, image_url: imageUrl, link, audience: input.audience, audience_phones: phones, status: "sending" })
     .select("*")
     .single();
   if (error || !created) return fail(error?.message ?? "insert_failed");
@@ -327,7 +358,7 @@ export async function sendNotification(input: {
   };
 
   try {
-    const devices = await devicesFor(input.audience, phones);
+    const devices = await devicesFor(input.appId, input.audience, phones);
 
     // The bell first: delivered is delivered, whatever the pop-ups do.
     for (let i = 0; i < devices.length; i += 500) {
