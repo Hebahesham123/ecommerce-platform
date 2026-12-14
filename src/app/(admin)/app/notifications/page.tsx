@@ -676,7 +676,14 @@ export default function AppNotificationsPage() {
                             return (
                               <div key={k} className="flex items-baseline gap-1.5 whitespace-nowrap">
                                 <span className="text-ink-muted">{o ? (ar ? o.ar : o.en) : k}:</span>
-                                <b className="tabular-nums text-ink">{num(r?.installs ?? 0, lang)}</b>
+                                <b className="tabular-nums text-ink">{num(r?.times ?? 0, lang)}</b>
+                                {(r?.installs ?? 0) > 0 && (
+                                  <span className="tabular-nums text-ink-soft">
+                                    {ar
+                                      ? `(${num(r!.installs, lang)} ${r!.installs === 1 ? "شخص" : "أشخاص"})`
+                                      : `(${num(r!.installs, lang)} ${r!.installs === 1 ? "person" : "people"})`}
+                                  </span>
+                                )}
                                 {k === "order" && (r?.revenue ?? 0) > 0 && (
                                   <span className="tabular-nums text-emerald-700">· {num(Math.round(r!.revenue), lang)} {ar ? "ج.م" : "EGP"}</span>
                                 )}

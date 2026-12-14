@@ -50,7 +50,8 @@ export type Audience = "all" | "signed_in" | "buyers" | "cart" | "phones";
 export const KEY_EVENTS = ["product_view", "add_to_cart", "checkout_start", "order", "search"] as const;
 export type KeyEvent = (typeof KEY_EVENTS)[number];
 export const KEY_EVENT_HOURS = 24;
-export type KeyEventResult = { installs: number; revenue: number };
+/** installs: how many people did it; times: how many times in all (0099). */
+export type KeyEventResult = { installs: number; times: number; revenue: number };
 
 export type AppNotification = {
   id: string;
@@ -353,10 +354,12 @@ export async function listNotifications(appId: string, limit = 100): Promise<Res
     // Before 0098 there is nothing to count: the history still shows.
     if (!kErr) {
       const byId = new Map(list.map((n) => [n.id, n]));
-      for (const r of (rows ?? []) as { notification_id: string; event: string; installs: number; revenue: number | string }[]) {
+      for (const r of (rows ?? []) as { notification_id: string; event: string; installs: number; times?: number; revenue: number | string }[]) {
         const n = byId.get(String(r.notification_id));
         if (!n || !(KEY_EVENTS as readonly string[]).includes(r.event)) continue;
-        n.results[r.event as KeyEvent] = { installs: Number(r.installs ?? 0), revenue: Number(r.revenue ?? 0) };
+        const installs = Number(r.installs ?? 0);
+        // Before 0099 only people were counted: times falls back to that.
+        n.results[r.event as KeyEvent] = { installs, times: Number(r.times ?? installs), revenue: Number(r.revenue ?? 0) };
       }
     }
   }
