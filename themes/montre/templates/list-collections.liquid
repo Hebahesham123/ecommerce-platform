@@ -1,0 +1,42 @@
+{%- comment -%}
+  Every collection.
+
+  The count under each name is the useful part: it says which categories are
+  stocked and which are still filling up, which is the honest thing to show
+  rather than sending someone to an empty grid to find out.
+{%- endcomment -%}
+
+<section class="section">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>{{ 'general.all_collections' | t }}</h1>
+        <p>{{ 'collection.browse_note' | t }}</p>
+      </div>
+    </div>
+
+    <div class="grid grid--wide">
+      {%- for c in all_collections -%}
+        {%- unless c.handle == 'all' -%}
+          <a class="tile" href="{{ c.url }}">
+            {%- if c.featured_image -%}
+              <img src="{{ c.featured_image | image_url: width: 700 }}" alt="" loading="lazy">
+            {%- else -%}
+              <span class="tile__empty" aria-hidden="true"></span>
+            {%- endif -%}
+            <span class="tile__label">
+              {{ c.title }}
+              <span>
+                {%- if c.products_count > 0 -%}
+                  {{ 'collection.piece_count' | t: count: c.products_count }}
+                {%- else -%}
+                  {{ 'collection.coming_soon' | t }}
+                {%- endif -%}
+              </span>
+            </span>
+          </a>
+        {%- endunless -%}
+      {%- endfor -%}
+    </div>
+  </div>
+</section>

@@ -1,0 +1,59 @@
+{%- comment -%}
+  Search results.
+
+  This is a busier page than it looks: the brand row and every shade link on
+  the home page land here, because this storefront has no vendor or colour
+  route. So an empty result has to be a real answer rather than a dead end —
+  it offers the full catalogue and the request page.
+{%- endcomment -%}
+
+<section class="section">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>
+          {%- if search.terms != blank -%}
+            {{ 'search.results_for' | t: terms: search.terms }}
+          {%- else -%}
+            {{ 'general.search' | t }}
+          {%- endif -%}
+        </h1>
+        {%- if search.performed -%}
+          <p>{{ 'search.found' | t: count: search.results_count }}</p>
+        {%- endif -%}
+      </div>
+    </div>
+
+    <form class="search" action="{{ routes.search_url }}" method="get" role="search" style="max-width:420px;margin-bottom:28px;">
+      <input
+        type="search"
+        name="q"
+        value="{{ search.terms | escape }}"
+        placeholder="{{ 'general.search_placeholder' | t }}"
+        aria-label="{{ 'general.search' | t }}"
+        style="width:100%;">
+      <button type="submit">{{ 'general.search' | t }}</button>
+    </form>
+
+    {%- if search.results_count > 0 -%}
+      {%- paginate search.results by 24 -%}
+        <div class="grid">
+          {%- for product in search.results -%}
+            {%- render 'product-card', product: product -%}
+          {%- endfor -%}
+        </div>
+        {%- render 'pager', paginate: paginate -%}
+      {%- endpaginate -%}
+    {%- elsif search.performed -%}
+      <div class="empty">
+        <p>{{ 'search.none' | t: terms: search.terms }}</p>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px;">
+          <a class="btn btn--quiet" href="{{ routes.all_products_collection_url }}">
+            {{ 'general.all_pieces' | t }}
+          </a>
+          <a class="btn" href="/requests">{{ 'footer.request_a_piece' | t }}</a>
+        </div>
+      </div>
+    {%- endif -%}
+  </div>
+</section>

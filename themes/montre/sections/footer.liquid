@@ -1,0 +1,96 @@
+{%- comment -%}
+  The footer links come from a menu built in the dashboard, not from the theme.
+
+  This storefront routes /collections, /products, /search, /cart and three
+  pages of its own — /reviews, /requests and /happy-customers. There is no
+  /pages/… or /policies/… route, so a hard-coded "Shipping policy" link would
+  be a 404 in the most-visited part of the page. Anything beyond the three is
+  added as a menu item in Online Store → Navigation, where it can point
+  wherever it actually goes.
+{%- endcomment -%}
+
+{%- assign nav = linklists[section.settings.menu] -%}
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer__cols">
+      <div>
+        <span class="wordmark">
+          {{ shop.name | default: 'Montre' }}
+          {%- if section.settings.tagline != blank -%}
+            <span class="wordmark__sub">{{ section.settings.tagline }}</span>
+          {%- endif -%}
+        </span>
+        {%- if section.settings.about != blank -%}
+          <p style="margin-top:16px;max-width:38ch;">{{ section.settings.about }}</p>
+        {%- endif -%}
+      </div>
+
+      {%- if nav.links.size > 0 -%}
+        <div>
+          <h3>{{ nav.title | default: 'Shop' }}</h3>
+          <ul>
+            {%- for link in nav.links -%}
+              <li><a href="{{ link.url }}">{{ link.title }}</a></li>
+            {%- endfor -%}
+          </ul>
+        </div>
+      {%- endif -%}
+
+      <div>
+        <h3>{{ 'footer.customer_care' | t }}</h3>
+        <ul>
+          <li><a href="/reviews">{{ 'general.reviews' | t }}</a></li>
+          <li><a href="/requests">{{ 'footer.request_a_piece' | t }}</a></li>
+          <li><a href="/happy-customers">{{ 'footer.happy_customers' | t }}</a></li>
+          <li><a href="{{ routes.collections_url }}">{{ 'general.all_collections' | t }}</a></li>
+        </ul>
+      </div>
+
+      <div>
+        <h3>{{ 'footer.reach_us' | t }}</h3>
+        <ul>
+          {%- if shop.phone != blank -%}
+            <li><a href="tel:{{ shop.phone | strip }}">{{ shop.phone }}</a></li>
+          {%- endif -%}
+          {%- if shop.email != blank -%}
+            <li><a href="mailto:{{ shop.email }}">{{ shop.email }}</a></li>
+          {%- endif -%}
+          {%- if section.settings.whatsapp != blank -%}
+            <li>
+              <a href="https://wa.me/{{ section.settings.whatsapp | remove: '+' | remove: ' ' }}">
+                {{ 'footer.whatsapp' | t }}
+              </a>
+            </li>
+          {%- endif -%}
+          {%- if section.settings.city != blank -%}
+            <li>{{ section.settings.city }}</li>
+          {%- endif -%}
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer__note">
+      <span>&copy; {{ 'now' | date: '%Y' }} {{ shop.name }}</span>
+      <span>{{ 'footer.payment' | t }}</span>
+    </div>
+  </div>
+</footer>
+
+{% schema %}
+{
+  "name": "Footer",
+  "settings": [
+    { "type": "link_list", "id": "menu", "label": "Menu", "default": "footer" },
+    { "type": "text", "id": "tagline", "label": "Under the name", "default": "More than time" },
+    {
+      "type": "textarea",
+      "id": "about",
+      "label": "A line about the shop",
+      "default": "Watches for Egypt, checked before they ship and paid for at the door."
+    },
+    { "type": "text", "id": "whatsapp", "label": "WhatsApp number (with country code)" },
+    { "type": "text", "id": "city", "label": "Where you are", "default": "Cairo, Egypt" }
+  ]
+}
+{% endschema %}

@@ -1,0 +1,146 @@
+{%- comment -%}
+  One piece.
+
+  The add-to-cart form is the plain Shopify one — POST to /cart/add with the
+  variant id in `id` — because that is what this storefront implements and what
+  its bridge script watches in order to repaint the cart count.
+
+  The variant control is a single select. This catalogue gives a product one
+  option list rather than Shopify's three (size / colour / material), so a grid
+  of swatches would be inventing a structure the data does not have.
+{%- endcomment -%}
+
+{%- assign v = product.selected_or_first_available_variant -%}
+{%- assign was = v.compare_at_price | default: 0 -%}
+
+<div class="wrap">
+  <nav class="crumbs">
+    <a href="{{ routes.root_url }}">{{ 'general.home' | t }}</a>
+    <span aria-hidden="true">/</span>
+    <a href="{{ routes.all_products_collection_url }}">{{ 'general.all_pieces' | t }}</a>
+  </nav>
+</div>
+
+<section class="section">
+  <div class="wrap">
+    <div class="pdp">
+      <div class="pdp__gallery">
+        <div class="pdp__main">
+          {%- if product.featured_image -%}
+            <img
+              id="pdp-main"
+              src="{{ product.featured_image | image_url: width: 1100 }}"
+              alt="{{ product.title | escape }}"
+              fetchpriority="high">
+          {%- endif -%}
+        </div>
+
+        {%- if product.images.size > 1 -%}
+          <div class="pdp__thumbs">
+            {%- for image in product.images limit: 5 -%}
+              <button
+                type="button"
+                class="pdp__thumb"
+                {% if forloop.first %}aria-current="true"{% endif %}
+                data-src="{{ image | image_url: width: 1100 }}"
+                aria-label="{{ 'product.view_image' | t: number: forloop.index }}">
+                <img src="{{ image | image_url: width: 220 }}" alt="" loading="lazy">
+              </button>
+            {%- endfor -%}
+          </div>
+        {%- endif -%}
+      </div>
+
+      <div>
+        {%- if product.vendor != blank -%}
+          <div class="pdp__brand">{{ product.vendor }}</div>
+        {%- endif -%}
+        <h1 class="pdp__title">{{ product.title }}</h1>
+
+        <div class="pdp__price">
+          {%- render 'price', price: v.price, compare_at: was -%}
+        </div>
+        <div class="pdp__tax">{{ 'product.price_note' | t }}</div>
+
+        <form action="{{ routes.cart_add_url }}" method="post">
+          {%- if product.has_only_default_variant == false and product.variants.size > 1 -%}
+            <label class="field">
+              <span>{{ 'product.choose' | t }}</span>
+              <select name="id">
+                {%- for variant in product.variants -%}
+                  <option
+                    value="{{ variant.id }}"
+                    {% if variant.id == v.id %}selected{% endif %}
+                    {% unless variant.available %}disabled{% endunless %}>
+                    {{ variant.title }} — {{ variant.price | money }}
+                    {%- unless variant.available %} ({{ 'product.sold_out' | t }}){% endunless -%}
+                  </option>
+                {%- endfor -%}
+              </select>
+            </label>
+          {%- else -%}
+            <input type="hidden" name="id" value="{{ v.id }}">
+          {%- endif -%}
+
+          <label class="field">
+            <span>{{ 'product.quantity' | t }}</span>
+            <input type="number" name="quantity" value="1" min="1" inputmode="numeric">
+          </label>
+
+          {%- if product.available -%}
+            <button type="submit" class="btn btn--block">{{ 'product.add_to_cart' | t }}</button>
+          {%- else -%}
+            <button type="button" class="btn btn--block" disabled>{{ 'product.sold_out' | t }}</button>
+          {%- endif -%}
+        </form>
+
+        <dl class="spec">
+          {%- if v.sku != blank -%}
+            <div><dt>{{ 'product.reference' | t }}</dt><dd>{{ v.sku }}</dd></div>
+          {%- endif -%}
+          {%- if product.type != blank -%}
+            <div><dt>{{ 'product.kind' | t }}</dt><dd>{{ product.type }}</dd></div>
+          {%- endif -%}
+          <div><dt>{{ 'product.availability' | t }}</dt>
+            <dd>{% if product.available %}{{ 'product.in_stock' | t }}{% else %}{{ 'product.sold_out' | t }}{% endif %}</dd>
+          </div>
+          <div><dt>{{ 'footer.payment' | t }}</dt><dd>{{ 'product.cod' | t }}</dd></div>
+        </dl>
+
+        {%- if product.description != blank -%}
+          <div class="pdp__desc">{{ product.description }}</div>
+        {%- endif -%}
+      </div>
+    </div>
+  </div>
+</section>
+
+{%- if recommendations.products_count > 0 -%}
+  <div class="wrap"><div class="ring" aria-hidden="true"></div></div>
+  <section class="section">
+    <div class="wrap">
+      <div class="head"><h2>{{ 'product.goes_with' | t }}</h2></div>
+      <div class="grid">
+        {%- for p in recommendations.products limit: 5 -%}
+          {%- render 'product-card', product: p -%}
+        {%- endfor -%}
+      </div>
+    </div>
+  </section>
+{%- endif -%}
+
+<script>
+  // The thumbnails swap the main image. Plain delegation so it keeps working
+  // when the gallery is re-rendered, and it does nothing at all without JS —
+  // the main image is already the right one.
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest ? e.target.closest('.pdp__thumb') : null;
+    if (!t) return;
+    var main = document.getElementById('pdp-main');
+    if (main && t.dataset.src) main.src = t.dataset.src;
+    document.querySelectorAll('.pdp__thumb').forEach(function (b) {
+      b.removeAttribute('aria-current');
+    });
+    t.setAttribute('aria-current', 'true');
+  });
+</script>

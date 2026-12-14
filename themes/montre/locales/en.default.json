@@ -1,0 +1,76 @@
+{
+  "general": {
+    "skip_to_content": "Skip to content",
+    "menu": "Menu",
+    "search": "Search",
+    "search_placeholder": "Brand, model or reference",
+    "cart": "Bag",
+    "home": "Home",
+    "all_pieces": "All pieces",
+    "all_collections": "All collections",
+    "reviews": "Reviews",
+    "all_reviews": "Read all reviews",
+    "pages": "Pages",
+    "previous": "Previous",
+    "next": "Next"
+  },
+  "product": {
+    "add_to_cart": "Add to bag",
+    "sold_out": "Sold out",
+    "percent_off": "{{ percent }}% off",
+    "choose": "Choose",
+    "quantity": "Quantity",
+    "reference": "Reference",
+    "kind": "Type",
+    "availability": "Availability",
+    "in_stock": "In stock",
+    "cod": "Cash on delivery",
+    "price_note": "Delivery is free across Egypt.",
+    "goes_with": "Goes well with",
+    "view_image": "View image {{ number }}"
+  },
+  "collection": {
+    "piece_count": {
+      "one": "{{ count }} piece",
+      "other": "{{ count }} pieces"
+    },
+    "coming_soon": "Filling up soon",
+    "see_all": "See all",
+    "empty": "Nothing here yet. We can still find it for you.",
+    "browse_note": "The count shows what is in stock today.",
+    "sort": "Sort",
+    "sort_featured": "Featured",
+    "sort_price_up": "Price, low to high",
+    "sort_price_down": "Price, high to low",
+    "sort_name": "Name, A to Z"
+  },
+  "cart": {
+    "title": "Your bag",
+    "quantity": "Quantity",
+    "update": "Update",
+    "total": "Total",
+    "checkout": "Checkout",
+    "shipping_note": "Delivery is free. You pay the courier at the door.",
+    "empty": "Your bag is empty."
+  },
+  "search": {
+    "results_for": "Results for “{{ terms }}”",
+    "found": {
+      "one": "{{ count }} piece",
+      "other": "{{ count }} pieces"
+    },
+    "none": "Nothing matched “{{ terms }}”."
+  },
+  "footer": {
+    "customer_care": "Customer care",
+    "reach_us": "Reach us",
+    "request_a_piece": "Request a piece",
+    "happy_customers": "Happy customers",
+    "whatsapp": "Message us on WhatsApp",
+    "payment": "Cash on delivery"
+  },
+  "not_found": {
+    "title": "We could not find that page",
+    "note": "The link may be old, or the piece may have sold. Search for it, or browse everything we have."
+  }
+}

@@ -1,0 +1,66 @@
+{%- comment -%}
+  Shop by shade.
+
+  A shade is a colour, so the swatch is the colour itself rather than a word in
+  a box — the one place on the page where the control and the thing it names
+  are the same object. Each links to a search, which is how a shop with no
+  colour metafield still filters by colour: the tag or the title carries it.
+{%- endcomment -%}
+
+<section class="section">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h2>{{ section.settings.title }}</h2>
+        {%- if section.settings.note != blank -%}<p>{{ section.settings.note }}</p>{%- endif -%}
+      </div>
+    </div>
+
+    <div class="shades">
+      {%- for block in section.blocks -%}
+        {%- assign term = block.settings.term | default: block.settings.label -%}
+        <a
+          class="shade"
+          href="{{ routes.search_url }}?q={{ term | url_encode }}"
+          {{ block.shopify_attributes }}>
+          <span class="shade__dot" style="background: {{ block.settings.colour }};" aria-hidden="true"></span>
+          {{ block.settings.label }}
+        </a>
+      {%- endfor -%}
+    </div>
+  </div>
+</section>
+<div class="wrap"><div class="ring" aria-hidden="true"></div></div>
+
+{% schema %}
+{
+  "name": "Shop by shade",
+  "settings": [
+    { "type": "text", "id": "title", "label": "Title", "default": "Shop by shade" },
+    { "type": "text", "id": "note", "label": "One line under it" }
+  ],
+  "blocks": [
+    {
+      "type": "shade",
+      "name": "Shade",
+      "settings": [
+        { "type": "text", "id": "label", "label": "Name" },
+        { "type": "color", "id": "colour", "label": "Colour", "default": "#202a31" },
+        { "type": "text", "id": "term", "label": "Search term (defaults to the name)" }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "Shop by shade",
+      "blocks": [
+        { "type": "shade", "settings": { "label": "Black", "colour": "#1b1f22" } },
+        { "type": "shade", "settings": { "label": "Silver", "colour": "#c3c9cd" } },
+        { "type": "shade", "settings": { "label": "Gold", "colour": "#c3992f" } },
+        { "type": "shade", "settings": { "label": "Rose gold", "colour": "#c08670" } },
+        { "type": "shade", "settings": { "label": "Two tone", "colour": "#9aa4ab" } }
+      ]
+    }
+  ]
+}
+{% endschema %}

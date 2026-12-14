@@ -1,0 +1,63 @@
+{%- comment -%}
+  A collection, paginated.
+
+  The count is shown next to the title because "46 pieces" is what a shopper
+  wants to know before they start scrolling, and because a few of this shop's
+  categories are still filling up — in which case the page says so plainly
+  rather than showing an empty grid.
+{%- endcomment -%}
+
+<div class="wrap">
+  <nav class="crumbs">
+    <a href="{{ routes.root_url }}">{{ 'general.home' | t }}</a>
+    <span aria-hidden="true">/</span>
+    <a href="{{ routes.collections_url }}">{{ 'general.all_collections' | t }}</a>
+  </nav>
+</div>
+
+<section class="section">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>{{ collection.title }}</h1>
+        <p>
+          {%- if collection.products_count > 0 -%}
+            {{ 'collection.piece_count' | t: count: collection.products_count }}
+          {%- else -%}
+            {{ 'collection.coming_soon' | t }}
+          {%- endif -%}
+        </p>
+      </div>
+      <form method="get" class="field" style="margin:0;max-width:220px;">
+        <select name="sort_by" onchange="this.form.submit()" aria-label="{{ 'collection.sort' | t }}">
+          <option value="manual">{{ 'collection.sort_featured' | t }}</option>
+          <option value="price-ascending" {% if collection.sort_by == 'price-ascending' %}selected{% endif %}>
+            {{ 'collection.sort_price_up' | t }}
+          </option>
+          <option value="price-descending" {% if collection.sort_by == 'price-descending' %}selected{% endif %}>
+            {{ 'collection.sort_price_down' | t }}
+          </option>
+          <option value="title-ascending" {% if collection.sort_by == 'title-ascending' %}selected{% endif %}>
+            {{ 'collection.sort_name' | t }}
+          </option>
+        </select>
+      </form>
+    </div>
+
+    {%- if collection.products_count > 0 -%}
+      {%- paginate collection.products by 24 -%}
+        <div class="grid">
+          {%- for product in collection.products -%}
+            {%- render 'product-card', product: product -%}
+          {%- endfor -%}
+        </div>
+        {%- render 'pager', paginate: paginate -%}
+      {%- endpaginate -%}
+    {%- else -%}
+      <div class="empty">
+        <p>{{ 'collection.empty' | t }}</p>
+        <a class="btn btn--quiet" href="/requests">{{ 'footer.request_a_piece' | t }}</a>
+      </div>
+    {%- endif -%}
+  </div>
+</section>

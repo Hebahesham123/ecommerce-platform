@@ -1,0 +1,655 @@
+/* ==========================================================================
+   Montre — a watch shop
+   --------------------------------------------------------------------------
+   The palette is the materials, not the cliché. A watch is steel, brass and
+   leather, so the page is brushed steel, jeweller's brass and strap oxblood —
+   rather than the black-and-gold every watch site already uses. Light rather
+   than dark for the same reason: this shop takes cash at the door, packs a
+   gift box and answers on WhatsApp, which should read as open, not as a
+   boutique that makes you ring a bell.
+
+   One structural device throughout: the chapter ring. A dial's minute track,
+   unrolled into a hairline with tick marks. It divides sections and sits
+   under the header; it is used nowhere else, so it stays a device rather
+   than decoration.
+
+   No shadows anywhere. Depth comes from white plates on the steel ground,
+   which is also how a watch sits in its tray.
+   ========================================================================== */
+
+:root {
+  --ground: #e9ecee;   /* brushed steel — the page */
+  --plate: #ffffff;    /* the tray a piece sits on */
+  --ink: #202a31;      /* cool slate. Not black, and not a tinted black */
+  --ink-soft: #5c6a73;
+  --rule: #c6cdd2;
+  --brass: #b08d3f;    /* movement brass — duller and browner than "gold" */
+  /* Brass as TEXT has to be darker than brass as a mark. #8a6d2c on the steel
+     ground measures about 3.8:1, and this colour is used for the 11px brand
+     line on every card — so it is taken down until it clears 4.5:1. The lighter
+     brass above stays, for the review stars and the shade swatch, where it is
+     a mark rather than something to read. */
+  --brass-deep: #6b5420;
+  --oxblood: #6e2f2b;  /* leather strap — sale prices and sold out */
+
+  --page: 1280px;
+  --gut: 24px;
+
+  /* The type scale, after Bringhurst: 13 15 18 24 34 48 64 */
+  --t-xs: 0.8125rem;
+  --t-sm: 0.9375rem;
+  --t-md: 1.125rem;
+  --t-lg: 1.5rem;
+  --t-xl: 2.125rem;
+  --t-2xl: 3rem;
+  --t-3xl: 4rem;
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* The chapter ring. A 4px tick every 16px on a 1px baseline. */
+.ring {
+  height: 7px;
+  border-bottom: 1px solid var(--rule);
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--rule) 0 1px,
+    transparent 1px 16px
+  );
+  background-position: left bottom;
+  background-size: 16px 4px;
+  background-repeat: repeat-x;
+}
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: Jost, "Helvetica Neue", Arial, sans-serif;
+  font-size: var(--t-sm);
+  line-height: 1.6;
+  font-weight: 400;
+}
+
+/* Arabic is a different family, not the same one stretched. Cairo carries the
+   weights Jost does, so the page keeps its proportions when it flips. */
+html[lang="ar"] body,
+html[dir="rtl"] body {
+  font-family: Cairo, "Segoe UI", Tahoma, sans-serif;
+  line-height: 1.8;
+}
+
+img { max-width: 100%; display: block; height: auto; }
+
+a { color: inherit; text-decoration: none; }
+a:hover { color: var(--brass-deep); }
+
+button { font: inherit; color: inherit; }
+
+/* The focus ring is ink, not brass. A focus indicator has to clear 3:1 against
+   what is behind it, and brass on the steel ground is about 2.6:1 — visible to
+   me, not to everyone. */
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+h1, h2, h3, h4 {
+  margin: 0;
+  font-weight: 400;
+  line-height: 1.12;
+  letter-spacing: -0.012em;
+}
+
+h1 { font-size: var(--t-2xl); }
+h2 { font-size: var(--t-xl); }
+h3 { font-size: var(--t-md); }
+
+p { margin: 0 0 1em; }
+p:last-child { margin-bottom: 0; }
+
+.wrap {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0 var(--gut);
+}
+
+.section { padding: 56px 0; }
+.section--tight { padding: 32px 0; }
+
+/* Section heads: the title and, beside it, where to go next. No eyebrow. */
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 28px;
+}
+.head p {
+  margin: 6px 0 0;
+  color: var(--ink-soft);
+  max-width: 62ch;
+}
+.head__link {
+  flex: none;
+  color: var(--brass-deep);
+  border-bottom: 1px solid currentColor;
+  padding-bottom: 2px;
+}
+
+/* ---- Announcement ------------------------------------------------------- */
+.announce {
+  background: var(--ink);
+  color: var(--ground);
+  font-size: var(--t-xs);
+  letter-spacing: 0.04em;
+  overflow: hidden;
+}
+.announce__track {
+  display: flex;
+  gap: 44px;
+  padding: 9px 0;
+  white-space: nowrap;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.announce__item { opacity: 0.92; }
+
+/* ---- Header ------------------------------------------------------------- */
+.header { background: var(--ground); }
+.header__bar {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 18px 0;
+}
+/* The wordmark is set the way a dial is printed: wide, light, upright. That is
+   the shop's own lettering tradition, which is why it is the one place on the
+   page that uses capitals. */
+.wordmark {
+  font-size: var(--t-md);
+  font-weight: 300;
+  letter-spacing: 0.42em;
+  text-transform: uppercase;
+  padding-inline-start: 0.42em; /* optical: tracking adds a trailing gap */
+}
+.wordmark__sub {
+  display: block;
+  font-size: 0.625rem;
+  letter-spacing: 0.22em;
+  color: var(--ink-soft);
+  margin-top: 3px;
+}
+.header__nav {
+  display: flex;
+  gap: 22px;
+  margin-inline-start: auto;
+}
+.header__nav a { padding: 4px 0; }
+.header__nav a[aria-current="page"] { color: var(--brass-deep); }
+.header__tools { display: flex; align-items: center; gap: 14px; }
+
+.search {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--rule);
+  background: var(--plate);
+  border-radius: 3px;
+}
+.search input {
+  border: 0;
+  background: transparent;
+  padding: 8px 12px;
+  width: 180px;
+  font: inherit;
+  color: inherit;
+}
+.search input:focus { outline: none; }
+.search button {
+  border: 0;
+  background: transparent;
+  padding: 8px 12px;
+  cursor: pointer;
+  color: var(--ink-soft);
+}
+
+.cart-link { display: inline-flex; align-items: center; gap: 7px; }
+.cart-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--ground);
+  font-size: 0.6875rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lang { color: var(--ink-soft); }
+
+/* ---- Buttons ------------------------------------------------------------ */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 13px 26px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--ground);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background 0.18s var(--ease), border-color 0.18s var(--ease);
+}
+.btn:hover { background: #2c3942; border-color: #2c3942; color: var(--ground); }
+.btn[disabled] {
+  background: transparent;
+  color: var(--ink-soft);
+  border-color: var(--rule);
+  cursor: not-allowed;
+}
+.btn--quiet {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.btn--quiet:hover { background: var(--ink); color: var(--ground); }
+.btn--block { width: 100%; }
+
+/* ---- Hero: two doors ---------------------------------------------------- */
+/* Him and Her are two destinations, so they are two panels with one hairline
+   between them — the structure says what the content is. */
+.doors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--rule);
+  gap: 1px;
+}
+.door {
+  position: relative;
+  display: block;
+  min-height: 62vh;
+  background: var(--plate);
+  overflow: hidden;
+}
+.door__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.door__empty {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(160deg, #f4f6f7, #dfe4e7);
+}
+.door__body {
+  position: relative;
+  padding: 36px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 10px;
+  background: linear-gradient(to top, rgba(32, 42, 49, 0.62), transparent 58%);
+  color: #fff;
+}
+.door__title { font-size: var(--t-xl); }
+.door__note { opacity: 0.88; max-width: 34ch; }
+.door__go {
+  align-self: flex-start;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.6);
+  padding-bottom: 3px;
+  margin-top: 4px;
+}
+.door:hover .door__go { border-bottom-color: #fff; color: #fff; }
+
+/* ---- Promises ----------------------------------------------------------- */
+.promises {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 1px;
+  background: var(--rule);
+  border: 1px solid var(--rule);
+}
+.promise {
+  background: var(--ground);
+  padding: 18px 20px;
+  font-size: var(--t-xs);
+  color: var(--ink-soft);
+}
+.promise strong {
+  display: block;
+  color: var(--ink);
+  font-weight: 500;
+  font-size: var(--t-sm);
+  margin-bottom: 2px;
+}
+
+/* ---- Grids -------------------------------------------------------------- */
+.grid {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+}
+.grid--wide { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+
+/* ---- Product card ------------------------------------------------------- */
+/* Brand, then model, then price — the order a watch is listed in everywhere,
+   so the brand line is information rather than an eyebrow. */
+.card { background: var(--plate); border: 1px solid var(--rule); border-radius: 3px; }
+.card__media {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: #f6f8f9;
+  overflow: hidden;
+}
+.card__media img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 14px;
+  transition: transform 0.4s var(--ease);
+}
+.card:hover .card__media img { transform: scale(1.035); }
+.card__flag {
+  position: absolute;
+  top: 10px;
+  inset-inline-start: 10px;
+  background: var(--oxblood);
+  color: #fff;
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 2px;
+}
+.card__flag--out { background: var(--ink-soft); }
+.card__body { padding: 14px 16px 16px; }
+.card__brand {
+  font-size: 0.6875rem;
+  letter-spacing: 0.13em;
+  color: var(--brass-deep);
+  margin-bottom: 5px;
+}
+.card__title {
+  font-size: var(--t-sm);
+  line-height: 1.35;
+  margin-bottom: 8px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.card__price { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
+
+.price { font-size: var(--t-sm); }
+.price--was { color: var(--ink-soft); text-decoration: line-through; font-size: var(--t-xs); }
+.price--now { color: var(--oxblood); }
+
+/* ---- Category / shade / brand tiles ------------------------------------- */
+.tile {
+  position: relative;
+  display: block;
+  aspect-ratio: 4 / 5;
+  background: var(--plate);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.tile img { width: 100%; height: 100%; object-fit: cover; }
+.tile__empty { position: absolute; inset: 0; background: linear-gradient(160deg, #f4f6f7, #dde3e6); }
+.tile__label {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  padding: 14px 16px;
+  background: linear-gradient(to top, rgba(32, 42, 49, 0.72), transparent);
+  color: #fff;
+}
+.tile__label span { display: block; font-size: var(--t-xs); opacity: 0.85; }
+
+/* A shade is a colour, so the swatch is the colour itself. */
+.shades { display: flex; flex-wrap: wrap; gap: 12px; }
+.shade {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--rule);
+  background: var(--plate);
+  border-radius: 3px;
+  padding: 9px 16px 9px 10px;
+}
+.shade:hover { border-color: var(--ink); color: var(--ink); }
+.shade__dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(32, 42, 49, 0.18);
+  flex: none;
+}
+
+.brands {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 1px;
+  background: var(--rule);
+  border: 1px solid var(--rule);
+}
+.brand {
+  background: var(--plate);
+  padding: 22px 14px;
+  text-align: center;
+  font-size: var(--t-xs);
+  letter-spacing: 0.1em;
+  color: var(--ink-soft);
+}
+.brand:hover { background: var(--ground); color: var(--ink); }
+
+/* ---- Product page ------------------------------------------------------- */
+.pdp { display: grid; grid-template-columns: 1.15fr 1fr; gap: 48px; align-items: start; }
+.pdp__gallery { display: flex; flex-direction: column; gap: 12px; }
+.pdp__main {
+  background: var(--plate);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  aspect-ratio: 1 / 1;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.pdp__main img { width: 100%; height: 100%; object-fit: contain; padding: 28px; }
+.pdp__thumbs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.pdp__thumb {
+  background: var(--plate);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  padding: 0;
+  cursor: pointer;
+}
+.pdp__thumb img { width: 100%; height: 100%; object-fit: contain; padding: 6px; }
+.pdp__thumb[aria-current="true"] { border-color: var(--ink); }
+
+.pdp__brand { font-size: var(--t-xs); letter-spacing: 0.14em; color: var(--brass-deep); }
+.pdp__title { margin: 8px 0 14px; font-size: var(--t-xl); }
+.pdp__price { display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+.pdp__price .price { font-size: var(--t-lg); }
+.pdp__tax { color: var(--ink-soft); font-size: var(--t-xs); }
+
+.field { display: block; margin: 22px 0; }
+.field > span { display: block; margin-bottom: 7px; color: var(--ink-soft); font-size: var(--t-xs); }
+.field select,
+.field input {
+  width: 100%;
+  padding: 12px 13px;
+  border: 1px solid var(--rule);
+  background: var(--plate);
+  border-radius: 3px;
+  font: inherit;
+  color: inherit;
+}
+
+.pdp__desc { margin-top: 28px; color: var(--ink-soft); max-width: 68ch; }
+.pdp__desc h2, .pdp__desc h3 { color: var(--ink); margin: 20px 0 8px; }
+
+.spec { border-top: 1px solid var(--rule); margin-top: 26px; }
+.spec div {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-xs);
+}
+.spec dt { color: var(--ink-soft); }
+.spec dd { margin: 0; }
+
+/* ---- Cart --------------------------------------------------------------- */
+.cart-row {
+  display: grid;
+  grid-template-columns: 92px 1fr auto;
+  gap: 18px;
+  align-items: center;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.cart-row__img {
+  background: var(--plate);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+}
+.cart-row__img img { width: 100%; height: 100%; object-fit: contain; padding: 8px; }
+.cart-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding-top: 22px;
+  flex-wrap: wrap;
+}
+.cart-total { font-size: var(--t-lg); }
+
+/* ---- Testimonials ------------------------------------------------------- */
+.says { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+.say {
+  background: var(--plate);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 22px;
+}
+.say__stars { color: var(--brass); letter-spacing: 0.18em; margin-bottom: 10px; }
+.say__who { margin-top: 14px; color: var(--ink-soft); font-size: var(--t-xs); }
+
+/* ---- Newsletter --------------------------------------------------------- */
+.signup { display: flex; gap: 10px; flex-wrap: wrap; max-width: 460px; }
+.signup input {
+  flex: 1 1 220px;
+  padding: 13px 14px;
+  border: 1px solid var(--rule);
+  background: var(--plate);
+  border-radius: 3px;
+  font: inherit;
+  color: inherit;
+}
+
+/* ---- Footer ------------------------------------------------------------- */
+.footer { background: var(--ink); color: #b9c3c9; padding: 48px 0 28px; }
+.footer a { color: #d7dee2; }
+.footer a:hover { color: #fff; }
+.footer__cols {
+  display: grid;
+  grid-template-columns: 1.4fr repeat(auto-fit, minmax(150px, 1fr));
+  gap: 36px;
+}
+.footer h3 { color: #fff; font-size: var(--t-sm); margin-bottom: 12px; }
+.footer ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.footer__note {
+  margin-top: 36px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: var(--t-xs);
+  color: #8d9aa2;
+}
+.footer .wordmark { color: #fff; }
+.footer .wordmark__sub { color: #8d9aa2; }
+
+/* ---- Odds and ends ------------------------------------------------------ */
+.empty {
+  background: var(--plate);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 56px 24px;
+  text-align: center;
+  color: var(--ink-soft);
+}
+.pager { display: flex; gap: 8px; justify-content: center; padding-top: 34px; }
+.pager a, .pager span {
+  min-width: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  background: var(--plate);
+  border-radius: 3px;
+  text-align: center;
+}
+.pager span { color: var(--ink-soft); }
+.pager a[aria-current="page"] { border-color: var(--ink); }
+
+.crumbs { color: var(--ink-soft); font-size: var(--t-xs); padding: 18px 0 0; }
+
+.skip {
+  position: absolute;
+  inset-inline-start: -9999px;
+}
+.skip:focus {
+  position: static;
+  display: inline-block;
+  margin: 8px;
+  padding: 8px 14px;
+  background: var(--ink);
+  color: var(--ground);
+}
+
+/* ---- Narrow ------------------------------------------------------------- */
+@media (max-width: 900px) {
+  :root { --t-2xl: 2.25rem; --t-xl: 1.625rem; }
+  .doors { grid-template-columns: 1fr; }
+  .door { min-height: 46vh; }
+  .pdp { grid-template-columns: 1fr; gap: 30px; }
+  .header__nav { display: none; }
+  .search input { width: 120px; }
+  .section { padding: 40px 0; }
+}
+
+@media (max-width: 560px) {
+  .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .head { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .cart-row { grid-template-columns: 68px 1fr; }
+  .cart-row__price { grid-column: 2; }
+}
+
+/* A person who asked for less movement gets less movement. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+  .card:hover .card__media img { transform: none; }
+}
