@@ -199,8 +199,15 @@ ok("service_role can still read and write", /grant select, insert, update, delet
 ok("nothing is seeded -- a policy nobody wrote would be live",
    !/insert into public\.store_pages[\s\S]{0,200}values/.test(mig.split("do $test$")[0]));
 const probe = read("scripts/migration-test/0100/after.sql");
+/*
+ * Anchored to the start of a line so a commented-out "-- set local role anon"
+ * does not satisfy it. The first version matched the comment, and the
+ * mutation that disabled the probe passed.
+ */
 ok("the probe checks the lock as the real roles",
-   /set local role anon/.test(probe) && /set local role authenticated/.test(probe));
+   /^\s*set local role anon;/m.test(probe) && /^\s*set local role authenticated;/m.test(probe));
+ok("and switches back, so later checks are not still the shopper",
+   (probe.match(/^\s*reset role;/gm) ?? []).length >= 3);
 ok("the probe checks a shopper cannot write a page", /can write a page/.test(probe));
 ok("the probe leaves nothing behind", /__after_0100_rollback__/.test(probe));
 ok("the probe confirms nothing was seeded", /0100 seeds nothing/.test(probe));
