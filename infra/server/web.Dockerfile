@@ -1,8 +1,9 @@
 # The store website (Next.js), built and run on our own server.
 # Built by scripts/deploy-web.sh from a fresh clone of GitHub main:
 #   docker build -f infra/server/web.Dockerfile -t store-web:<commit> .
-# Settings: NEXT_PUBLIC_* are baked in at build time from .env.production (written by the deploy
-# script, public values only); server secrets come at run time from /opt/store/web.env.
+# Settings: all of them, NEXT_PUBLIC_* included, come at run time from the web.env of the site
+# that runs the build (BeautyBar's /opt/store/web.env, or a platform store's). Nothing is baked in,
+# so one build serves every store.
 
 FROM node:22.12.0-alpine AS build
 WORKDIR /app

@@ -39,8 +39,10 @@ say "deploying $NEW ($(git -C "$SRC" log -1 --format=%s origin/main | cut -c1-70
 git -C "$SRC" reset -q --hard origin/main
 chmod -R a+rX "$SRC" 2>/dev/null || true
 
-# Public settings are baked into the build; secrets are not.
-grep -E '^NEXT_PUBLIC_[A-Z0-9_]+=' /opt/store/web.env > "$SRC/.env.production" || true
+# Nothing is baked into the build: one build serves BeautyBar and every platform store
+# (infra/platform), so each reads its own settings, NEXT_PUBLIC_* included, from its
+# web.env when it starts. (Before the platform, the public ones were baked in here.)
+rm -f "$SRC/.env.production"
 
 T0=$(date +%s)
 if ! docker build -q -f "$SRC/infra/server/web.Dockerfile" -t "store-web:$NEW" "$SRC" >>"$LOG" 2>&1; then
@@ -51,7 +53,8 @@ say "built in $(( $(date +%s) - T0 ))s"
 
 # Start the new build next to the old one and wait until it answers.
 docker rm -f store-web-next >/dev/null 2>&1 || true
-NET=$(docker inspect store-caddy-1 -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}')
+# The site's own network (Caddy is also on the platform's network, so it is named, not looked up).
+NET=store_default
 docker run -d --name store-web-next --network "$NET" --env-file /opt/store/web.env "store-web:$NEW" >/dev/null
 for i in $(seq 1 40); do
   if docker exec store-web-next wget -qO- http://127.0.0.1:3000/robots.txt >/dev/null 2>&1; then OK=1; break; fi
@@ -67,6 +70,11 @@ WEB_IMAGE="store-web:$NEW" docker compose up -d --no-deps web </dev/null >>"$LOG
 [ -n "$CUR" ] && echo "$CUR" > "$PREV"
 echo "$NEW" > "$STATE"
 say "LIVE: $NEW"
+
+# Platform stores (infra/platform) move to the same build, each after its migrations.
+if [ -d /opt/platform/stores ] && [ -f "$SRC/infra/platform/platform.sh" ]; then
+  bash "$SRC/infra/platform/platform.sh" roll "$NEW" >>"$LOG" 2>&1 || say "platform roll had problems (see above)"
+fi
 
 # Keep the last 3 builds, remove older ones.
 docker images store-web --format '{{.Tag}} {{.CreatedAt}}' | sort -k2 -r | awk 'NR>3 {print $1}' \

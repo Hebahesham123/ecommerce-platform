@@ -2,9 +2,10 @@ import type { MetadataRoute } from "next";
 import { getStorefrontCatalog } from "@/lib/theme-render-service";
 import { listPublishedPosts } from "@/lib/blog";
 
-// Regenerate at most hourly: the sitemap is read by crawlers, not shoppers, so
-// an hour-stale list of products/collections is fine and keeps it cheap.
-export const revalidate = 3600;
+// Built per request, never at build time: one build serves every store on the
+// platform, and a sitemap made during the build would hold no store's products
+// and no store's address. Crawlers read it rarely; the page cache keeps it cheap.
+export const dynamic = "force-dynamic";
 
 const MOUNT = "/shop";
 // A few thousand URLs is plenty for a sitemap; past ~50k Google wants an index.
@@ -12,7 +13,8 @@ const MAX_URLS = 5000;
 
 /** Request-independent site origin, no trailing slash. "" when none is known. */
 function baseUrl(): string {
-  const env = process.env.NEXT_PUBLIC_SITE_URL;
+  // Bracket access: read at request time, never baked into the shared build.
+  const env = process.env["NEXT_PUBLIC_SITE_URL"];
   if (env) return env.replace(/\/+$/, "");
   const vercel = process.env.VERCEL_URL;
   if (vercel) return `https://${vercel.replace(/\/+$/, "")}`;

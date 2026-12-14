@@ -9,8 +9,9 @@ const nextConfig = {
     remotePatterns: [
       { protocol: "https", hostname: "jvjnpfaoqfeodzujsngf.supabase.co" },
       { protocol: "https", hostname: "*.supabase.co" },
-      // Files served from our own server (MinIO behind Caddy).
-      { protocol: "https", hostname: "srv2120209.hstgr.cloud", pathname: "/media/**" },
+      // Files served from our own server (the file store behind Caddy). Any host: every store
+      // on the platform serves its own files at <its address>/media/, from the same build.
+      { protocol: "https", hostname: "**", pathname: "/media/**" },
       // Product photos from Shopify, resized for phones by our image endpoint.
       { protocol: "https", hostname: "cdn.shopify.com" },
     ],
