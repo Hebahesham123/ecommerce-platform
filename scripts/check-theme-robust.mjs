@@ -155,6 +155,12 @@ const CASES = [
     ).replace(/"default": "a line" \} \] \}\s*\],/, '"default": "a line" } ] }},');
   }],
 
+  ["a block definition's settings is an object", "same", (f) => {
+    f["sections/rich.liquid"] = f["sections/rich.liquid"].replace(
+      '"settings": [ { "id": "text", "type": "text", "label": "Text", "default": "a line" } ] }',
+      '"settings": { "t": { "id": "text", "type": "text", "label": "Text", "default": "a line" } } }');
+  }],
+
   ["a preset's blocks is an object", "same", (f) => {
     f["sections/rich.liquid"] = f["sections/rich.liquid"].replace(
       '"blocks": [ { "type": "line" } ]', '"blocks": { "k": { "type": "line" } }');
