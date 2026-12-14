@@ -1,0 +1,36 @@
+{%- comment -%}
+  Not found.
+
+  Worth a little care: this storefront 404s a few paths a Shopify theme would
+  normally link to — /pages/…, /policies/…, /collections/vendors — so a visitor
+  can land here from an old link rather than a typo. It offers the two places
+  that always exist and the search box.
+{%- endcomment -%}
+
+<section class="section">
+  <div class="wrap">
+    <div class="empty">
+      <h1 style="margin-bottom:10px;">{{ 'not_found.title' | t }}</h1>
+      <p style="max-width:46ch;margin:0 auto 20px;">{{ 'not_found.note' | t }}</p>
+
+      <form class="search" action="{{ routes.search_url }}" method="get" role="search" style="max-width:340px;margin:0 auto 18px;">
+        <input
+          type="search"
+          name="q"
+          placeholder="{{ 'general.search_placeholder' | t }}"
+          aria-label="{{ 'general.search' | t }}"
+          style="width:100%;">
+        <button type="submit">{{ 'general.search' | t }}</button>
+      </form>
+
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+        <a class="btn btn--quiet" href="{{ routes.all_products_collection_url }}">
+          {{ 'general.all_pieces' | t }}
+        </a>
+        <a class="btn btn--quiet" href="{{ routes.collections_url }}">
+          {{ 'general.all_collections' | t }}
+        </a>
+      </div>
+    </div>
+  </div>
+</section>

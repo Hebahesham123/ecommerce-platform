@@ -1,0 +1,76 @@
+{
+  "general": {
+    "skip_to_content": "تخطَّ إلى المحتوى",
+    "menu": "القائمة",
+    "search": "بحث",
+    "search_placeholder": "الماركة أو الموديل أو الرقم",
+    "cart": "الحقيبة",
+    "home": "الرئيسية",
+    "all_pieces": "كل القطع",
+    "all_collections": "كل الفئات",
+    "reviews": "آراء العملاء",
+    "all_reviews": "اقرأ كل الآراء",
+    "pages": "الصفحات",
+    "previous": "السابق",
+    "next": "التالي"
+  },
+  "product": {
+    "add_to_cart": "أضف إلى الحقيبة",
+    "sold_out": "نفدت الكمية",
+    "percent_off": "خصم {{ percent }}%",
+    "choose": "اختر",
+    "quantity": "الكمية",
+    "reference": "رقم القطعة",
+    "kind": "النوع",
+    "availability": "التوفر",
+    "in_stock": "متوفر",
+    "cod": "الدفع عند الاستلام",
+    "price_note": "التوصيل مجاني داخل مصر.",
+    "goes_with": "يناسبه أيضًا",
+    "view_image": "عرض الصورة {{ number }}"
+  },
+  "collection": {
+    "piece_count": {
+      "one": "قطعة واحدة",
+      "other": "{{ count }} قطعة"
+    },
+    "coming_soon": "قريبًا",
+    "see_all": "شاهد الكل",
+    "empty": "لا توجد قطع هنا بعد. يمكننا إحضارها لك.",
+    "browse_note": "العدد يوضح المتوفر اليوم.",
+    "sort": "ترتيب",
+    "sort_featured": "المميزة",
+    "sort_price_up": "السعر من الأقل للأعلى",
+    "sort_price_down": "السعر من الأعلى للأقل",
+    "sort_name": "الاسم أبجديًا"
+  },
+  "cart": {
+    "title": "حقيبتك",
+    "quantity": "الكمية",
+    "update": "تحديث",
+    "total": "الإجمالي",
+    "checkout": "إتمام الطلب",
+    "shipping_note": "التوصيل مجاني، وتدفع للمندوب عند الاستلام.",
+    "empty": "حقيبتك فارغة."
+  },
+  "search": {
+    "results_for": "نتائج البحث عن «{{ terms }}»",
+    "found": {
+      "one": "قطعة واحدة",
+      "other": "{{ count }} قطعة"
+    },
+    "none": "لا توجد نتائج لـ «{{ terms }}»."
+  },
+  "footer": {
+    "customer_care": "خدمة العملاء",
+    "reach_us": "تواصل معنا",
+    "request_a_piece": "اطلب قطعة",
+    "happy_customers": "عملاء سعداء",
+    "whatsapp": "راسلنا على واتساب",
+    "payment": "الدفع عند الاستلام"
+  },
+  "not_found": {
+    "title": "لم نجد هذه الصفحة",
+    "note": "قد يكون الرابط قديمًا أو القطعة قد بيعت. ابحث عنها أو تصفح كل ما لدينا."
+  }
+}

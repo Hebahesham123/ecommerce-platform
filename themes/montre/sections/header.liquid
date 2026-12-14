@@ -1,0 +1,85 @@
+{%- comment -%}
+  The wordmark is set the way a dial is printed: light, upright, widely
+  tracked. That is the shop's own lettering tradition, and it is the one place
+  on the page that uses capitals — so capitals stay a choice rather than a tic.
+
+  The cart count is painted by the platform after the page loads (it looks for
+  .cart-count among others), which is what lets every listing page be
+  byte-identical for all shoppers and therefore cacheable.
+{%- endcomment -%}
+
+{%- assign nav = linklists[section.settings.menu] -%}
+{%- if nav.links == blank -%}
+  {%- assign nav = linklists['main-menu'] -%}
+{%- endif -%}
+
+<header class="header">
+  <div class="wrap">
+    <div class="header__bar">
+      <a class="wordmark" href="{{ routes.root_url }}">
+        {{ shop.name | default: 'Montre' }}
+        {%- if section.settings.tagline != blank -%}
+          <span class="wordmark__sub">{{ section.settings.tagline }}</span>
+        {%- endif -%}
+      </a>
+
+      <nav class="header__nav" aria-label="{{ 'general.menu' | t }}">
+        {%- for link in nav.links -%}
+          <a href="{{ link.url }}"{% if link.active %} aria-current="page"{% endif %}>{{ link.title }}</a>
+        {%- endfor -%}
+      </nav>
+
+      <div class="header__tools">
+        <form class="search" action="{{ routes.search_url }}" method="get" role="search">
+          <input
+            type="search"
+            name="q"
+            value="{{ search.terms | escape }}"
+            placeholder="{{ 'general.search_placeholder' | t }}"
+            aria-label="{{ 'general.search' | t }}">
+          <button type="submit" aria-label="{{ 'general.search' | t }}">
+            <svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="9" cy="9" r="6.2" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </form>
+
+        {%- if section.settings.show_language -%}
+          {%- if request.locale == 'ar' -%}
+            <a class="lang" href="?lang=en" lang="en">English</a>
+          {%- else -%}
+            <a class="lang" href="?lang=ar" lang="ar">العربية</a>
+          {%- endif -%}
+        {%- endif -%}
+
+        <a class="cart-link" href="{{ routes.cart_url }}">
+          {{ 'general.cart' | t }}
+          <span class="cart-badge cart-count" data-cart-count="0">0</span>
+        </a>
+      </div>
+    </div>
+  </div>
+  <div class="ring" aria-hidden="true"></div>
+</header>
+
+{% schema %}
+{
+  "name": "Header",
+  "settings": [
+    { "type": "link_list", "id": "menu", "label": "Menu", "default": "main-menu" },
+    {
+      "type": "text",
+      "id": "tagline",
+      "label": "Under the name",
+      "default": "More than time"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_language",
+      "label": "Show the Arabic / English switch",
+      "default": true
+    }
+  ]
+}
+{% endschema %}
