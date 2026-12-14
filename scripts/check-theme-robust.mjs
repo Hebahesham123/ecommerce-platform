@@ -15,7 +15,9 @@
 // does not crash" -- it is "the page still renders, and recoverable shapes
 // render the SAME page", since an object keyed by id still says what the
 // order is.
-import { loadRenderer } from "./lib/real-renderer.mjs";
+import fs from "fs";
+import path from "path";
+import { loadRenderer, REPO } from "./lib/real-renderer.mjs";
 
 const { renderThemePage } = loadRenderer();
 
@@ -139,13 +141,13 @@ const CASES = [
     f["templates/index.json"] = JSON.stringify(j);
   }],
 
-  ["a schema's settings is an object", "renders", (f) => {
+  ["a schema's settings is an object", "same", (f) => {
     f["sections/rich.liquid"] = f["sections/rich.liquid"]
       .replace('"settings": [\n    { "id": "heading"', '"settings": {"h":\n    { "id": "heading"')
       .replace('"label": "Heading", "default": "Hello" }\n  ],', '"label": "Heading", "default": "Hello" }\n  },');
   }],
 
-  ["a schema's blocks is an object", "renders", (f) => {
+  ["a schema's blocks is an object", "same", (f) => {
     const j = f["sections/rich.liquid"];
     f["sections/rich.liquid"] = j.replace(
       /"blocks": \[\s*\{ "type": "line", "name": "Line",/,
@@ -153,7 +155,7 @@ const CASES = [
     ).replace(/"default": "a line" \} \] \}\s*\],/, '"default": "a line" } ] }},');
   }],
 
-  ["a preset's blocks is an object", "renders", (f) => {
+  ["a preset's blocks is an object", "same", (f) => {
     f["sections/rich.liquid"] = f["sections/rich.liquid"].replace(
       '"blocks": [ { "type": "line" } ]', '"blocks": { "k": { "type": "line" } }');
   }],
@@ -220,6 +222,27 @@ for (const [label, bar, mutate] of CASES) {
        (html.match(/<!-- section "[^"]*" (failed|not found)/g) ?? []).length <= 1);
   }
 }
+
+// ---- the net under all of it ------------------------------------------------
+/*
+ * Everything above now renders because asList() stops these shapes throwing in
+ * the first place. The try/catch around the section body is the net for the
+ * throw nobody predicted -- and because asList() is doing its job, no case
+ * here reaches it, which is precisely what would make it look removable in six
+ * months. Held to the source so it cannot be quietly dropped.
+ *
+ * It earns its place: parseSectionSchema runs one line before the old inner
+ * try, so before this every surprise in a schema went past renderSectionInstance
+ * and killed the entire page instead of one section.
+ */
+const renderSrc = fs.readFileSync(path.join(REPO, "src/lib/liquid-render.ts"), "utf8");
+ok("a section's whole body runs inside a try, not just its parseAndRender",
+   /async function renderSectionInstance\([^)]*\)[^{]*\{\s*try \{\s*return await renderSectionInner\(/.test(renderSrc));
+ok("and the catch emits the same comment the other section failures use",
+   /return `<!-- section "\$\{type\}" failed: \$\{escapeHtml\(\(e as Error\)\.message\)\} -->`/.test(renderSrc));
+ok("parseSectionSchema is inside that try, which is why it was reachable at all",
+   renderSrc.indexOf("return await renderSectionInner(") <
+     renderSrc.indexOf("const sc = parseSectionSchema(src);"));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
