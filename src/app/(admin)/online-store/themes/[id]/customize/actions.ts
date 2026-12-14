@@ -1,5 +1,6 @@
 "use server";
 
+import { rescanThemeQuietly } from "@/lib/theme-scan";
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import {
@@ -100,6 +101,8 @@ export async function saveCustomization(
     // Rendered output is derived from these values — drop any cached bundle.
     invalidateThemeBundle(themeId);
     invalidateCustomization(themeId);
+    // Translate & Adapt: text typed in the customizer is registered for translation.
+    await rescanThemeQuietly(themeId, undefined, false);
     revalidatePath(`/online-store/themes/${themeId}/customize`);
     return { ok: true, data: undefined };
   } catch (e) {
@@ -119,6 +122,7 @@ export async function resetCustomization(themeId: string): Promise<ActionResult>
     if (error) return { ok: false, error: mapError(error.message) };
     invalidateThemeBundle(themeId);
     invalidateCustomization(themeId);
+    await rescanThemeQuietly(themeId, undefined, false);
     revalidatePath(`/online-store/themes/${themeId}/customize`);
     return { ok: true, data: undefined };
   } catch (e) {

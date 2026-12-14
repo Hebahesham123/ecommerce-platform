@@ -1,4 +1,4 @@
-// Translate & Adapt, phase 1: store languages, theme locale keys, the `t`
+// Translate & Adapt, phases 1 and 2: store languages, theme locale keys, the `t`
 // filter, translation memory and the AI's short-string batches.
 //
 // Real modules, no network: theme-i18n and liquid-render are loaded through
@@ -198,7 +198,8 @@ console.log("\n5. Memory, batches, glossary, rejections (fake AI)\n");
   ok("rules: keep {{ placeholders }}", /Keep every \{\{ placeholder \}\}/.test(sys));
   ok("rules: keep HTML tags", /Keep every HTML tag/.test(sys));
   ok("rules: keep the length", /Keep the length close/.test(sys));
-  ok("rules: imperative for buttons", /imperative/.test(sys));
+  ok("rules: imperative for buttons (non-Arabic)", /imperative/.test(I.shortStringRules("fr", []).join ? I.shortStringRules("fr", []).join("\n") : I.shortStringRules("fr", [])));
+  ok("rules: verbal nouns, not commands, for Arabic buttons", sys.includes("إضافة إلى السلة") && !/imperative mood/i.test(sys));
   ok("rules: answer as a JSON array", /JSON array of strings only/.test(sys));
   ok("rules: natural Arabic for ar", sys.includes(I.shortStringRules("ar", []).split("\n").find((l) => l.includes("Arabic") && l.length > 80) ?? "missing"));
   ok("rules: no Arabic style rule for French", !I.shortStringRules("fr", []).includes("Modern Standard Arabic"));
@@ -345,6 +346,325 @@ console.log("\n8. Wiring (source checks)\n");
   }
   ok("settings → languages opens the Languages screen", /href: "\/settings\/languages"/.test(read("src/lib/settings.ts")));
   ok("sidebar has Translate & Adapt", /\/online-store\/translate/.test(read("src/components/sidebar.tsx")));
+}
+
+// =============================================================================
+// Phase 2
+// =============================================================================
+const H = jiti(path.join(ROOT, "src/lib/theme-hardcoded.ts"));
+const S = jiti(path.join(ROOT, "src/lib/theme-settings-text.ts"));
+const R = jiti(path.join(ROOT, "src/lib/ai-copy-rules.ts"));
+const emptyCatalog = () => ({ shop: { name: "T", currency: "EGP" }, products: [], collections: [], menus: [], productByHandle: new Map(), collectionByHandle: new Map(), variantById: new Map(), hiddenCount: 0 });
+const enLangs = [
+  { code: "en", is_default: true, published: true, position: 0 },
+  { code: "ar", is_default: false, published: true, position: 1 },
+];
+const renderP = (files, language, extra = {}) =>
+  L.renderThemePage({ files, assetBase: "/a/", mount: "/shop", catalog: emptyCatalog(), route: { type: "index" }, language, locale: language, languages: enLangs, ...extra });
+const parseErrors = async (files, paths) => {
+  let out = null;
+  await renderP(files, "en", { parseCheck: { paths, onResult: (e) => (out = e) } });
+  return out;
+};
+const visible = (html) => html.replace(/&#34;|&quot;/g, '"').replace(/&#39;/g, "'").replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+/g, " ");
+
+console.log("\n9. Finding untranslatable text (fixture with tricky cases)\n");
+const FIX = `<div class="price">{{ product.price | money }}</div>
+<button type="submit" name="add" class="btn">ADD TO CART</button>
+<a href="/checkout" title="View cart" aria-label='Open "the" cart'>Buy Now — Checkout in 60 seconds</a>
+<p>per month for {{ months }} months</p>
+<p>{{ 'products.product.sold_out' | t }}</p>
+<span>Save {{ product.compare_at_price | minus: product.price | money }} today</span>
+{% if product.tags contains "Sale Tag" %}<span class="badge">SUMMER 2026</span>{% endif %}
+{% assign label = "Hidden label" %}
+{% capture msg %}Do not touch me{% endcapture %}
+{%- liquid
+  assign other = "Liquid block text"
+-%}
+<script>var s = "Not me";</script>
+<style>.x:after{content:"Nor me"}</style>
+{% javascript %}console.log("Not this either"){% endjavascript %}
+{% schema %}{"name":"Main product","settings":[{"type":"text","id":"t","label":"Label here"}]}{% endschema %}
+<input type="text" placeholder="Search our store" value="keep value">
+<input type="submit" value="Subscribe">
+<img src="{{ img | image_url }}" alt="Product photo">
+<span>EGP 7,500</span><span>Qty</span><span>x</span><span>$19.99</span><span>12</span>
+<!-- a comment with Words -->
+{% comment %}Words in comment{% endcomment %}
+<a href="https://example.com">https://example.com</a>
+<div class="installments-box">INSTALLMENTS</div>
+<p>Ships to {{ shop.name }} customers fast</p>
+<{{ header_tag }}
+  {% if header_tag == 'sticky-header' %}data-sticky-type="{{ section.settings.sticky }}"{% endif %}
+  class="header-wrapper color-{{ scheme }}{% if sep %} header-wrapper--border-bottom{% endif %}"
+></{{ header_tag }}>
+{% doc %}
+  Renders the product card. @example {% render 'card' %}
+{% enddoc %}
+<title>{{ page_title }}{%- if current_page != 1 %} &ndash; Page {{ current_page }}{% endif -%}</title>
+`;
+const fixFiles = {
+  "layout/theme.liquid": "<html><head></head><body>{{ content_for_layout }}</body></html>",
+  "templates/index.liquid": "{% assign months = 6 %}{% render 'main-product', months: months %}",
+  "snippets/main-product.liquid": FIX,
+  "sections/announcement.liquid": `<div class="bar"><p>Free shipping on orders over 1000 EGP</p></div>\n{% schema %}{"name":"Bar"}{% endschema %}`,
+  "assets/app.js": "const x = 'Not a liquid file';",
+  "locales/en.default.json": "/* header */\n" + JSON.stringify({ products: { product: { sold_out: "Sold out" } }, general: { qty: "Qty" } }, null, 2),
+};
+let hard;
+{
+  hard = H.scanHardcoded(fixFiles, { "products.product.sold_out": "Sold out", "general.qty": "Qty" });
+  const texts = hard.map((i) => i.text);
+  const has = (t) => texts.includes(t);
+  for (const t of ["ADD TO CART", "Buy Now — Checkout in 60 seconds", "INSTALLMENTS", "SUMMER 2026", "Search our store", "Subscribe", "Product photo", "View cart", 'Open "the" cart', "Free shipping on orders over 1000 EGP"])
+    ok(`found: ${t}`, has(t), JSON.stringify(texts));
+  ok("found: per month for {{ months }} months (a variable inside)", texts.some((t) => /^per month for .*months$/.test(t)), JSON.stringify(texts));
+  ok("found: Save … today (a filtered output inside)", texts.some((t) => /^Save .* today$/.test(t)));
+  for (const t of ["Sale Tag", "Hidden label", "Do not touch me", "Liquid block text", "Not me", "Nor me", "Not this either", "Main product", "Label here", "keep value", "EGP 7,500", "x", "$19.99", "12", "Words", "Words in comment", "https://example.com", "Sold out", "Not a liquid file", "price"])
+    ok(`skipped: ${t}`, !texts.some((x) => x === t || x.includes(t) && t.length > 4 && !/^(Save|per month)/.test(x)), JSON.stringify(texts));
+  ok("no item comes from {% if %} conditions / assign / capture / liquid", !hard.some((i) => /Sale Tag|Hidden label|Do not touch|Liquid block/.test(i.raw)));
+  ok("a tag named by Liquid (<{{ header_tag }} …>) is a tag, not text", !texts.some((t) => /sticky|header-wrapper/.test(t)), JSON.stringify(texts));
+  ok("{% doc %} blocks skipped", !texts.some((t) => /Renders the product card/.test(t)));
+  ok("separators and outputs at the edges stay outside: «&ndash; Page {{ n }}» → «Page»", has("Page") && !texts.some((t) => /ndash/.test(t)), JSON.stringify(texts));
+  ok("no item comes from a non-liquid file", hard.every((i) => H.HARDCODED_DIRS.test(i.path)));
+  const add = hard.find((i) => i.text === "ADD TO CART");
+  eq("suggested key from the file and the words", add.key, "snippets.main-product.add_to_cart");
+  eq("file:line", [add.path, add.line], ["snippets/main-product.liquid", 2]);
+  ok("a few characters of context", add.context.includes("ADD TO CART") && add.context.length < 200);
+  ok("attribute keys end in _<attr>", /_placeholder$/.test(hard.find((i) => i.text === "Search our store").key) && /_alt$/.test(hard.find((i) => i.text === "Product photo").key));
+  ok("the announcement key uses the section name", hard.find((i) => /^Free shipping/.test(i.text)).key.startsWith("sections.announcement."));
+  const twice = H.scanHardcoded({ "sections/a.liquid": "<p>Hello there</p><p>Hello there</p>" }, {});
+  ok("the same text twice in one file shares a key", twice.length === 2 && twice[0].key === twice[1].key);
+  const clash = H.scanHardcoded({ "sections/a.liquid": "<p>Hello there</p>" }, { "sections.a.hello_there": "Something else" });
+  eq("a key already used for other text gets _2", clash[0].key, "sections.a.hello_there_2");
+  const again = H.scanHardcoded({ "sections/a.liquid": "<p>Hello there</p>" }, { "sections.a.hello_there": "Hello there" });
+  eq("…but the same key with the same English is reused (re-applying after a revert)", again[0].key, "sections.a.hello_there");
+}
+
+console.log("\n10. Make translatable: the rewrite, the locale file, revert\n");
+{
+  const src = fixFiles["snippets/main-product.liquid"];
+  const items = hard.filter((i) => i.path === "snippets/main-product.liquid");
+  const out = H.applyHardcoded(src, items);
+  ok("rewritten: ADD TO CART → {{ 'key' | t }}", out.includes("{{ 'snippets.main-product.add_to_cart' | t }}"));
+  ok("attributes are escape-safe", /aria-label='\{\{ '[^']+' \| t \| escape \}\}'/.test(out) && /title="\{\{ '[^']+' \| t \| escape \}\}"/.test(out), out.split("\n")[2]);
+  ok("a variable inside → t: months: months", /\| t: months: months \}\}/.test(out));
+  ok("{% if %} condition untouched", out.includes('{% if product.tags contains "Sale Tag" %}'));
+  ok("assign / capture / script / schema untouched", ['{% assign label = "Hidden label" %}', "{% capture msg %}Do not touch me{% endcapture %}", '<script>var s = "Not me";</script>', '"label":"Label here"'].every((s) => out.includes(s)));
+  ok("already | t untouched", out.includes("{{ 'products.product.sold_out' | t }}"));
+  const entries = {};
+  for (const i of hard) entries[i.key] = i.text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (m) => m);
+  // The locale file gets the English with the variables as {{ name }}.
+  const keys = Object.fromEntries(hard.map((i) => [i.key, i.text])); // as the apply action does
+  const locale = H.addLocaleKeys(fixFiles["locales/en.default.json"], keys);
+  const parsed = JSON.parse(locale);
+  eq("nested key created in en.default.json", parsed.snippets["main-product"].add_to_cart, "ADD TO CART");
+  eq("existing keys kept", parsed.products.product.sold_out, "Sold out");
+  let threw = "";
+  try { H.addLocaleKeys(locale, { "snippets.main-product.add_to_cart.deeper": "x" }); } catch (e) { threw = e.message; }
+  ok("a key that would replace text with an object is refused", /clash/.test(threw), threw);
+  let stale = "";
+  try { H.applyHardcoded(src.replace("ADD TO CART", "ADD TO BAG"), items); } catch (e) { stale = e.message; }
+  const ids = new Set(hard.map((i) => i.id));
+  const rescanned = H.scanHardcoded({ ...fixFiles, "snippets/main-product.liquid": src.replace("ADD TO CART", "ADD TO BAG!") }, {});
+  ok("ids change when the text at the same place changes (so apply reports stale)", !rescanned.some((i) => /ADD TO BAG/.test(i.text) && ids.has(i.id)) && rescanned.some((i) => i.text === "INSTALLMENTS" && ids.has(i.id)));
+  ok("a file changed since the scan is refused (stale)", /stale/.test(stale), stale);
+
+  const before = { ...fixFiles, "locales/en.default.json": fixFiles["locales/en.default.json"] };
+  const after = { ...fixFiles, "snippets/main-product.liquid": out, "locales/en.default.json": locale };
+  const pe = await parseErrors(after, ["snippets/main-product.liquid"]);
+  eq("the rewritten file parses as Liquid", pe, {});
+  const bad = await parseErrors({ ...after, "snippets/main-product.liquid": out + "{% if %}" }, ["snippets/main-product.liquid"]);
+  ok("…and a broken one is reported (so it is rolled back)", Object.keys(bad).length === 1);
+  const htmlBefore = visible(await renderP(before, "en"));
+  const htmlAfter = visible(await renderP(after, "en"));
+  eq("the page shows the same English after the rewrite", htmlAfter, htmlBefore);
+  for (const t of ["ADD TO CART", "per month for 6 months", "INSTALLMENTS", "Buy Now — Checkout in 60 seconds"]) ok(`…including «${t}»`, htmlAfter.includes(t));
+  const ar = visible(await renderP(after, "ar", { themeTranslations: { "snippets.main-product.add_to_cart": "إضافة إلى السلة", [hard.find((i) => /^per month/.test(i.text)).key]: "شهرياً لمدة {{ months }} أشهر" } }));
+  ok("ar: the stored translation shows", ar.includes("إضافة إلى السلة") && !ar.includes("ADD TO CART"));
+  ok("ar: the variable is filled in the translation", ar.includes("شهرياً لمدة 6 أشهر"));
+  const revertBack = { ...after, "snippets/main-product.liquid": src };
+  eq("revert (the kept original) gives back the same page", visible(await renderP(revertBack, "en")), htmlBefore);
+  const diff = H.lineDiff(src, out);
+  ok("diff preview: - old line, + new line", diff.some((d) => d.kind === "-" && d.text.includes("ADD TO CART")) && diff.some((d) => d.kind === "+" && d.text.includes("| t }}")));
+
+  const fw = read("src/lib/theme-file-write.ts");
+  ok("writes keep the original in theme_file_edits once", /theme_file_edits/.test(fw) && /createdOriginal/.test(fw));
+  const ha = read("src/app/(admin)/online-store/translate/hardcoded-actions.ts");
+  ok("apply: parse check before writing", /liquidParseErrors\(/.test(ha));
+  ok("apply: render check before (overrides) and after (fresh)", (ha.match(/themeRenderFailures\(/g) ?? []).length >= 2);
+  ok("apply: rolls files back when the page breaks", /undoThemeWrite\(/.test(ha) && /rolledBack/.test(ha));
+  ok("apply: registers the new keys (rescan)", /rescanThemeQuietly\(/.test(ha));
+  ok("revert uses the code editor's revert (original from theme_file_edits)", /revertThemeFile\(/.test(ha));
+  ok("code editor saves go through the same writer", /writeThemeFile\(/.test(read("src/app/(admin)/online-store/themes/[id]/code/actions.ts")));
+}
+
+console.log("\n11. Theme settings text, translated at render\n");
+{
+  const files = {
+    "layout/theme.liquid": "<html><head></head><body>[G:{{ settings.tagline }}|{{ settings.link }}|{{ settings.size }}]{{ content_for_layout }}</body></html>",
+    "config/settings_schema.json": JSON.stringify([{ name: "theme_info", theme_name: "Fx" }, { name: "General", settings: [
+      { type: "text", id: "tagline", default: "Beauty for everyone" },
+      { type: "url", id: "link", default: "/collections/all" },
+      { type: "range", id: "size", default: 12 },
+      { type: "color", id: "accent", default: "#ff0000" },
+    ] }]),
+    "templates/index.json": JSON.stringify({ sections: { hero: { type: "hero", settings: { heading: "SUMMER 2026", button_label: "Shop now", image: "shopify://shop_images/x.jpg" }, blocks: { b1: { type: "line", settings: { text: "<p>Free delivery</p>" } } }, block_order: ["b1"] } }, order: ["hero"] }),
+    "sections/hero.liquid": `[S:{{ section.settings.heading }}|{{ section.settings.button_label }}|{{ section.settings.image }}]{% for b in section.blocks %}[B:{{ b.settings.text }}]{% endfor %}
+{% schema %}{"name":"Hero","settings":[{"type":"text","id":"heading","default":"Hi"},{"type":"text","id":"button_label"},{"type":"image_picker","id":"image"}],"blocks":[{"type":"line","settings":[{"type":"richtext","id":"text"}]}]}{% endschema %}`,
+  };
+  const fields = S.extractSettingTexts(files);
+  const vals = Object.values(fields);
+  for (const t of ["Beauty for everyone", "SUMMER 2026", "Shop now", "<p>Free delivery</p>"]) ok(`registered: ${t}`, vals.includes(t), JSON.stringify(fields));
+  ok("links, images, colours and numbers never registered", !vals.some((v) => /^\/collections|shopify:|#ff0000|^12$/.test(String(v))));
+  ok("field names say where the text lives", Object.keys(fields).some((k) => k === "settings.tagline") && Object.keys(fields).some((k) => /::hero\.heading$/.test(k)) && Object.keys(fields).some((k) => /::hero\.blocks\.b1\.text$/.test(k)), JSON.stringify(Object.keys(fields)));
+  const custom = S.extractSettingTexts(files, { settings: { tagline: "Glow every day" }, sections: {} });
+  ok("customizer overrides are what gets registered", Object.values(custom).includes("Glow every day") && !Object.values(custom).includes("Beauty for everyone"), JSON.stringify(custom));
+
+  const h = (t) => I.sourceHashOf(t);
+  const settingText = { [h("Beauty for everyone")]: "جمال للجميع", [h("SUMMER 2026")]: "صيف 2026", [h("Shop now")]: "التسوق الآن", [h("<p>Free delivery</p>")]: "<p>توصيل مجاني</p>", [h("/collections/all")]: "WRONG", [h("12")]: "WRONG" };
+  const used = new Set();
+  const ar = await renderP(files, "ar", { settingText, usedTranslations: used });
+  const pickT = (html, tag) => (html.match(new RegExp(`\\[${tag}:([^\\]]*)\\]`)) ?? [])[1];
+  eq("global text setting translated; link and number untouched", pickT(ar, "G"), "جمال للجميع|/collections/all|12");
+  ok("section settings translated; image untouched", (pickT(ar, "S") ?? "").startsWith("صيف 2026|التسوق الآن|"), pickT(ar, "S"));
+  eq("block richtext translated", pickT(ar, "B"), "<p>توصيل مجاني</p>");
+  ok("the translations used are reported (so the browser translator leaves them)", used.has("صيف 2026") && used.has("جمال للجميع"));
+  const en = await renderP(files, "en", {});
+  eq("en / no stored translations: the merchant's text", pickT(en, "S").split("|").slice(0, 2), ["SUMMER 2026", "Shop now"]);
+
+  // Outdated: only translations of the CURRENT text are served.
+  const rp = memRepo();
+  const res = { type: I.THEME_SETTING, id: "fx" };
+  await I.registerThemeKeys(rp, res, { "x::hero.heading": "SUMMER 2026" }, T0);
+  const src = rp.sources[0];
+  await I.saveHumanTranslation(rp, src, "ar", "صيف 2026", "admin");
+  eq("currentByHash: current translation served", I.byHash(await I.currentByHash(rp, res, "ar"), "SUMMER 2026"), "صيف 2026");
+  await I.registerThemeKeys(rp, res, { "x::hero.heading": "WINTER 2026" }, T0);
+  eq("…after the merchant changes the text, the old translation is not served", I.byHash(await I.currentByHash(rp, res, "ar"), "WINTER 2026"), "WINTER 2026");
+  const items = await I.themeStrings(rp, res, "ar");
+  eq("…and it shows as outdated in the list", items[0].status, "outdated");
+  const cs = read("src/app/(admin)/online-store/themes/[id]/customize/actions.ts");
+  ok("saving in the customizer re-registers settings text", (cs.match(/rescanThemeQuietly\(/g) ?? []).length >= 2);
+}
+
+console.log("\n12. Menus and store details by language\n");
+{
+  const files = {
+    "layout/theme.liquid": "<html><head></head><body>[M:{% for l in linklists['main-menu'].links %}{{ l.title }};{% endfor %}][N:{{ shop.name }}]</body></html>",
+    "templates/index.liquid": "",
+  };
+  const h = (t) => I.sourceHashOf(t);
+  const storeText = { [h("Home")]: "الرئيسية", [h("Shop all")]: "كل المنتجات" };
+  const ar = await renderP(files, "ar", { storeText });
+  ok("fallback menu: Home / Shop all translated", /\[M:الرئيسية;كل المنتجات;/.test(ar), (ar.match(/\[M:[^\]]*\]/) ?? [])[0]);
+  const en = await renderP(files, "en", {});
+  ok("…and English without translations", /\[M:Home;Shop all;/.test(en));
+  // Dawn 16 renders its header menu from a snippet that reads `section` implicitly.
+  const snipFiles = {
+    "layout/theme.liquid": "<body>{{ content_for_layout }}[LS:{% render 'who' %}]</body>",
+    "templates/index.json": JSON.stringify({ sections: { h: { type: "hd", settings: { menu: "main-menu" } } }, order: ["h"] }),
+    "sections/hd.liquid": "{% render 'menu' %}{% schema %}{\"name\":\"H\",\"settings\":[{\"type\":\"link_list\",\"id\":\"menu\"}]}{% endschema %}",
+    "snippets/menu.liquid": "[SN:{% for l in section.settings.menu.links %}{{ l.title }};{% endfor %}|{{ shop.name }}]",
+    "snippets/who.liquid": "{{ shop.name }}|{{ section.id }}",
+  };
+  const sc = emptyCatalog();
+  sc.menus = [{ handle: "main-menu", title: "Main", items: [{ title: "New arrivals", url: "/collections/all", children: [] }] }];
+  const snipAr = await L.renderThemePage({ files: snipFiles, assetBase: "/a/", mount: "/shop", catalog: sc, shopName: "Beauty", route: { type: "index", path: "/" }, language: "ar", locale: "ar", languages: enLangs });
+  eq("a snippet sees `section` and `shop` (Dawn 16 header menu)", (snipAr.match(/\[SN:([^\]]*)\]/) ?? [])[1], "New arrivals;|Beauty");
+  eq("a snippet from the layout sees `shop`, and no section", (snipAr.match(/\[LS:([^\]]*)\]/) ?? [])[1], "Beauty|");
+  const svc = read("src/lib/theme-render-service.ts");
+  ok("storefront: menu titles and shop name/description swapped by language", /localCatalog/.test(svc) && /shopName: req\.shopName \? swap\(/.test(svc) && /storeText/.test(svc));
+  const cat = read("src/lib/api/catalog.ts");
+  ok("menus API (?lang) returns translated titles", /storeTextFor\(/.test(cat) && /byHash\(store, /.test(cat));
+  const scan = read("src/lib/theme-scan.ts");
+  ok("rescan registers menus (with the Home / Shop all fallback) and shop text", /Shop all/.test(scan) && /menuTexts/.test(scan) && /shop/.test(scan));
+  const srv = read("src/lib/theme-i18n-server.ts");
+  ok("menus and shop are their own resource types", /MENU_ITEM/.test(srv) && /SHOP_TEXT/.test(srv) && /THEME_SETTING/.test(srv));
+  eq("resource type names", [I.THEME_SETTING, I.MENU_ITEM, I.SHOP_TEXT], ["theme_setting", "menu_item", "shop"]);
+}
+
+console.log("\n13. machine_translation: on / fallback / off\n");
+{
+  const srv = read("src/lib/theme-i18n-server.ts");
+  const fn = srv.match(/export const cleanMachineMode = [\s\S]*?\n\};/)[0].replace(/export const cleanMachineMode = \(raw: unknown\): MachineMode =>/, "(raw) =>").replace(/ as \{[^}]*\} \| null/, "");
+  const clean = eval(fn);
+  eq("default (no row) is fallback", clean(null), "fallback");
+  eq("on", clean({ mode: "on" }), "on");
+  eq("off", clean({ mode: "off" }), "off");
+  eq("garbage → fallback", clean({ mode: "always" }), "fallback");
+  const sh = read("src/lib/storefront-handler.ts");
+  ok("fallback: stored translations are kept as they are", /mode === "fallback"/.test(sh) && /res\.translated/.test(sh));
+  ok("off: no browser translator, and /translate returns the text as is", /mode !== "off"/.test(sh) && /"off"/.test(sh));
+  const la = read("src/app/(admin)/settings/languages/actions.ts");
+  ok("Settings → Languages: get/set the mode, with coverage %", /export async function getMachineTranslation/.test(la) && /export async function setMachineTranslation/.test(la) && /pct/.test(la));
+  ok("Languages page shows the three modes", /MachineCard/.test(read("src/app/(admin)/settings/languages/page.tsx")));
+}
+
+console.log("\n14. Arabic UI wording: gender-neutral\n");
+{
+  const ar = R.uiRulesFor("ar").join("\n");
+  const fr = R.uiRulesFor("fr").join("\n");
+  ok("ar rules: verbal nouns (إضافة إلى السلة, إتمام الشراء, دخول, اشتراك)", ["إضافة إلى السلة", "إتمام الشراء", "دخول", "اشتراك"].every((w) => ar.includes(w)));
+  ok("fr rules: no Arabic-specific rule", !/إضافة|مصدر/.test(fr) && fr.length > 0);
+  for (const t of ["أضف إلى السلة", "اشتر الآن", "ادخل", "اشترك", "تسوق الآن", "اختر المقاس"]) ok(`gendered: ${t}`, R.arabicGenderedCommand(t));
+  for (const t of ["إضافة إلى السلة", "إتمام الشراء", "دخول", "اشتراك", "التسوق الآن", "سلة التسوق", "أضف هذا المنتج إلى قائمة الأمنيات لأنه رائع جداً ومميز"]) ok(`neutral (or a sentence): ${t}`, !R.arabicGenderedCommand(t));
+  ok("the AI prompt for ar carries the rule; fr does not", String(I.shortStringRules("ar", [])).includes("إضافة إلى السلة") && !String(I.shortStringRules("fr", [])).includes("إضافة إلى السلة"));
+
+  const rp = memRepo();
+  await I.registerThemeKeys(rp, "dawn", { "p.add": "Add to cart", "p.buy": "Buy now" }, T0);
+  const ai = fakeAi((t) => (t === "Add to cart" ? "أضف إلى السلة" : "الشراء الآن"));
+  const r = await I.autoTranslateTheme(rp, ai, "dawn", "ar", { missing: true }, 100, "admin");
+  eq("AI answer «أضف إلى السلة» rejected as gendered", r.rejected.map((x) => [x.field, x.reason]), [["p.add", "gendered"]]);
+  const items = await I.themeStrings(rp, "dawn", "ar");
+  eq("…nothing saved for it; the neutral one saved", [items.find((i) => i.field === "p.add").value, items.find((i) => i.field === "p.buy").value], [null, "الشراء الآن"]);
+  const fr2 = memRepo();
+  await I.registerThemeKeys(fr2, "dawn", { "p.add": "Add to cart" }, T0);
+  const rf = await I.autoTranslateTheme(fr2, fakeAi(() => "أضف au panier"), "dawn", "fr", { missing: true }, 100, "admin");
+  eq("other languages are not affected by the Arabic rule", rf.rejected.length, 0);
+  const human = await I.saveHumanTranslation(rp, rp.sources.find((s) => s.field === "p.add"), "ar", "أضف إلى السلة", "admin");
+  ok("a person may still choose any wording (never overwritten)", human.ok !== false && !human.reason, JSON.stringify(human));
+  const r2 = await I.autoTranslateTheme(rp, ai, "dawn", "ar", { ids: rp.sources.map((s) => s.id) }, 100, "admin");
+  eq("…and auto-translate leaves the hand edit alone", (await I.themeStrings(rp, "dawn", "ar")).find((i) => i.field === "p.add").value, "أضف إلى السلة");
+  ok("…(kept, not redone)", r2.translated === 0);
+  const mem = memRepo();
+  await I.registerThemeKeys(mem, "dawn", { "p.add": "Add to cart" }, T0);
+  await mem.memoryPut([{ locale: "ar", source_hash: I.sourceHashOf("Add to cart"), source_text: "Add to cart", value: "أضف إلى السلة", origin: "ai" }]);
+  const r3 = await I.autoTranslateTheme(mem, fakeAi(() => "إضافة إلى السلة"), "dawn", "ar", { missing: true }, 100, "admin");
+  eq("an old gendered AI memory entry is not reused", (await I.themeStrings(mem, "dawn", "ar"))[0].value, "إضافة إلى السلة");
+  ok("…(asked the AI instead)", r3.aiStrings === 1);
+
+  const srv = read("src/lib/theme-i18n-server.ts");
+  ok("glossary seed: Cart → سلة التسوق", /term: "Cart", translation: "سلة التسوق"/.test(srv));
+  ok("glossary seed: Bag → سلة التسوق (not حقيبتك)", /term: "Bag", translation: "سلة التسوق"/.test(srv));
+  ok("glossary seed: Checkout → إتمام الشراء", /term: "Checkout", translation: "إتمام الشراء"/.test(srv));
+  ok("glossary seed runs once and never overwrites a merchant's term", /GLOSSARY_SEEDED_ROW/.test(srv) && /ensureGlossarySeed[\s\S]*?ignoreDuplicates: true/.test(srv));
+}
+
+console.log("\n15. Phase 2 wiring and screens\n");
+{
+  for (const f of ["src/app/(admin)/online-store/translate/hardcoded-actions.ts", "src/app/(admin)/online-store/translate/glossary-actions.ts"]) {
+    const src = read(f);
+    ok(`${f}: "use server"`, /^["']use server["']/.test(src.trimStart()));
+    const fns = [...src.matchAll(/export async function (\w+)\(/g)];
+    ok(`${f}: has actions`, fns.length >= 3);
+    for (const m of fns) {
+      const body = src.slice(m.index).split(/\nexport /)[0];
+      const first = (body.match(/\)\s*:\s*Promise<[^\n]*\{\s*\n\s*(.*)/) ?? [])[1] ?? "";
+      ok(`${m[1]}: requireAdmin() is the first statement`, /await requireAdmin\(\)/.test(first), first);
+      if (!/^(scan|preview|list)/.test(m[1])) ok(`${m[1]}: writes admin_audit`, /writeAudit\(/.test(body));
+    }
+  }
+  const page = read("src/app/(admin)/online-store/translate/page.tsx");
+  ok("Translate page: the untranslatable-text tool", /scanHardcodedText/.test(page) && /previewHardcoded/.test(page) && /applyHardcodedText/.test(page) && /revertHardcodedFile/.test(page));
+  ok("Translate page: the glossary", /saveGlossaryTerm/.test(page) && /deleteGlossaryTerm/.test(page));
+  ok("Translate page: theme settings, menus and store details tabs", /settings:/.test(page) && /menus:/.test(page) && /shop:/.test(page));
+  ok("Translate page: compact rows, the editor opens inline", /truncate p-1\.5/.test(page) && /editing === i\.id &&/.test(page));
+  ok("Translate page: the gendered rejection is explained", /rejected_gendered/.test(page));
+  const noFem = /اختاري|اضغطي|استخدمي|راجعي|أضيفي|احفظي|انشري/;
+  for (const f of ["src/app/(admin)/online-store/translate/page.tsx", "src/app/(admin)/settings/languages/page.tsx"])
+    ok(`${f}: neutral Arabic (no feminine/masculine commands to the merchant)`, !noFem.test(read(f)), (read(f).match(noFem) ?? [])[0]);
+  ok("sidebar/breadcrumb: Languages has an Arabic label", /nav_languages: \{ ar: "اللغات"/.test(read("src/lib/i18n.tsx")) && /nav_languages/.test(read("src/components/sidebar.tsx")));
 }
 
 fs.rmSync(stubDir, { recursive: true, force: true });

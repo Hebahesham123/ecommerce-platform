@@ -73,9 +73,12 @@ ok("a shopify:// pointer is resolved before being treated as external",
 ok("each file is fetched at a URL that changes when the file does",
    /function versionedFileUrl\(f: StoredFile\): string/.test(service)
    && /await fetch\(versionedFileUrl\(f\), \{ cache: "no-store" \}\)/.test(service));
+// Saving goes through lib/theme-file-write (shared with the hardcoded-text tool).
+const fileWrite = read("src/lib/theme-file-write.ts");
 ok("and source files stop claiming a year",
-   /const isSource = \/\\\.\(liquid\|json\)\$\/i\.test\(path\);/.test(codeActions)
-   && /cacheControl: isSource \? "60" : "31536000"/.test(codeActions));
+   /writeThemeFile\(/.test(codeActions)
+   && /const isSource = \/\\\.\(liquid\|json\)\$\/i\.test\(path\);/.test(fileWrite)
+   && /cacheControl: isSource \? "60" : "31536000"/.test(fileWrite));
 ok("saving purges the bundle", (codeActions.match(/await purgeThemeBundle\(themeId\)/g) ?? []).length >= 1);
 ok("so does reverting", (codeActions.match(/await purgeThemeBundle\(themeId\)/g) ?? []).length >= 2);
 ok("assets keep the long header, since they are versioned already",

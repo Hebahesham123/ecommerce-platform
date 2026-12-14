@@ -38,7 +38,7 @@ import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
 import { latinArabicStrings } from "@/lib/catalog-locale";
 import { localeOf, type Locale } from "@/lib/content-translations";
-import { getStoreLanguages } from "@/lib/theme-i18n-server";
+import { getStoreLanguages, machineMode } from "@/lib/theme-i18n-server";
 import { RTL_LANGUAGES, baseLanguage, defaultLanguage, pickLanguage, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
 import { arabicPriceText, formatMoney } from "@/lib/money-format";
 import {
@@ -1563,8 +1563,16 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // to machine translation. The translator skips anything with Arabic letters
   // on its own; this names the stored Arabic that has none (a title that is
   // only a brand name), and only the entries that are actually on the page.
+  //
+  // Settings → Languages → machine translation (Translate & Adapt):
+  //   fallback (default): stored translations are never sent; the translator
+  //     only fills text that has none (theme text, settings and menus the
+  //     page shows from a stored translation are named in `keep` too);
+  //   on: everything still in the source language is machine-translated;
+  //   off: no text is sent anywhere.
+  const mode = await machineMode();
   let keepAsIs: string[] = [];
-  if (locale === "ar") {
+  if (locale === "ar" && mode === "fallback") {
     try {
       keepAsIs = latinArabicStrings(await shown()).filter(
         (s) => res.html.includes(s) || res.html.includes(escHtml(s)),
@@ -1572,8 +1580,12 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     } catch {
       keepAsIs = [];
     }
+    // Stored theme/settings/menu translations with Latin letters (a brand
+    // name kept as written): the translator would otherwise "translate" them.
+    for (const t of res.translated ?? []) if (/[A-Za-z]/.test(t)) keepAsIs.push(t.trim());
   }
-  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount, keepAsIs, machineTranslationAllowed(path), publishedLanguages(languages).map((l) => l.code), defaultLanguage(languages))}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
+  const machineOn = machineTranslationAllowed(path) && mode !== "off";
+  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount, keepAsIs, machineOn, publishedLanguages(languages).map((l) => l.code), defaultLanguage(languages))}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
   const withLoc = res.html.includes("</body>")
     ? res.html.replace(/<\/body>/i, `${inject}</body>`)
     : res.html + inject;
@@ -1668,6 +1680,8 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     let payload: { q?: unknown } = {};
     try { payload = (await req.json()) as { q?: unknown }; } catch {}
     const q = Array.isArray(payload.q) ? payload.q.filter((s): s is string => typeof s === "string").slice(0, 60) : [];
+    // Machine translation switched off in Settings → Languages: nothing is sent.
+    if ((await machineMode()) === "off") return json({ t: q });
     const send = q.filter(translatable);
     const done = await translateBatch(send, "ar");
     const got = new Map(send.map((s, i) => [s, done[i]]));

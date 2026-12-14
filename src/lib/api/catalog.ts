@@ -6,6 +6,8 @@ import {
   type VariantDrop,
 } from "@/lib/storefront-data";
 import { localizeCatalog } from "@/lib/catalog-locale";
+import { byHash } from "@/lib/theme-i18n";
+import { storeTextFor } from "@/lib/theme-i18n-server";
 import { localeFromAcceptLanguage, localeOf, type Locale } from "@/lib/content-translations";
 
 /**
@@ -294,14 +296,15 @@ export function parseTarget(raw: string): LinkTarget {
  * navigation on the other is the drift this whole exercise exists to prevent.
  */
 export async function appMenus(lang?: Locale): Promise<AppMenu[]> {
-  // Menu titles are what the merchant typed (one language for now); the
+  // Menu titles are what the merchant typed, in `lang` when Translate & Adapt
+  // holds a current translation of that title (matched by its text); the
   // fallback menu's collection titles follow `lang` like everywhere else.
-  const catalog = await appCatalog(lang);
+  const [catalog, store] = await Promise.all([appCatalog(lang), lang ? storeTextFor(lang).catch(() => ({})) : {}]);
   const ar = lang === "ar";
 
   const convert = (items: { title: string; url: string; children: unknown[] }[]): AppMenuItem[] =>
     items.map((i) => ({
-      title: String(i.title ?? ""),
+      title: byHash(store, String(i.title ?? "")),
       target: parseTarget(i.url),
       children: convert(
         (i.children ?? []) as { title: string; url: string; children: unknown[] }[],
