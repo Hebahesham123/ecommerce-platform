@@ -34,6 +34,7 @@ import { recordNudgeEvent } from "@/lib/nudge-service";
 import { offerScript } from "@/lib/offer-script";
 import { analyticsScript } from "@/lib/analytics-script";
 import { readSeoSettings, type SeoSettings } from "@/lib/seo-settings";
+import { pageForPath } from "@/lib/store-pages-server";
 import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
 import { latinArabicStrings } from "@/lib/catalog-locale";
@@ -1521,6 +1522,17 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
       title,
       body: widgetPageBody(widgetSrc(originOf(req), path, mount), title),
     };
+  } else {
+    /*
+     * Pages the merchant wrote: /pages/<handle> and /policies/<handle> (0100).
+     *
+     * Last, so it can never shadow the widgets above -- store_pages refuses
+     * their handles too, but the order is what actually guarantees it. A miss
+     * returns null and the path falls through to the renderer's own 404,
+     * which is what every one of these links did before the table existed.
+     */
+    const written = await pageForPath(path);
+    if (written) customPage = written;
   }
 
   const res = await renderStorefront({

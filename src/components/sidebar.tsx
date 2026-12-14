@@ -128,6 +128,7 @@ const groups: Group[] = [
     items: [
       { href: "/online-store/themes", key: "nav_themes", icon: IcTheme },
       { href: "/online-store/translate", key: "nav_translate_adapt", icon: IcGlobe },
+      { href: "/online-store/pages", key: "nav_store_pages", icon: IcFile },
       { href: "/pages", key: "nav_pages", icon: IcEye },
       { href: "/blog", key: "nav_blog", icon: IcContent },
       { href: "/navigation", key: "nav_navigation", icon: IcMenu },

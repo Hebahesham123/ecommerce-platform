@@ -48,6 +48,7 @@
     "check:theme-renders": "node scripts/check-theme-renders.mjs",
     "check:theme-pages": "node scripts/check-theme-pages.mjs",
     "check:theme-robust": "node scripts/check-theme-robust.mjs",
+    "check:pages": "node scripts/check-pages.mjs",
     "theme:zip": "node scripts/build-theme-zip.mjs"
   },
   "dependencies": {
