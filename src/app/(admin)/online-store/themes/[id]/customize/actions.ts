@@ -40,6 +40,27 @@ function mapError(message: string): string {
     : message;
 }
 
+/**
+ * Say where it broke, not just what broke.
+ *
+ * A merchant's uploaded theme failed this screen with the bare words
+ * "object is not iterable (cannot read property Symbol(Symbol.iterator))".
+ * That names no file and no line, the stack died in the catch below, and the
+ * same sentence can come from the theme's JSON, the bundle, or the catalogue
+ * — which left reading code as the only way to guess, and guessing is what it
+ * cost. The frame goes on the card; the whole stack goes to the server log.
+ */
+function withWhere(e: unknown, context: Record<string, unknown>): string {
+  const err = e as Error;
+  console.error("[customizer] failed", { ...context, message: err?.message, stack: err?.stack });
+  const frame = (err?.stack ?? "")
+    .split("\n")
+    .slice(1)
+    .find((l) => /lib[\\/](theme-|storefront-|bundles)/.test(l));
+  const where = frame ? ` (${frame.trim().replace(/^at\s+/, "")})` : "";
+  return `${mapError(String(err?.message ?? e))}${where}`;
+}
+
 export async function loadCustomizer(themeId: string): Promise<ActionResult<CustomizerData>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
@@ -51,11 +72,28 @@ export async function loadCustomizer(themeId: string): Promise<ActionResult<Cust
       .eq("id", themeId)
       .maybeSingle();
 
-    const customization = await loadCustomization(themeId);
-    const res = await getThemeMap(themeId, customization);
-    if ("error" in res) return { ok: false, error: res.error };
+    /*
+     * Three separate loads, each named.
+     *
+     * They fail in very different ways -- the theme's own JSON, the stored
+     * customization, the shop's catalogue -- and the catch at the bottom used
+     * to report all three identically. When a theme broke this screen with
+     * "object is not iterable", the message could not even say whether the
+     * theme was involved, and the catalogue is shared with every other theme.
+     */
+    const step = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
+      try {
+        return await run();
+      } catch (e) {
+        throw new Error(`${name}: ${withWhere(e, { themeId, step: name })}`);
+      }
+    };
 
-    const catalog = await getCatalog("");
+    const customization = await step("customization", () => loadCustomization(themeId));
+    const res = await step("theme", () => getThemeMap(themeId, customization));
+    if ("error" in res) return { ok: false, error: `theme: ${res.error}` };
+
+    const catalog = await step("catalog", () => getCatalog(""));
     return {
       ok: true,
       data: {
@@ -76,7 +114,7 @@ export async function loadCustomizer(themeId: string): Promise<ActionResult<Cust
       },
     };
   } catch (e) {
-    return { ok: false, error: mapError((e as Error).message) };
+    return { ok: false, error: withWhere(e, { themeId }) };
   }
 }
 
@@ -106,7 +144,7 @@ export async function saveCustomization(
     revalidatePath(`/online-store/themes/${themeId}/customize`);
     return { ok: true, data: undefined };
   } catch (e) {
-    return { ok: false, error: mapError((e as Error).message) };
+    return { ok: false, error: withWhere(e, { themeId }) };
   }
 }
 
@@ -126,7 +164,7 @@ export async function resetCustomization(themeId: string): Promise<ActionResult>
     revalidatePath(`/online-store/themes/${themeId}/customize`);
     return { ok: true, data: undefined };
   } catch (e) {
-    return { ok: false, error: mapError((e as Error).message) };
+    return { ok: false, error: withWhere(e, { themeId }) };
   }
 }
 

@@ -17,7 +17,7 @@
 // order is.
 import fs from "fs";
 import path from "path";
-import { loadRenderer, REPO } from "./lib/real-renderer.mjs";
+import { loadRenderer, loadLib, REPO } from "./lib/real-renderer.mjs";
 
 const { renderThemePage } = loadRenderer();
 
@@ -229,6 +229,40 @@ for (const [label, bar, mutate] of CASES) {
   }
 }
 
+// ---- the customizer builds a map, it does not render -------------------------
+/*
+ * Pressing Customize never calls renderThemePage. It calls buildThemeMap over
+ * the same files, which walks the same JSON by a different route -- so the
+ * storefront being safe says nothing about this screen. A merchant hit exactly
+ * that: the preview and the customizer failed with one message, and only the
+ * preview had been looked at.
+ */
+const { buildThemeMap, EMPTY_CUSTOMIZATION } = loadLib("theme-schema.ts");
+const mapOf = (files) => buildThemeMap(files, EMPTY_CUSTOMIZATION);
+
+let baseMap = null;
+try {
+  baseMap = mapOf(base());
+  ok("the customizer can map the baseline theme", !!baseMap);
+} catch (e) {
+  ok("the customizer can map the baseline theme", false, e.message);
+}
+if (baseMap) {
+  ok("the map lists the theme's sections", (baseMap.sections ?? []).length >= 2);
+  ok("the map lists its blocks",
+     (baseMap.sections ?? []).some((s) => (s.blocks ?? []).length === 2));
+}
+
+for (const [label, , mutate] of CASES) {
+  const files = base();
+  mutate(files);
+  let threw = "";
+  let map = null;
+  try { map = mapOf(files); } catch (e) { threw = e.message; }
+  ok(`${label}: the customizer still opens`, !threw, threw);
+  if (!threw) ok(`${label}: and still has sections to edit`, (map.sections ?? []).length >= 1);
+}
+
 // ---- the net under all of it ------------------------------------------------
 /*
  * Everything above now renders because asList() stops these shapes throwing in
@@ -249,6 +283,32 @@ ok("and the catch emits the same comment the other section failures use",
 ok("parseSectionSchema is inside that try, which is why it was reachable at all",
    renderSrc.indexOf("return await renderSectionInner(") <
      renderSrc.indexOf("const sc = parseSectionSchema(src);"));
+
+// ---- when it does break, it has to say where --------------------------------
+/*
+ * Not everything can be made safe in advance, and the first report of this bug
+ * cost a day because the screen said only "object is not iterable" -- no file,
+ * no line, and the same sentence can come from the theme's JSON, the bundle or
+ * the catalogue. These hold the two things that turn that into one screenshot:
+ * which of the three loads failed, and the frame it failed in.
+ */
+const custActions = fs.readFileSync(
+  path.join(REPO, "src/app/(admin)/online-store/themes/[id]/customize/actions.ts"),
+  "utf8",
+);
+ok("the customizer names which load failed",
+   /step\("customization"/.test(custActions)
+   && /step\("theme"/.test(custActions)
+   && /step\("catalog"/.test(custActions));
+ok("and reports the frame it failed in, not just the message",
+   /function withWhere/.test(custActions) && /err\?\.stack/.test(custActions));
+ok("and logs the whole stack server-side", /console\.error\("\[customizer\] failed"/.test(custActions));
+ok("no catch in the customizer throws the frame away",
+   !/error: mapError\(\(e as Error\)\.message\)/.test(custActions));
+
+const svc = fs.readFileSync(path.join(REPO, "src/lib/theme-render-service.ts"), "utf8");
+ok("the storefront error names its frame too",
+   /console\.error\("\[theme render\] failed"/.test(svc) && /Render error: \$\{err\.message\}\$\{where\}/.test(svc));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
