@@ -1,0 +1,69 @@
+{%- comment -%}
+  The basket.
+
+  Quantity changes POST to /cart/change with the line number, which is what
+  this storefront implements; the bridge script watches those URLs and repaints
+  the count in the header. Checkout is a submit to /checkout, so the page works
+  with JavaScript switched off.
+{%- endcomment -%}
+
+<section class="section">
+  <div class="wrap">
+    <div class="head"><h1>{{ 'cart.title' | t }}</h1></div>
+
+    {%- if cart.item_count > 0 -%}
+      {%- for line in cart.items -%}
+        <div class="cart-row">
+          <div class="cart-row__img">
+            {%- if line.image -%}
+              <img src="{{ line.image | image_url: width: 200 }}" alt="" loading="lazy">
+            {%- endif -%}
+          </div>
+
+          <div>
+            <a href="{{ line.url }}">{{ line.product_title | default: line.title }}</a>
+            {%- if line.variant_title != blank and line.variant_title != 'Default Title' -%}
+              <div style="color:var(--ink-soft);font-size:var(--t-xs);">{{ line.variant_title }}</div>
+            {%- endif -%}
+
+            <form action="{{ routes.cart_change_url }}" method="post" style="margin-top:8px;display:flex;gap:8px;align-items:center;">
+              <input type="hidden" name="line" value="{{ forloop.index }}">
+              <input
+                type="number"
+                name="quantity"
+                value="{{ line.quantity }}"
+                min="0"
+                inputmode="numeric"
+                aria-label="{{ 'cart.quantity' | t }}"
+                style="width:78px;padding:7px 9px;border:1px solid var(--rule);border-radius:3px;background:var(--plate);font:inherit;color:inherit;">
+              <button type="submit" class="btn btn--quiet" style="padding:7px 14px;">
+                {{ 'cart.update' | t }}
+              </button>
+            </form>
+          </div>
+
+          <div class="cart-row__price">{{ line.line_price | money }}</div>
+        </div>
+      {%- endfor -%}
+
+      <div class="cart-foot">
+        <div>
+          <div class="cart-total">{{ 'cart.total' | t }} {{ cart.total_price | money }}</div>
+          <div style="color:var(--ink-soft);font-size:var(--t-xs);margin-top:4px;">
+            {{ 'cart.shipping_note' | t }}
+          </div>
+        </div>
+        <form action="/checkout" method="post">
+          <button type="submit" class="btn">{{ 'cart.checkout' | t }}</button>
+        </form>
+      </div>
+    {%- else -%}
+      <div class="empty">
+        <p>{{ 'cart.empty' | t }}</p>
+        <a class="btn btn--quiet" href="{{ routes.all_products_collection_url }}">
+          {{ 'general.all_pieces' | t }}
+        </a>
+      </div>
+    {%- endif -%}
+  </div>
+</section>

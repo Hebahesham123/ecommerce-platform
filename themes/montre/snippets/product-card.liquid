@@ -1,0 +1,42 @@
+{%- comment -%}
+  A piece, as it appears in any grid.
+
+  Brand, then model, then price. That is the order every watch retailer lists
+  in and the order a shopper reads in, so the brand line is information rather
+  than a decorative label above a heading. It is dropped entirely when the
+  product has no vendor, rather than leaving an empty slot.
+
+    product   the product drop
+{%- endcomment -%}
+
+{%- assign v = product.selected_or_first_available_variant -%}
+{%- assign was = product.compare_at_price | default: 0 -%}
+
+<a class="card" href="{{ product.url }}">
+  <div class="card__media">
+    {%- if product.featured_image -%}
+      <img
+        src="{{ product.featured_image | image_url: width: 520 }}"
+        alt="{{ product.title | escape }}"
+        loading="lazy"
+        width="520" height="520">
+    {%- endif -%}
+
+    {%- if product.available == false -%}
+      <span class="card__flag card__flag--out">{{ 'product.sold_out' | t }}</span>
+    {%- elsif was > product.price -%}
+      {%- assign off = was | minus: product.price | times: 100 | divided_by: was -%}
+      <span class="card__flag">{{ 'product.percent_off' | t: percent: off }}</span>
+    {%- endif -%}
+  </div>
+
+  <div class="card__body">
+    {%- if product.vendor != blank -%}
+      <div class="card__brand">{{ product.vendor }}</div>
+    {%- endif -%}
+    <h3 class="card__title">{{ product.title }}</h3>
+    <div class="card__price">
+      {%- render 'price', price: product.price, compare_at: was -%}
+    </div>
+  </div>
+</a>

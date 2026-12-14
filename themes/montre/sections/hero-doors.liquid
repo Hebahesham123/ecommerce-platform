@@ -1,0 +1,75 @@
+{%- comment -%}
+  Two doors.
+
+  "For him" and "for her" are two destinations, so the hero is two panels with
+  a single hairline between them — the structure of the page says what the
+  content is, rather than a headline sitting on a gradient wash. Each panel
+  takes its own image; without one it falls back to a steel gradient, so the
+  section looks deliberate on a shop that has not uploaded artwork yet.
+{%- endcomment -%}
+
+<section class="doors">
+  {%- for block in section.blocks -%}
+    <a class="door" href="{{ block.settings.url | default: routes.all_products_collection_url }}" {{ block.shopify_attributes }}>
+      {%- if block.settings.image -%}
+        <img
+          class="door__img"
+          src="{{ block.settings.image | image_url: width: 1200 }}"
+          alt=""
+          {% if forloop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}>
+      {%- else -%}
+        <span class="door__empty" aria-hidden="true"></span>
+      {%- endif -%}
+
+      <span class="door__body">
+        <span class="door__title">{{ block.settings.title }}</span>
+        {%- if block.settings.note != blank -%}
+          <span class="door__note">{{ block.settings.note }}</span>
+        {%- endif -%}
+        <span class="door__go">{{ block.settings.cta | default: 'Browse' }}</span>
+      </span>
+    </a>
+  {%- endfor -%}
+</section>
+
+{% schema %}
+{
+  "name": "Hero — two doors",
+  "blocks": [
+    {
+      "type": "door",
+      "name": "Door",
+      "settings": [
+        { "type": "image_picker", "id": "image", "label": "Image" },
+        { "type": "text", "id": "title", "label": "Title", "default": "For him" },
+        { "type": "text", "id": "note", "label": "One line under it" },
+        { "type": "text", "id": "cta", "label": "Link text", "default": "Browse" },
+        { "type": "url", "id": "url", "label": "Goes to" }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "Hero — two doors",
+      "blocks": [
+        {
+          "type": "door",
+          "settings": {
+            "title": "For him",
+            "note": "Steel, chronographs and the pieces that outlast a wardrobe.",
+            "cta": "Men's watches"
+          }
+        },
+        {
+          "type": "door",
+          "settings": {
+            "title": "For her",
+            "note": "Dress watches, two-tone bracelets and gold that reads quietly.",
+            "cta": "Women's watches"
+          }
+        }
+      ]
+    }
+  ]
+}
+{% endschema %}

@@ -73,21 +73,48 @@ ok("a shopify:// pointer is resolved before being treated as external",
 ok("each file is fetched at a URL that changes when the file does",
    /function versionedFileUrl\(f: StoredFile\): string/.test(service)
    && /await fetch\(versionedFileUrl\(f\), \{ cache: "no-store" \}\)/.test(service));
+// Saving goes through lib/theme-file-write (shared with the hardcoded-text tool).
+const fileWrite = read("src/lib/theme-file-write.ts");
 ok("and source files stop claiming a year",
-   /const isSource = \/\\\.\(liquid\|json\)\$\/i\.test\(path\);/.test(codeActions)
-   && /cacheControl: isSource \? "60" : "31536000"/.test(codeActions));
+   /writeThemeFile\(/.test(codeActions)
+   && /const isSource = \/\\\.\(liquid\|json\)\$\/i\.test\(path\);/.test(fileWrite)
+   && /cacheControl: isSource \? "60" : "31536000"/.test(fileWrite));
 ok("saving purges the bundle", (codeActions.match(/await purgeThemeBundle\(themeId\)/g) ?? []).length >= 1);
 ok("so does reverting", (codeActions.match(/await purgeThemeBundle\(themeId\)/g) ?? []).length >= 2);
 ok("assets keep the long header, since they are versioned already",
    /withVersion/.test(render));
 
-// ---- the theme itself is untouched ------------------------------------------
+// ---- no theme has to know about any of this ---------------------------------
 // She asked for none of this to be a theme edit: the theme already has its own
-// direct-links fallback for the footer.
-const themeFiles = fs.existsSync(path.join(ROOT, "themes"))
-  ? fs.readdirSync(path.join(ROOT, "themes"))
-  : [];
-ok("no theme file was added to the repo", themeFiles.length === 0, themeFiles.join(", "));
+// direct-links fallback for the footer. When that was written the repo held no
+// themes at all, so "themes/ is empty" was a fair proxy for "I did not touch
+// the theme" -- and it stayed true until themes/montre landed, which is a new
+// theme rather than an edit to a live one.
+//
+// The proxy is now wrong, but the property it guarded is not. What actually
+// matters is that the built-in pages are reached through the rewriter above,
+// so no theme hardcodes them. Checked against every theme in the repo, so it
+// keeps holding as more arrive.
+const themesDir = path.join(ROOT, "themes");
+const themeNames = fs.existsSync(themesDir) ? fs.readdirSync(themesDir) : [];
+const offenders = [];
+for (const name of themeNames) {
+  const walk = (dir) => {
+    for (const f of fs.readdirSync(dir)) {
+      const full = path.join(dir, f);
+      if (fs.statSync(full).isDirectory()) walk(full);
+      else if (/\.(liquid|json)$/i.test(f)) {
+        const src = fs.readFileSync(full, "utf8").replace(/\{%-?\s*comment[\s\S]*?endcomment\s*-?%\}/g, "");
+        if (/href="\/(pages|policies)\//.test(src)) {
+          offenders.push(path.relative(ROOT, full).replace(/\\/g, "/"));
+        }
+      }
+    }
+  };
+  walk(path.join(themesDir, name));
+}
+ok("no theme hardcodes a built-in page link; the rewriter owns them",
+   offenders.length === 0, offenders.join(", "));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

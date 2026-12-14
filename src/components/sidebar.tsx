@@ -127,6 +127,7 @@ const groups: Group[] = [
     label: "group_online_store",
     items: [
       { href: "/online-store/themes", key: "nav_themes", icon: IcTheme },
+      { href: "/online-store/translate", key: "nav_translate_adapt", icon: IcGlobe },
       { href: "/pages", key: "nav_pages", icon: IcEye },
       { href: "/blog", key: "nav_blog", icon: IcContent },
       { href: "/navigation", key: "nav_navigation", icon: IcMenu },
@@ -194,6 +195,9 @@ const ALL_HREFS = [TOP.href, ...groups.flatMap((g) => g.items.map((i) => i.href)
 /** The menu's own name for a page, so the breadcrumb says what the sidebar says. */
 export function navLabelKey(href: string): DictKey | null {
   if (href === "/settings") return "nav_settings";
+  // Screens the menu doesn't list, so their crumb is in the reader's language too.
+  if (href === "/settings/languages") return "nav_languages";
+  if (href === "/online-store") return "nav_online_store";
   if (href === TOP.href) return TOP.key;
   for (const g of groups) for (const i of g.items) if (i.href === href) return i.key;
   return null;

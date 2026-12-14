@@ -1,0 +1,48 @@
+{%- comment -%}
+  The four promises. These are the shop's actual terms — delivery, cash on
+  delivery, authenticity, returns — not a marketing strip, which is why they
+  sit above everything else and are plain sentences rather than slogans.
+{%- endcomment -%}
+
+{%- if section.settings.show -%}
+  <div class="announce">
+    <div class="wrap">
+      <div class="announce__track">
+        {%- for block in section.blocks -%}
+          {%- if block.settings.text != blank -%}
+            <span class="announce__item" {{ block.shopify_attributes }}>{{ block.settings.text }}</span>
+          {%- endif -%}
+        {%- endfor -%}
+      </div>
+    </div>
+  </div>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "Announcement bar",
+  "settings": [
+    { "type": "checkbox", "id": "show", "label": "Show the bar", "default": true }
+  ],
+  "blocks": [
+    {
+      "type": "item",
+      "name": "Promise",
+      "settings": [
+        { "type": "text", "id": "text", "label": "Text" }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "Announcement bar",
+      "blocks": [
+        { "type": "item", "settings": { "text": "Free delivery across Egypt" } },
+        { "type": "item", "settings": { "text": "Cash on delivery" } },
+        { "type": "item", "settings": { "text": "Authenticity checked on every piece" } },
+        { "type": "item", "settings": { "text": "14-day returns" } }
+      ]
+    }
+  ]
+}
+{% endschema %}

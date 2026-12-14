@@ -1,4 +1,5 @@
-import { registerDevice } from "@/lib/app-notifications";
+import { appIdFor, registerDevice } from "@/lib/app-notifications";
+import { askedAppId } from "@/lib/app-theme-request";
 import { bodyOf, fail, ok, str, viewerOf } from "@/lib/api/http";
 import { visitorOf } from "@/lib/notification-routes";
 
@@ -11,6 +12,9 @@ export const dynamic = "force-dynamic";
  *
  * Body: { pushToken?: a Firebase token or "ExponentPushToken[…]", pushEnabled: boolean, platform: "ios" | "android" }
  * The phone it belongs to is taken from the sign-in token, never the body.
+ * The app it is comes from the x-app-id header every build sends (none or an
+ * unknown one: the store's default app), so a message for one app never pops
+ * up on another app's phones.
  */
 export async function POST(req: Request) {
   const body = await bodyOf(req);
@@ -18,6 +22,7 @@ export async function POST(req: Request) {
   if (!visitor) return fail("no_visitor", 400);
   const res = await registerDevice({
     visitor,
+    appId: await appIdFor(askedAppId(req)),
     phone: viewerOf(req),
     platform: str(body.platform, 16),
     pushToken: str(body.pushToken, 4096) || null,
