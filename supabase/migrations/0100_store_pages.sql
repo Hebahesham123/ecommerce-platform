@@ -116,11 +116,15 @@ begin
   end if;
 
   -- updated_at moves on its own, which is what the storefront cache keys on.
-  select updated_at into v_before from public.store_pages where id = v_id;
-  perform pg_sleep(0.01);
-  update public.store_pages set title = 'About us, again' where id = v_id;
+  -- Proved by the trigger overwriting a stale value, not by the clock moving:
+  -- this file runs as one transaction (psql -1), where now() never changes,
+  -- so "later than before" can never be observed in here.
+  v_before := timestamptz '2000-01-01 00:00:00+00';
+  update public.store_pages
+     set title = 'About us, again', updated_at = v_before
+   where id = v_id;
   select updated_at into v_touched from public.store_pages where id = v_id;
-  if v_touched <= v_before then
+  if v_touched is not distinct from v_before then
     raise exception '__0100_fail__ updated_at did not move on update';
   end if;
 
