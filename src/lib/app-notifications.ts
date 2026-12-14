@@ -42,6 +42,16 @@ export type NotificationLink = { productId?: string; handle?: string; url?: stri
 
 export type Audience = "all" | "signed_in" | "buyers" | "cart" | "phones";
 
+/**
+ * Key events: what the shop already tracks (shopper_events, 0053) that a
+ * message can be judged by. Counted per install that OPENED the message, in
+ * the KEY_EVENT_HOURS after opening it.
+ */
+export const KEY_EVENTS = ["product_view", "add_to_cart", "checkout_start", "order", "search"] as const;
+export type KeyEvent = (typeof KEY_EVENTS)[number];
+export const KEY_EVENT_HOURS = 24;
+export type KeyEventResult = { installs: number; revenue: number };
+
 export type AppNotification = {
   id: string;
   /** The app it was written for: only that app's installs get it. */
@@ -52,7 +62,13 @@ export type AppNotification = {
   link: NotificationLink;
   audience: Audience;
   audiencePhones: string[];
-  status: "draft" | "sending" | "sent" | "failed";
+  status: "draft" | "scheduled" | "sending" | "sent" | "failed" | "cancelled";
+  /** When a scheduled message goes (or went) out. */
+  scheduledAt: string | null;
+  keyEvents: KeyEvent[];
+  analyticsLabel: string | null;
+  /** Per key event: installs that did it after opening, and order value. */
+  results: Partial<Record<KeyEvent, KeyEventResult>>;
   recipients: number;
   pushed: number;
   pushFailed: number;
@@ -94,6 +110,17 @@ function cleanLink(v: unknown): NotificationLink {
   return {};
 }
 
+function cleanKeyEvents(v: unknown): KeyEvent[] {
+  const list = Array.isArray(v) ? v.map(String) : [];
+  return KEY_EVENTS.filter((k) => list.includes(k));
+}
+
+/** Firebase's analytics label: letters, digits and . _ ~ % - only, up to 50. */
+function cleanLabel(v: unknown): string | null {
+  const t = typeof v === "string" ? v.trim().replace(/\s+/g, "_") : "";
+  return /^[A-Za-z0-9._~%-]{1,50}$/.test(t) ? t : null;
+}
+
 function rowToNotification(r: Record<string, unknown>): AppNotification {
   return {
     id: String(r.id),
@@ -105,6 +132,10 @@ function rowToNotification(r: Record<string, unknown>): AppNotification {
     audience: (r.audience as Audience) ?? "all",
     audiencePhones: (r.audience_phones as string[] | null) ?? [],
     status: (r.status as AppNotification["status"]) ?? "draft",
+    scheduledAt: (r.scheduled_at as string | null) ?? null,
+    keyEvents: cleanKeyEvents(r.key_events),
+    analyticsLabel: (r.analytics_label as string | null) ?? null,
+    results: {},
     recipients: Number(r.recipients ?? 0),
     pushed: Number(r.pushed ?? 0),
     pushFailed: Number(r.push_failed ?? 0),
@@ -310,7 +341,62 @@ export async function listNotifications(appId: string, limit = 100): Promise<Res
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) return fail(error.message);
-  return { ok: true, data: (data ?? []).map((r) => rowToNotification(r as Record<string, unknown>)) };
+  const list = (data ?? []).map((r) => rowToNotification(r as Record<string, unknown>));
+
+  // What people did after opening, for every message that has opens.
+  const opened = list.filter((n) => n.opened > 0).map((n) => n.id);
+  if (opened.length) {
+    const { data: rows, error: kErr } = await getServerSupabase().rpc("app_notification_key_events", {
+      p_ids: opened,
+      p_hours: KEY_EVENT_HOURS,
+    });
+    // Before 0098 there is nothing to count: the history still shows.
+    if (!kErr) {
+      const byId = new Map(list.map((n) => [n.id, n]));
+      for (const r of (rows ?? []) as { notification_id: string; event: string; installs: number; revenue: number | string }[]) {
+        const n = byId.get(String(r.notification_id));
+        if (!n || !(KEY_EVENTS as readonly string[]).includes(r.event)) continue;
+        n.results[r.event as KeyEvent] = { installs: Number(r.installs ?? 0), revenue: Number(r.revenue ?? 0) };
+      }
+    }
+  }
+  return { ok: true, data: list };
+}
+
+/** Stop a scheduled message before it goes out. */
+export async function cancelNotification(id: string): Promise<Result<{ cancelled: true }>> {
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  const { data, error } = await getServerSupabase()
+    .from("app_notifications")
+    .update({ status: "cancelled" })
+    .eq("id", id)
+    .eq("status", "scheduled")
+    .select("id");
+  if (error) return fail(error.message);
+  // Already claimed by the tick (sending or sent): too late to stop.
+  if (!data?.length) return { ok: false, error: "not_scheduled" };
+  return { ok: true, data: { cancelled: true } };
+}
+
+/**
+ * The once-a-minute tick (instrumentation.ts → /api/notifications/dispatch):
+ * send every scheduled message whose time has come. Each is claimed in the
+ * database first, so two ticks never send the same one twice.
+ */
+export async function dispatchDueNotifications(): Promise<{ sent: number }> {
+  if (!isSupabaseConfigured()) return { sent: 0 };
+  const sb = getServerSupabase();
+  const { data: ids, error } = await sb.rpc("app_notifications_claim_due", { p_limit: 10 });
+  if (error || !Array.isArray(ids) || !ids.length) return { sent: 0 };
+  let sent = 0;
+  for (const raw of ids as unknown[]) {
+    const id = typeof raw === "string" ? raw : String((raw as Record<string, unknown>)?.app_notifications_claim_due ?? raw);
+    const { data: row } = await sb.from("app_notifications").select("*").eq("id", id).maybeSingle();
+    if (!row) continue;
+    const res = await deliver(row as Record<string, unknown>);
+    if (res.ok) sent++;
+  }
+  return { sent };
 }
 
 export async function deleteNotification(id: string): Promise<Result<{ deleted: true }>> {
@@ -320,9 +406,17 @@ export async function deleteNotification(id: string): Promise<Result<{ deleted: 
   return { ok: true, data: { deleted: true } };
 }
 
+/** The soonest a scheduled message may be set for, and the furthest. */
+const SCHEDULE_MIN_MS = 60_000;
+const SCHEDULE_MAX_DAYS = 60;
+
 /**
- * Write a message and send it: delivered into the bell of every install it is
- * for, then popped up on each of those phones that allowed it.
+ * Write a message and send it now, or keep it for its time.
+ *
+ * Now: delivered into the bell of every install it is for, then popped up on
+ * each of those phones that allowed it. Scheduled: stored as 'scheduled' and
+ * sent by the once-a-minute tick (dispatchDueNotifications) when its time
+ * comes, to whoever the audience is at that moment.
  */
 export async function sendNotification(input: {
   /** Already resolved with appIdFor. */
@@ -333,6 +427,10 @@ export async function sendNotification(input: {
   link: NotificationLink;
   audience: Audience;
   audiencePhones: string[];
+  /** ISO time to send at; null or absent = now. */
+  scheduledAt?: string | null;
+  keyEvents?: string[];
+  analyticsLabel?: string | null;
 }): Promise<Result<AppNotification>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const title = input.title.trim().slice(0, TITLE_MAX);
@@ -342,15 +440,52 @@ export async function sendNotification(input: {
   if (input.audience === "phones" && !phones.length) return { ok: false, error: "phones_required" };
   const imageUrl = input.imageUrl && /^https?:\/\//i.test(input.imageUrl.trim()) ? input.imageUrl.trim().slice(0, 1000) : null;
   const link = cleanLink(input.link);
-  const sb = getServerSupabase();
+  const keyEvents = cleanKeyEvents(input.keyEvents ?? ["add_to_cart", "order"]);
+  const rawLabel = (input.analyticsLabel ?? "").trim();
+  const analyticsLabel = cleanLabel(rawLabel);
+  if (rawLabel && !analyticsLabel) return { ok: false, error: "bad_label" };
 
+  let scheduledAt: string | null = null;
+  if (input.scheduledAt) {
+    const t = Date.parse(input.scheduledAt);
+    if (!Number.isFinite(t)) return { ok: false, error: "bad_time" };
+    if (t < Date.now() + SCHEDULE_MIN_MS) return { ok: false, error: "time_past" };
+    if (t > Date.now() + SCHEDULE_MAX_DAYS * 86400_000) return { ok: false, error: "time_too_far" };
+    scheduledAt = new Date(t).toISOString();
+  }
+
+  const sb = getServerSupabase();
   const { data: created, error } = await sb
     .from("app_notifications")
-    .insert({ app_id: input.appId, title, body, image_url: imageUrl, link, audience: input.audience, audience_phones: phones, status: "sending" })
+    .insert({
+      app_id: input.appId,
+      title,
+      body,
+      image_url: imageUrl,
+      link,
+      audience: input.audience,
+      audience_phones: phones,
+      key_events: keyEvents,
+      analytics_label: analyticsLabel,
+      scheduled_at: scheduledAt,
+      status: scheduledAt ? "scheduled" : "sending",
+    })
     .select("*")
     .single();
   if (error || !created) return fail(error?.message ?? "insert_failed");
-  const id = String(created.id);
+  if (scheduledAt) return { ok: true, data: rowToNotification(created as Record<string, unknown>) };
+  return deliver(created as Record<string, unknown>);
+}
+
+/**
+ * Send one stored message (status 'sending'): into the bell of each install
+ * it is for, then as a pop-up. Used for "now" and for the scheduled tick, so
+ * both go out exactly the same way.
+ */
+async function deliver(created: Record<string, unknown>): Promise<Result<AppNotification>> {
+  const sb = getServerSupabase();
+  const n = rowToNotification(created);
+  const id = n.id;
 
   const finish = async (patch: Record<string, unknown>) => {
     const { data } = await sb.from("app_notifications").update(patch).eq("id", id).select("*").single();
@@ -358,7 +493,7 @@ export async function sendNotification(input: {
   };
 
   try {
-    const devices = await devicesFor(input.appId, input.audience, phones);
+    const devices = await devicesFor(String(created.app_id ?? "default"), n.audience, n.audiencePhones);
 
     // The bell first: delivered is delivered, whatever the pop-ups do.
     for (let i = 0; i < devices.length; i += 500) {
@@ -368,7 +503,14 @@ export async function sendNotification(input: {
     }
 
     const tokens = devices.filter((d) => d.push_enabled && d.push_token).map((d) => d.push_token!);
-    const pushed = await pushToPhones(tokens, { id, title, body, imageUrl, link });
+    const pushed = await pushToPhones(tokens, {
+      id,
+      title: n.title,
+      body: n.body,
+      imageUrl: n.imageUrl,
+      link: n.link,
+      analyticsLabel: n.analyticsLabel,
+    });
 
     return {
       ok: true,
@@ -404,14 +546,20 @@ type Sent = { ok: number; failed: number; dead: string[]; error: string | null }
  */
 async function pushToPhones(
   tokens: string[],
-  n: { id: string; title: string; body: string; imageUrl: string | null; link: NotificationLink },
+  n: { id: string; title: string; body: string; imageUrl: string | null; link: NotificationLink; analyticsLabel?: string | null },
 ): Promise<{ ok: number; failed: number; error: string | null }> {
   const expo = tokens.filter((t) => EXPO_TOKEN.test(t));
   const firebase = tokens.filter((t) => !EXPO_TOKEN.test(t));
   const [a, b] = await Promise.all([
     viaExpo(expo, n),
     // Firebase data values are strings only: the link travels as JSON.
-    sendFcm(firebase, { title: n.title, body: n.body, imageUrl: n.imageUrl, data: { notificationId: n.id, link: JSON.stringify(n.link) } }),
+    sendFcm(firebase, {
+      title: n.title,
+      body: n.body,
+      imageUrl: n.imageUrl,
+      data: { notificationId: n.id, link: JSON.stringify(n.link) },
+      analyticsLabel: n.analyticsLabel ?? null,
+    }),
   ]);
 
   const dead = [...a.dead, ...b.dead];

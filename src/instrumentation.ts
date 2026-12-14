@@ -8,6 +8,9 @@
  * recipients (lib/email-campaigns). Nothing happens while there is nothing to
  * send.
  *
+ * Once a minute it also asks /api/app-notifications/dispatch to send the
+ * scheduled app notifications that are due (lib/app-notifications).
+ *
  * Every five minutes it also asks /api/translations/dispatch to run the
  * automatic translation sweep (lib/translation-sweep), which does nothing
  * until it is switched on in Products → Translations.
@@ -40,6 +43,11 @@ export async function register() {
     const key = makeKey();
     process.env.EMAIL_DISPATCH_KEY = key;
     every("/api/email/dispatch", key, 30_000, 60_000);
+  }
+  if (process.env.NOTIFICATION_DISPATCHER !== "off") {
+    const key = makeKey();
+    process.env.NOTIFICATION_DISPATCH_KEY = key;
+    every("/api/app-notifications/dispatch", key, 45_000, 60_000);
   }
   if (process.env.TRANSLATION_SWEEP !== "off") {
     const key = makeKey();
