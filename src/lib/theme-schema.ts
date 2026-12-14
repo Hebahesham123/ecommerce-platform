@@ -228,6 +228,26 @@ export const OBJECT_SETTING_TYPES = new Set([
   "product_list",
 ]);
 
+/**
+ * Read a theme's JSON list without trusting it to be a list.
+ *
+ * Every array here comes out of a file the merchant uploaded, and the shapes
+ * in the wild are not uniform: `blocks` is an array in a section's schema but
+ * an object keyed by id in a JSON template, and themes exported from Shopify
+ * carry hand-edited files besides. `for (const x of obj)` on an object throws,
+ * and because these run outside the per-section try/catch, one such file took
+ * the WHOLE page down with "object is not iterable" rather than losing one
+ * section.
+ *
+ * An object becomes its values, which is what an id-keyed map of blocks or an
+ * accidentally-objectified `order` means. Anything else becomes empty.
+ */
+export function asList<T = any>(v: unknown): T[] {
+  if (Array.isArray(v)) return v as T[];
+  if (v && typeof v === "object") return Object.values(v as Record<string, T>);
+  return [];
+}
+
 /** Parse the `{% schema %}` block out of a section's Liquid source. */
 export function parseSectionSchema(src: string): ParsedSchema {
   const empty: ParsedSchema = {
@@ -253,7 +273,7 @@ export function parseSectionSchema(src: string): ParsedSchema {
     presetBlocks: [],
   };
 
-  for (const s of schema.settings ?? []) {
+  for (const s of asList(schema.settings)) {
     if (!s?.id) continue;
     out.allDefaults[s.id] = s.default ?? "";
     out.types[s.id] = String(s.type ?? "");
@@ -261,12 +281,12 @@ export function parseSectionSchema(src: string): ParsedSchema {
     if (def) out.settings.push(def);
   }
 
-  for (const b of schema.blocks ?? []) {
+  for (const b of asList(schema.blocks)) {
     if (!b?.type) continue;
     const defaults: Record<string, unknown> = {};
     const types: Record<string, string> = {};
     const settings: SettingDef[] = [];
-    for (const s of b.settings ?? []) {
+    for (const s of asList(b.settings)) {
       if (!s?.id) continue;
       defaults[s.id] = s.default ?? "";
       types[s.id] = String(s.type ?? "");
@@ -276,8 +296,8 @@ export function parseSectionSchema(src: string): ParsedSchema {
     out.blockTypes[b.type] = { name: String(b.name ?? b.type), settings, defaults, types };
   }
 
-  const preset = Array.isArray(schema.presets) ? schema.presets[0] : null;
-  for (const b of preset?.blocks ?? []) {
+  const preset = asList<any>(schema.presets)[0] ?? null;
+  for (const b of asList<any>(preset?.blocks)) {
     if (!b?.type) continue;
     out.presetBlocks.push({
       type: b.type,
@@ -301,7 +321,7 @@ export type SectionInstance = {
 function instancesFromJson(scope: string, json: any): SectionInstance[] {
   if (!json?.order) return [];
   const out: SectionInstance[] = [];
-  for (const id of json.order) {
+  for (const id of asList(json.order)) {
     const inst = json.sections?.[id];
     if (!inst?.type) continue;
     const blocks: SectionInstance["blocks"] = {};
@@ -365,8 +385,8 @@ function globalDefs(files: FileMap): { settings: SettingDef[]; defaults: Record<
   const settings: SettingDef[] = [];
   const defaults: Record<string, unknown> = {};
   if (Array.isArray(schema))
-    for (const panel of schema)
-      for (const s of panel?.settings ?? []) {
+    for (const panel of asList<any>(schema))
+      for (const s of asList<any>(panel?.settings)) {
         if (!s?.id) continue;
         defaults[s.id] = s.default ?? "";
         const def = toSettingDef(s);
@@ -380,8 +400,8 @@ export function globalSettingTypes(files: FileMap): Record<string, string> {
   const schema = tryJSON<any[]>(files["config/settings_schema.json"]);
   const types: Record<string, string> = {};
   if (Array.isArray(schema))
-    for (const panel of schema)
-      for (const s of panel?.settings ?? []) if (s?.id) types[s.id] = String(s.type ?? "");
+    for (const panel of asList<any>(schema))
+      for (const s of asList<any>(panel?.settings)) if (s?.id) types[s.id] = String(s.type ?? "");
   return types;
 }
 

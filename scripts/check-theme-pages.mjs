@@ -14,14 +14,9 @@
 // a client bundle.
 import fs from "fs";
 import path from "path";
-import Module from "module";
-import { fileURLToPath, pathToFileURL } from "url";
-import { createRequire } from "module";
+import { loadRenderer, REPO } from "./lib/real-renderer.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const THEME = path.join(ROOT, "themes", "montre");
-const require_ = createRequire(path.join(ROOT, "package.json"));
-const ts = require_("typescript");
+const THEME = path.join(REPO, "themes", "montre");
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => {
@@ -29,41 +24,9 @@ const ok = (name, cond, extra = "") => {
   else { fail++; console.log("  FAIL " + name + (extra ? "\n         " + extra : "")); }
 };
 
-// ---- Load the real module graph --------------------------------------------
-const realResolve = Module._resolveFilename;
-Module._resolveFilename = function (request, ...rest) {
-  if (request === "server-only") return "server-only";
-  if (request.startsWith("@/")) {
-    const base = path.join(ROOT, "src", request.slice(2));
-    for (const c of [base, base + ".ts", base + ".tsx", path.join(base, "index.ts")]) {
-      if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
-    }
-  }
-  return realResolve.call(this, request, ...rest);
-};
-const realLoad = Module._load;
-Module._load = function (request, ...rest) {
-  if (request === "server-only") return {};
-  return realLoad.call(this, request, ...rest);
-};
-for (const ext of [".ts", ".tsx"]) {
-  Module._extensions[ext] = (mod, filename) => {
-    const src = fs.readFileSync(filename, "utf8");
-    const out = ts.transpileModule(src, {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2022,
-        esModuleInterop: true,
-      },
-      fileName: filename,
-    }).outputText;
-    mod._compile(out, filename);
-  };
-}
-
 let renderThemePage;
 try {
-  ({ renderThemePage } = require_(path.join(ROOT, "src/lib/liquid-render.ts")));
+  ({ renderThemePage } = loadRenderer());
   ok("the real renderer loads (no database, no Next.js)", typeof renderThemePage === "function");
 } catch (e) {
   ok("the real renderer loads (no database, no Next.js)", false, e.message);
