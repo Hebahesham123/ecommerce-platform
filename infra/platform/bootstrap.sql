@@ -12,6 +12,17 @@ create role service_role nologin noinherit bypassrls;
 create role authenticator login noinherit password :'authenticator_password';
 grant anon, authenticated, service_role to authenticator;
 
+-- What BeautyBar's database has (it came from Supabase), so the migrations give the
+-- same rights here: the public schema is for the API roles only, and everything the
+-- migrations create belongs to the server's own key (service_role) unless a
+-- migration grants more. Without this the website could reach almost no table.
+revoke all on schema public from public;
+grant usage on schema public to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant all on tables to service_role;
+alter default privileges for role postgres in schema public grant select, update, usage on sequences to service_role;
+alter default privileges for role postgres in schema public revoke execute on functions from public;
+alter default privileges for role postgres in schema public grant execute on functions to service_role;
+
 create schema if not exists extensions;
 grant usage on schema extensions to anon, authenticated, service_role;
 create extension if not exists pgcrypto with schema extensions;

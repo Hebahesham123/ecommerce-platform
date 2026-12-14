@@ -9,18 +9,18 @@
 #   platform.sh stop <slug>          close the store (its address shows "closed")
 #   platform.sh start <slug>         open it again
 #   platform.sh password <slug>      new dashboard password for the owner
-#   platform.sh backup <slug>|--all  database copy in /opt/platform/backups/<slug>
+#   platform.sh backup <slug>|--all  database copy in /home/deploy/platform/backups/<slug>
 #   platform.sh migrate <slug>|--all apply new migrations from the code
 #   platform.sh roll <image-tag>     move every open store to a new build (deploy-web.sh)
 #   platform.sh delete <slug> --yes  final backup, then remove the store for good
 #   platform.sh setup                one-time: connect the front door (idempotent)
 #
 # BeautyBar itself is not a platform store: it stays in /opt/store as before.
-# Store files: /opt/platform/stores/<slug>/ (secrets, mode 700). Log: /opt/platform/platform.log
+# Store files: /home/deploy/platform/stores/<slug>/ (secrets, mode 700). Log: /home/deploy/platform/platform.log
 set -euo pipefail
 umask 077
 
-PLAT=/opt/platform
+PLAT=/home/deploy/platform
 STORES=$PLAT/stores
 EDGE=$PLAT/edge
 BACKUPS=$PLAT/backups
@@ -58,7 +58,8 @@ bcrypt_b64() { docker run --rm caddy:2.8.4 caddy hash-password --plaintext "$1" 
 valid_slug() { [[ $1 =~ ^[a-z][a-z0-9-]{1,30}$ ]]; }
 need_store() { valid_slug "$1" && [ -f "$STORES/$1/.env" ] || die "no store called '$1' (platform.sh list)"; }
 conf() { grep -m1 "^$2=" "$STORES/$1/store.conf" 2>/dev/null | cut -d= -f2-; }
-current_image() { echo "store-web:$(cat "$FRONT/.web-current")"; }
+# PLATFORM_IMAGE picks a build by hand (testing a branch); normally BeautyBar's live one.
+current_image() { echo "${PLATFORM_IMAGE:-store-web:$(cat "$FRONT/.web-current")}"; }
 front_reload() {
   ( cd "$FRONT" && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null ) >/dev/null 2>&1
 }
@@ -114,7 +115,7 @@ cmd_setup() {
   if [ ! -f "$FRONT/docker-compose.override.yml" ]; then
     cat >"$FRONT/docker-compose.override.yml" <<EOF
 # The platform (infra/platform/platform.sh): BeautyBar's Caddy is also the front door
-# for every platform store. It reads their addresses from /opt/platform/edge and
+# for every platform store. It reads their addresses from /home/deploy/platform/edge and
 # reaches their gateways on the "$EDGE_NET" network.
 services:
   caddy:
@@ -237,6 +238,7 @@ EOF
   sleep 2
   psql_store "$slug" -v authenticator_password="$auth_pw" <"$HERE/bootstrap.sql" >/dev/null
   migrate_store "$slug" quiet || die "store '$slug' was made but a migration failed: see $LOG. Fix, then: platform.sh migrate $slug"
+  psql_store "$slug" -v store_name="$name" <"$HERE/fresh-store.sql" >/dev/null
 
   dc "$slug" up -d >/dev/null 2>&1
   # The file store's bucket (its S3 API refuses uploads to a bucket that does not exist).

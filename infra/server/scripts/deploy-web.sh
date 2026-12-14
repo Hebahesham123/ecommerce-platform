@@ -72,7 +72,7 @@ echo "$NEW" > "$STATE"
 say "LIVE: $NEW"
 
 # Platform stores (infra/platform) move to the same build, each after its migrations.
-if [ -d /opt/platform/stores ] && [ -f "$SRC/infra/platform/platform.sh" ]; then
+if [ -d /home/deploy/platform/stores ] && [ -f "$SRC/infra/platform/platform.sh" ]; then
   bash "$SRC/infra/platform/platform.sh" roll "$NEW" >>"$LOG" 2>&1 || say "platform roll had problems (see above)"
 fi
 

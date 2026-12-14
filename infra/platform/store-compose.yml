@@ -2,7 +2,7 @@
 # page cache and gateway. Nothing here is shared with any other store.
 #
 # Made and run by platform.sh, never by hand:
-#   /opt/platform/stores/<slug>/   .env (this file's variables), web.env, Caddyfile, s3.json
+#   /home/deploy/platform/stores/<slug>/   .env (this file's variables), web.env, Caddyfile, s3.json
 #   docker compose -p store-<slug> -f store-compose.yml --env-file stores/<slug>/.env ...
 #
 # Networks: everything sits on the store's own private network. Only the gateway

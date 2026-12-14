@@ -22,11 +22,11 @@ P=/opt/store/web-src/infra/platform/platform.sh
 bash $P create acme shop.acme.com "Acme Store" acme   # slug, address, name, owner login
 bash $P list
 bash $P info acme
-bash $P password acme       # new owner password (read it with: cat /opt/platform/stores/acme/OWNER-PASSWORD)
+bash $P password acme       # new owner password (read it with: cat /home/deploy/platform/stores/acme/OWNER-PASSWORD)
 bash $P stop acme           # the address shows "This store is closed"; data is kept
 bash $P start acme
 bash $P backup --all        # also nightly from cron
-bash $P delete acme --yes   # final backup first; settings kept in /opt/platform/deleted
+bash $P delete acme --yes   # final backup first; settings kept in /home/deploy/platform/deleted
 ```
 
 Before `create`, the store's address must point at the server (an `A` record to
@@ -51,7 +51,7 @@ store with no domain, `<name>.72-60-135-114.sslip.io` already points here.
 `platform.sh roll <build>`: each open store is backed up, gets any new
 migrations, then the new build. A store whose migration fails keeps its old
 build; one whose new build does not start goes back to the old one. Both are
-written to `/opt/platform/platform.log` and `deploy-web.log`.
+written to `/home/deploy/platform/platform.log` and `deploy-web.log`.
 
 So a migration must work on an **empty** store as well as on BeautyBar's data.
 
