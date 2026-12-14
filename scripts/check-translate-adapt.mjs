@@ -667,6 +667,29 @@ console.log("\n15. Phase 2 wiring and screens\n");
   ok("sidebar/breadcrumb: Languages has an Arabic label", /nav_languages: \{ ar: "اللغات"/.test(read("src/lib/i18n.tsx")) && /nav_languages/.test(read("src/components/sidebar.tsx")));
 }
 
+console.log("\n16. Page titles: current_tags and the store name\n");
+{
+  // Dawn's own <title> lines.
+  const title = "<title>{{ page_title }}{%- if current_tags %} &ndash; tagged \"{{ current_tags | join: ', ' }}\"{% endif -%}{%- if current_page != 1 %} &ndash; Page {{ current_page }}{% endif -%}{%- unless page_title contains shop.name %} &ndash; {{ shop.name }}{% endunless -%}</title>";
+  const files = { "layout/theme.liquid": `<html><head>${title}</head><body>[CT:{% if current_tags %}yes{% else %}no{% endif %}|{{ current_tags | size }}]{{ content_for_layout }}</body></html>`, "templates/index.liquid": "", "templates/collection.liquid": "" };
+  const cat = emptyCatalog();
+  cat.shop.name = "Beauty Bar";
+  const r = (route) => L.renderThemePage({ files, assetBase: "/a/", mount: "/shop", catalog: cat, route, language: "en", locale: "en", languages: enLangs });
+  const t = (html) => (html.match(/<title>([^<]*)<\/title>/) ?? [])[1];
+  const home = await r({ type: "index", path: "/", page: 1 });
+  eq("home title: the store name, no 'tagged'", t(home), "Beauty Bar");
+  eq("current_tags is nil (falsy, size 0), as on Shopify without a tag filter", (home.match(/\[CT:([^\]]*)\]/) ?? [])[1], "no|0");
+  eq("page 2 keeps «– Page 2»", t(await r({ type: "index", path: "/", page: 2 })), "Beauty Bar &ndash; Page 2");
+  const coll = { title: "BAGS", handle: "bags", products: [], products_count: 0, all_products_count: 0 };
+  eq("collection title", t(await r({ type: "collection", path: "/collections/bags", collection: coll, page: 1 })), "BAGS — Beauty Bar");
+  const unnamed = emptyCatalog();
+  eq("no name set: «Store» (the fallback)", t(await L.renderThemePage({ files, assetBase: "/a/", mount: "/shop", catalog: { ...unnamed, shop: { ...unnamed.shop, name: "" } }, route: { type: "index", path: "/", page: 1 }, language: "en", locale: "en", languages: enLangs })), "Store");
+  const sd = read("src/lib/storefront-data.ts");
+  ok("the store name is read from Settings → General (general.store_name)", /const general = \(all\.general/.test(sd) && /name: str\(s\.store_name\)/.test(sd));
+  ok("the catalog cache is shared across bundles (globalThis)", /__storefrontCatalogCache/.test(sd));
+  ok("saving Settings → General clears it, so the new name shows at once", /if \(section === "general"\) invalidateCatalog\(\);/.test(read("src/app/(admin)/settings/actions.ts")));
+}
+
 fs.rmSync(stubDir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

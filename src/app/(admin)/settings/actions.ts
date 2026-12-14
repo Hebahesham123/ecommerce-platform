@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { forgetPaymentMethods } from "@/lib/payments-server";
+import { invalidateCatalog } from "@/lib/storefront-data";
 import { requireAdmin } from "@/lib/admin-guard";
 
 export type SettingsResult<T = void> =
@@ -54,6 +55,9 @@ export async function updateSection(
     // Both checkouts read the payment methods through a short cache; a save
     // that took a minute to show up would read as a save that did not work.
     if (section === "payments") forgetPaymentMethods();
+    // The store name, description, currency and address reach the storefront
+    // through the cached catalog (shop.name, page titles): show them now.
+    if (section === "general") invalidateCatalog();
     return { ok: true, data: undefined };
   } catch (e) {
     return { ok: false, error: (e as Error).message };

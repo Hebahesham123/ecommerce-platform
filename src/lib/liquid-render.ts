@@ -1027,7 +1027,10 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       available_countries: [],
       market: { handle: "main", id: "main" },
     },
-    current_tags: [],
+    // nil, as on Shopify when no tag filter is applied. An empty array is
+    // truthy (in Liquid and in JS), so `{% if current_tags %} – tagged "…"`
+    // put 'tagged ""' in every page title.
+    current_tags: null,
     current_page: route.page,
     page_title: pageTitleFor(),
     page_description:
