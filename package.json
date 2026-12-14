@@ -45,6 +45,7 @@
     "check:app-themes": "node scripts/check-app-themes.mjs",
     "check:theme": "node scripts/check-theme.mjs",
     "check:theme-renders": "node scripts/check-theme-renders.mjs",
+    "check:theme-pages": "node scripts/check-theme-pages.mjs",
     "theme:zip": "node scripts/build-theme-zip.mjs"
   },
   "dependencies": {
