@@ -57,8 +57,23 @@ export function loadRenderer() {
     };
   }
 
+  hooked = require_;
   cached = require_(path.join(REPO, "src/lib/liquid-render.ts"));
   return cached;
+}
+
+let hooked = null;
+
+/**
+ * Load any other src/lib module through the same hook.
+ *
+ * The customizer does not render -- it calls buildThemeMap in theme-schema.ts
+ * over the same files. Testing one says nothing about the other, so the suite
+ * needs both, and both must come from the same transpile so neither can drift.
+ */
+export function loadLib(rel) {
+  if (!hooked) loadRenderer();
+  return hooked(path.join(REPO, "src/lib", rel));
 }
 
 /** Read a theme folder into the FileMap shape theme-render-service builds. */
