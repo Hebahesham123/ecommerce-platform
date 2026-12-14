@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import {
   appIdFor,
   audienceSize,
+  cancelNotification,
   deleteNotification,
   listNotifications,
   sendNotification,
@@ -67,6 +68,10 @@ export async function sendNotificationAction(input: {
   link: NotificationLink;
   audience: string;
   phones: string;
+  /** ISO time to send at; empty = now. */
+  scheduledAt?: string;
+  keyEvents?: string[];
+  analyticsLabel?: string;
 }): Promise<Result<AppNotification>> {
   await requireAdmin();
   // Only to an app that exists. An id from a tab left open on an app deleted
@@ -82,7 +87,17 @@ export async function sendNotificationAction(input: {
     link: input.link,
     audience: audienceOf(input.audience),
     audiencePhones: phonesOf(input.phones),
+    scheduledAt: input.scheduledAt || null,
+    keyEvents: Array.isArray(input.keyEvents) ? input.keyEvents.map(String) : undefined,
+    analyticsLabel: input.analyticsLabel || null,
   });
+  revalidatePath("/app/notifications");
+  return res;
+}
+
+export async function cancelNotificationAction(id: string): Promise<Result<{ cancelled: true }>> {
+  await requireAdmin();
+  const res = await cancelNotification(id);
   revalidatePath("/app/notifications");
   return res;
 }

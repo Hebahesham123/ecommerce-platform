@@ -12,6 +12,7 @@ import type { AppNotification } from "@/lib/app-notifications";
 import {
   appsAction,
   audienceSizeAction,
+  cancelNotificationAction,
   collectionsAction,
   deleteNotificationAction,
   listNotificationsAction,
@@ -42,6 +43,23 @@ const AUDIENCES: { key: string; en: string; ar: string; hint: { en: string; ar: 
   { key: "cart", en: "Left items in the cart", ar: "تركوا منتجات في السلة", hint: { en: "Something in the cart in the last 14 days, and no order since.", ar: "منتجات في السلة خلال آخر ١٤ يوماً دون طلب بعدها." } },
   { key: "phones", en: "Specific phone numbers", ar: "أرقام محددة", hint: { en: "Only these customers, on phones where they signed in.", ar: "هؤلاء العملاء فقط، على الأجهزة التي سجلوا فيها." } },
 ];
+
+/** What a message can be judged by: events the shop already tracks, counted for
+ * installs that opened it, in the 24 hours after. Keys = KEY_EVENTS in lib/app-notifications. */
+const KEY_EVENT_OPTIONS: { key: string; en: string; ar: string }[] = [
+  { key: "product_view", en: "Viewed a product", ar: "شاهدت منتجاً" },
+  { key: "add_to_cart", en: "Added to cart", ar: "أضافت للسلة" },
+  { key: "checkout_start", en: "Started checkout", ar: "بدأت الدفع" },
+  { key: "order", en: "Purchased", ar: "اشترت" },
+  { key: "search", en: "Searched", ar: "بحثت" },
+];
+const DEFAULT_KEY_EVENTS = ["add_to_cart", "order"];
+
+/** "2026-12-14T18:30" for a datetime-local input, in the browser's own time. */
+function localInput(d: Date) {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 
 function when(iso: string | null, ar: boolean) {
   if (!iso) return "—";
@@ -101,6 +119,11 @@ export default function AppNotificationsPage() {
   const [link, setLink] = useState<LinkValue>({});
   const [audience, setAudience] = useState("all");
   const [phones, setPhones] = useState("");
+  // When: now, or at a time (sent by the server's once-a-minute tick).
+  const [later, setLater] = useState(false);
+  const [sendAt, setSendAt] = useState("");
+  const [keyEvents, setKeyEvents] = useState<string[]>(DEFAULT_KEY_EVENTS);
+  const [label, setLabel] = useState("");
   const [size, setSize] = useState<{ installs: number; popups: number } | null>(null);
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -164,6 +187,10 @@ export default function AppNotificationsPage() {
     setLink({});
     setAudience("all");
     setPhones("");
+    setLater(false);
+    setSendAt("");
+    setKeyEvents(DEFAULT_KEY_EVENTS);
+    setLabel("");
     setConfirm(false);
   }
 
@@ -171,7 +198,19 @@ export default function AppNotificationsPage() {
     if (!appId) return;
     setSending(true);
     setNotice(null);
-    const res = await sendNotificationAction({ appId, title, body, imageUrl: image, link, audience, phones });
+    const res = await sendNotificationAction({
+      appId,
+      title,
+      body,
+      imageUrl: image,
+      link,
+      audience,
+      phones,
+      // The input is the browser's local time; the server stores the moment.
+      scheduledAt: later && sendAt ? new Date(sendAt).toISOString() : "",
+      keyEvents,
+      analyticsLabel: label,
+    });
     setSending(false);
     setConfirm(false);
     if (!res.ok) {
@@ -180,6 +219,17 @@ export default function AppNotificationsPage() {
     }
     setError(null);
     const n = res.data;
+    if (n.status === "scheduled") {
+      setNotice(
+        ar
+          ? `تمت الجدولة: يُرسل ${when(n.scheduledAt, ar)} إلى من ينطبق عليهم الاختيار وقتها.`
+          : `Scheduled: goes out ${when(n.scheduledAt, ar)} to whoever matches the audience then.`,
+      );
+      reset();
+      setOpen(false);
+      load();
+      return;
+    }
     setNotice(
       ar
         ? `أُرسل: وصل إلى ${num(n.recipients, lang)} جهاز، وظهر كتنبيه على ${num(n.pushed, lang)} هاتف.`
@@ -187,6 +237,13 @@ export default function AppNotificationsPage() {
     );
     reset();
     setOpen(false);
+    load();
+  }
+
+  async function cancelScheduled(n: AppNotification) {
+    if (!window.confirm(ar ? "إلغاء هذا الإشعار المجدول؟ لن يُرسل." : "Cancel this scheduled notification? It won't be sent.")) return;
+    const res = await cancelNotificationAction(n.id);
+    if (!res.ok) setError(res.error);
     load();
   }
 
@@ -201,6 +258,26 @@ export default function AppNotificationsPage() {
       ? ar
         ? "شغّلي ملفات قاعدة البيانات 0056_app_notifications.sql و0097_app_notifications_per_app.sql ثم حدّثي الصفحة."
         : "Run the database files 0056_app_notifications.sql and 0097_app_notifications_per_app.sql, then refresh this page."
+      : e === "time_past"
+        ? ar
+          ? "اختاري وقتاً بعد دقيقة على الأقل من الآن."
+          : "Choose a time at least a minute from now."
+      : e === "time_too_far"
+        ? ar
+          ? "يمكن الجدولة حتى ٦٠ يوماً فقط."
+          : "You can schedule up to 60 days ahead."
+      : e === "bad_time"
+        ? ar
+          ? "وقت الإرسال غير صحيح."
+          : "That send time isn't valid."
+      : e === "bad_label"
+        ? ar
+          ? "تسمية التحليلات: حروف إنجليزية وأرقام و . _ - فقط، حتى ٥٠ حرفاً."
+          : "Analytics label: English letters, digits and . _ - only, up to 50."
+      : e === "not_scheduled"
+        ? ar
+          ? "فات الأوان: هذا الإشعار أُرسل أو أُلغي بالفعل."
+          : "Too late: this notification has already gone out or been cancelled."
       : e === "app_not_found"
         ? ar
           ? "هذا التطبيق لم يعد موجوداً. حدّثي الصفحة واختاري التطبيق من جديد."
@@ -215,7 +292,8 @@ export default function AppNotificationsPage() {
             : "Add at least one phone number."
           : e;
 
-  const canSend = title.trim().length > 0 && (audience !== "phones" || phones.trim().length > 0) && !sending;
+  const laterOk = !later || (sendAt !== "" && new Date(sendAt).getTime() > Date.now() + 60_000);
+  const canSend = title.trim().length > 0 && (audience !== "phones" || phones.trim().length > 0) && laterOk && !sending;
   const hint = AUDIENCES.find((a) => a.key === audience)?.hint;
 
   return (
@@ -394,15 +472,121 @@ export default function AppNotificationsPage() {
                 </div>
               </div>
 
+              <div>
+                <span className="text-xs font-semibold uppercase tracking-wide text-ink-soft">{ar ? "متى" : "When"}</span>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  {[
+                    { k: false, en: "Send now", ar: "الآن" },
+                    { k: true, en: "Schedule", ar: "جدولة" },
+                  ].map((o) => (
+                    <button
+                      key={String(o.k)}
+                      onClick={() => {
+                        setLater(o.k);
+                        setConfirm(false);
+                        if (o.k && !sendAt) setSendAt(localInput(new Date(Date.now() + 60 * 60_000)));
+                      }}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                        later === o.k ? "border-brand-600 bg-brand-50 text-brand-700" : "border-line text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      {ar ? o.ar : o.en}
+                    </button>
+                  ))}
+                  {later && (
+                    <input
+                      type="datetime-local"
+                      className={`${input} w-auto`}
+                      value={sendAt}
+                      min={localInput(new Date(Date.now() + 2 * 60_000))}
+                      onChange={(e) => {
+                        setSendAt(e.target.value);
+                        setConfirm(false);
+                      }}
+                    />
+                  )}
+                </div>
+                {later && (
+                  <span className="mt-1.5 block text-xs text-ink-soft">
+                    {laterOk
+                      ? ar
+                        ? "يُرسل في هذا الوقت (بتوقيت جهازك) إلى من ينطبق عليهم الاختيار وقتها. يمكنك إلغاؤه قبل ذلك."
+                        : "Goes out at this time (your device's time) to whoever matches the audience then. You can cancel it before."
+                      : ar
+                        ? "اختاري وقتاً بعد دقيقتين على الأقل من الآن."
+                        : "Choose a time at least two minutes from now."}
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <span className="text-xs font-semibold uppercase tracking-wide text-ink-soft">
+                  {ar ? "الأحداث المهمة (اختياري)" : "Key events (optional)"}
+                </span>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {KEY_EVENT_OPTIONS.map((o) => {
+                    const on = keyEvents.includes(o.key);
+                    return (
+                      <button
+                        key={o.key}
+                        onClick={() => setKeyEvents((k) => (on ? k.filter((x) => x !== o.key) : [...k, o.key]))}
+                        className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                          on ? "border-brand-600 bg-brand-50 text-brand-700" : "border-line text-ink-muted hover:text-ink"
+                        }`}
+                      >
+                        {on ? "✓ " : ""}
+                        {ar ? o.ar : o.en}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="mt-1.5 block text-xs text-ink-soft">
+                  {ar
+                    ? "تُحسب لمن فتح الإشعار، خلال ٢٤ ساعة بعد فتحه. تظهر النتائج في السجل بالأسفل."
+                    : "Counted for people who open the notification, in the 24 hours after opening it. Results show in the history below."}
+                </span>
+              </div>
+
+              <label className="block">
+                <span className="text-xs font-semibold uppercase tracking-wide text-ink-soft">
+                  {ar ? "تسمية التحليلات (اختياري)" : "Analytics label (optional)"}
+                </span>
+                <input
+                  className={`${input} mt-1.5`}
+                  maxLength={50}
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder={ar ? "مثلاً: ramadan_sale" : "e.g. ramadan_sale"}
+                  dir="ltr"
+                />
+                <span className="mt-1 block text-xs text-ink-soft">
+                  {ar ? "تجمع هذا الإرسال في تقارير Firebase." : "Groups this send in Firebase's own reports."}
+                </span>
+              </label>
+
               {confirm ? (
                 <div className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
                   <span className="flex-1">
-                    {ar
-                      ? `سيُرسل الآن إلى ${num(size?.installs ?? 0, lang)} جهاز ولا يمكن التراجع. متأكدة؟`
-                      : `This goes out now to ${num(size?.installs ?? 0, lang)} installs and can't be unsent. Send it?`}
+                    {later
+                      ? ar
+                        ? `سيُرسل ${when(sendAt ? new Date(sendAt).toISOString() : null, ar)}. جدولة؟`
+                        : `This goes out ${when(sendAt ? new Date(sendAt).toISOString() : null, ar)}. Schedule it?`
+                      : ar
+                        ? `سيُرسل الآن إلى ${num(size?.installs ?? 0, lang)} جهاز ولا يمكن التراجع. متأكدة؟`
+                        : `This goes out now to ${num(size?.installs ?? 0, lang)} installs and can't be unsent. Send it?`}
                   </span>
                   <button className="btn-primary h-9 px-4" disabled={sending} onClick={send}>
-                    {sending ? (ar ? "جارٍ الإرسال…" : "Sending…") : ar ? "نعم، أرسلي" : "Yes, send"}
+                    {sending
+                      ? ar
+                        ? "جارٍ الحفظ…"
+                        : "Saving…"
+                      : later
+                        ? ar
+                          ? "نعم، جدولي"
+                          : "Yes, schedule"
+                        : ar
+                          ? "نعم، أرسلي"
+                          : "Yes, send"}
                   </button>
                   {!sending && (
                     <button className="btn-ghost h-9 px-3" onClick={() => setConfirm(false)}>
@@ -411,8 +595,13 @@ export default function AppNotificationsPage() {
                   )}
                 </div>
               ) : (
-                <button className="btn-primary h-10 gap-2 px-5" disabled={!canSend || !size?.installs} onClick={() => setConfirm(true)}>
-                  <IcSend className="h-4 w-4" /> {ar ? "إرسال" : "Send"}
+                <button
+                  className="btn-primary h-10 gap-2 px-5"
+                  // A scheduled message is for whoever matches then, so it may be set while nobody does yet.
+                  disabled={!canSend || (!later && !size?.installs)}
+                  onClick={() => setConfirm(true)}
+                >
+                  <IcSend className="h-4 w-4" /> {later ? (ar ? "جدولة" : "Schedule") : ar ? "إرسال" : "Send"}
                 </button>
               )}
             </div>
@@ -433,7 +622,7 @@ export default function AppNotificationsPage() {
         </Card>
       ) : (
         <Card className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm">
+          <table className="w-full min-w-[900px] text-sm">
             <thead>
               <tr className="border-b border-line text-start text-xs uppercase tracking-wide text-ink-soft">
                 <th className="px-4 py-3 text-start font-semibold">{ar ? "الإشعار" : "Notification"}</th>
@@ -441,6 +630,7 @@ export default function AppNotificationsPage() {
                 <th className="px-4 py-3 text-end font-semibold">{ar ? "وصل" : "Delivered"}</th>
                 <th className="px-4 py-3 text-end font-semibold">{ar ? "تنبيه" : "Popped up"}</th>
                 <th className="px-4 py-3 text-end font-semibold">{ar ? "فُتح" : "Opened"}</th>
+                <th className="px-4 py-3 text-start font-semibold">{ar ? "الأحداث المهمة" : "Key events"}</th>
                 <th className="px-4 py-3 text-start font-semibold">{ar ? "أُرسل" : "Sent"}</th>
                 <th />
               </tr>
@@ -475,11 +665,43 @@ export default function AppNotificationsPage() {
                       {num(n.opened, lang)}
                       {n.recipients > 0 && <span className="ms-1 text-xs text-ink-soft">{num(Math.round((n.opened / n.recipients) * 100), lang)}%</span>}
                     </td>
+                    <td className="px-4 py-3 text-xs">
+                      {n.status !== "sent" || n.keyEvents.length === 0 ? (
+                        <span className="text-ink-soft">—</span>
+                      ) : (
+                        <div className="space-y-0.5">
+                          {n.keyEvents.map((k) => {
+                            const o = KEY_EVENT_OPTIONS.find((x) => x.key === k);
+                            const r = n.results[k as keyof typeof n.results];
+                            return (
+                              <div key={k} className="flex items-baseline gap-1.5 whitespace-nowrap">
+                                <span className="text-ink-muted">{o ? (ar ? o.ar : o.en) : k}:</span>
+                                <b className="tabular-nums text-ink">{num(r?.installs ?? 0, lang)}</b>
+                                {k === "order" && (r?.revenue ?? 0) > 0 && (
+                                  <span className="tabular-nums text-emerald-700">· {num(Math.round(r!.revenue), lang)} {ar ? "ج.م" : "EGP"}</span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-ink-muted">
                       {n.status === "sent" ? (
                         when(n.sentAt, ar)
                       ) : n.status === "failed" ? (
                         <Badge className="bg-rose-50 text-rose-700">{ar ? "فشل" : "Failed"}</Badge>
+                      ) : n.status === "scheduled" ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge className="bg-sky-50 text-sky-700">
+                            {ar ? "مجدول" : "Scheduled"} · {when(n.scheduledAt, ar)}
+                          </Badge>
+                          <button className="text-xs font-medium text-rose-600 hover:underline" onClick={() => cancelScheduled(n)}>
+                            {ar ? "إلغاء" : "Cancel"}
+                          </button>
+                        </div>
+                      ) : n.status === "cancelled" ? (
+                        <Badge className="bg-surface-page text-ink-soft">{ar ? "أُلغي" : "Cancelled"}</Badge>
                       ) : (
                         <Badge className="bg-amber-50 text-amber-700">{ar ? "جارٍ الإرسال" : "Sending"}</Badge>
                       )}

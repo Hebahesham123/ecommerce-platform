@@ -69,6 +69,8 @@ export type FcmMessage = {
   imageUrl: string | null;
   /** Small key/value data for the app; values must be strings. */
   data: Record<string, string>;
+  /** Groups this send in Firebase's own reports (fcm_options.analytics_label). */
+  analyticsLabel?: string | null;
 };
 
 /**
@@ -102,6 +104,7 @@ export async function sendFcm(tokens: string[], m: FcmMessage): Promise<{ ok: nu
         payload: { aps: { sound: "default", "mutable-content": 1 } },
         ...(m.imageUrl ? { fcm_options: { image: m.imageUrl } } : {}),
       },
+      ...(m.analyticsLabel ? { fcm_options: { analytics_label: m.analyticsLabel } } : {}),
     };
     try {
       const res = await fetch(url, {
