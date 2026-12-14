@@ -1,18 +1,28 @@
 import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { loadThemeFiles } from "@/lib/theme-render-service";
-import { scanThemeFiles, scanThemeQuietly, type ScanResult } from "@/lib/theme-i18n-server";
+import { getCatalog, type MenuItemDef } from "@/lib/storefront-data";
+import { loadCustomization, loadThemeFiles } from "@/lib/theme-render-service";
+import { scanThemeFiles, scanThemeQuietly, type ScanExtras, type ScanResult } from "@/lib/theme-i18n-server";
+import { extractSettingTexts, translatableSettingText } from "@/lib/theme-settings-text";
 
 /**
- * Register a theme's translatable keys (Translate & Adapt) after the theme's
- * files changed: an upload, a publish, a code-editor save or revert, or the
- * "Re-scan theme" button. Kept apart from theme-i18n-server, which the
- * renderer imports, so the renderer and the scanner don't import each other.
+ * Register a theme's translatable text (Translate & Adapt) after the theme's
+ * files changed: an upload, a publish, a code-editor save or revert, a
+ * customizer save, or the "Re-scan theme" button. Kept apart from
+ * theme-i18n-server, which the renderer imports, so the renderer and the
+ * scanner don't import each other.
+ *
+ * Phase 1: the locale keys. Phase 2 adds the text settings (sections, blocks,
+ * global settings, with the merchant's customizer overrides), the navigation
+ * menus' titles, and the shop's name and description.
  */
 
-/** Files whose change can change the keys or the lineage. */
+/** Files whose change can change what is registered. */
 export const scanAffects = (path: string): boolean =>
-  /^locales\//i.test(path) || /^config\/settings_schema\.json$/i.test(path);
+  /^locales\//i.test(path) ||
+  /^config\/settings_(schema|data)\.json$/i.test(path) ||
+  /^templates\/[^/]+\.json$/i.test(path) ||
+  /^sections\/[^/]+\.(json|liquid)$/i.test(path);
 
 async function themeName(themeId: string): Promise<string> {
   try {
@@ -23,12 +33,55 @@ async function themeName(themeId: string): Promise<string> {
   }
 }
 
+/** Menu item titles, field "<menu> › <title>" (a title shared within a menu is one text). */
+export function menuTexts(menus: { handle: string; items: MenuItemDef[] }[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (handle: string, items: MenuItemDef[]) => {
+    for (const i of items) {
+      const t = String(i.title ?? "").trim();
+      if (translatableSettingText(t)) out[`${handle} › ${t}`.slice(0, 300)] = t;
+      walk(handle, i.children ?? []);
+    }
+  };
+  for (const m of menus) walk(m.handle, m.items);
+  // The renderer's own menu while none is built in Navigation.
+  if (!menus.length) {
+    out["main-menu › Home"] = "Home";
+    out["main-menu › Shop all"] = "Shop all";
+  }
+  return out;
+}
+
+/** The phase-2 extras for one theme. Never throws: a part that can't be read is left out. */
+async function scanExtras(themeId: string, files: Record<string, string>): Promise<ScanExtras> {
+  const extras: ScanExtras = {};
+  try {
+    extras.settings = extractSettingTexts(files, await loadCustomization(themeId));
+  } catch (e) {
+    console.error("[theme-scan] settings:", (e as Error).message);
+  }
+  try {
+    const catalog = await getCatalog("");
+    extras.menus = menuTexts(catalog.menus);
+    const shop: Record<string, string> = {};
+    if (translatableSettingText(catalog.shop.name) && catalog.shop.name !== "Store") shop.name = catalog.shop.name;
+    if (translatableSettingText(catalog.shop.description)) shop.description = catalog.shop.description;
+    extras.shop = shop;
+  } catch (e) {
+    console.error("[theme-scan] store text:", (e as Error).message);
+  }
+  return extras;
+}
+
 /** For the hooks: never fails the upload/publish/save that called it. */
-export async function rescanThemeQuietly(themeId: string, uploadName?: string): Promise<ScanResult | null> {
+export async function rescanThemeQuietly(themeId: string, uploadName?: string, fresh = true): Promise<ScanResult | null> {
   if (!isSupabaseConfigured()) return null;
   try {
-    const files = await loadThemeFiles(themeId, true);
-    return await scanThemeQuietly(themeId, files, uploadName ?? (await themeName(themeId)));
+    // fresh: the files just changed. A customizer save changes no file, so
+    // the cached files are fine there.
+    const files = await loadThemeFiles(themeId, fresh);
+    if (!files) return null;
+    return await scanThemeQuietly(themeId, files, uploadName ?? (await themeName(themeId)), await scanExtras(themeId, files));
   } catch (e) {
     console.error("[theme-scan]", (e as Error).message);
     return null;
@@ -39,5 +92,5 @@ export async function rescanThemeQuietly(themeId: string, uploadName?: string): 
 export async function rescanTheme(themeId: string): Promise<ScanResult> {
   const files = await loadThemeFiles(themeId, true);
   if (!files) throw new Error("not_liquid");
-  return scanThemeFiles(themeId, files, await themeName(themeId));
+  return scanThemeFiles(themeId, files, await themeName(themeId), await scanExtras(themeId, files));
 }

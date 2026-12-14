@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { FALLBACK_LANGUAGES, isRtl, languageDrop, localeFileFor, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
+import { FALLBACK_LANGUAGES, byHash, isRtl, languageDrop, localeFileFor, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
+import { swapTextSettings } from "@/lib/theme-settings-text";
 import { formatAmount, formatMoney, moneyFormatString } from "@/lib/money-format";
 import "server-only";
 import { Liquid } from "liquidjs";
@@ -98,6 +99,19 @@ export type RenderInput = {
   languages?: LanguageRow[];
   /** Stored translations of the theme's keys for `language`, flat "a.b.c" → text. */
   themeTranslations?: Record<string, string>;
+  /** Phase 2: current translations of text settings (sections, blocks,
+   *  global), keyed by the hash of the English text (theme-i18n byHash). */
+  settingText?: Record<string, string>;
+  /** Phase 2: menus and shop text by hash, for what the renderer builds
+   *  itself (the fallback menu's "Home" / "Shop all"). */
+  storeText?: Record<string, string>;
+  /** Filled with every stored translation the page shows, so the in-browser
+   *  machine translator can leave them alone (machine_translation: fallback). */
+  usedTranslations?: Set<string>;
+  /** Parse these files with the renderer's own engine (tags included) and
+   *  report each one's error; nothing is rendered. Used before and after the
+   *  hardcoded-text tool rewrites a file. */
+  parseCheck?: { paths: string[]; onResult: (errors: Record<string, string>) => void };
 };
 
 // ---- Small helpers ----------------------------------------------------------
@@ -598,18 +612,31 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     for (const panel of schema)
       for (const s of panel?.settings ?? []) if (s?.id) schemaDefaults[s.id] = s.default ?? "";
 
-  const settings = {
-    ...schemaDefaults,
-    ...themeSettingsData(files),
-    ...customization.settings,
+  // Text settings in the shopper's language (phase 2), matched by their text.
+  const used = input.usedTranslations;
+  const swapSetting = (text: string): string => {
+    const t = byHash(input.settingText, text);
+    if (t !== text) used?.add(t);
+    return t;
   };
+  const settings = swapTextSettings(
+    {
+      ...schemaDefaults,
+      ...themeSettingsData(files),
+      ...customization.settings,
+    },
+    globalSettingTypes(files),
+    swapSetting,
+  );
 
   // ---- Locales --------------------------------------------------------------
   const localeKey =
     Object.keys(files).find((k) => /^locales\/[\w-]+\.default\.json$/.test(k)) ??
     Object.keys(files).find((k) => /^locales\/en\.json$/.test(k)) ??
     Object.keys(files).find((k) => /^locales\/[\w-]+\.json$/.test(k) && !k.includes("schema"));
-  const locale = tryJSON<any>(localeKey ? files[localeKey] : undefined) ?? {};
+  // Shopify's locale files may open with a /* … */ header: not JSON, so it goes first.
+  const localeJSON = (txt: string | undefined) => tryJSON<any>(txt?.replace(/^\uFEFF?\s*\/\*[\s\S]*?\*\//, ""));
+  const locale = localeJSON(localeKey ? files[localeKey] : undefined) ?? {};
   // The shopper's language. `t` looks a key up in three places, first hit wins:
   //   1. the translation stored from the dashboard (Translate & Adapt, 0096)
   //   2. the theme's own locales/<language>.json (Shopify names Arabic ar.json,
@@ -620,7 +647,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const language = String(input.language || shopperLocale).toLowerCase();
   const sourceLanguage = (localeKey?.match(/^locales\/([\w-]+?)(?:\.default)?\.json$/i)?.[1] ?? "en").toLowerCase();
   const languageKey = language !== sourceLanguage ? localeFileFor(files, language) : null;
-  const localeOwn = languageKey && languageKey !== localeKey ? tryJSON<any>(files[languageKey]) : null;
+  const localeOwn = languageKey && languageKey !== localeKey ? localeJSON(files[languageKey]) : null;
   const stored: Record<string, string> = input.themeTranslations ?? {};
   const lookup = (root: any, parts: string[]): any => {
     let cur: any = root;
@@ -650,6 +677,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
           ? (stored[`${k}.${form}`] ?? (form === "zero" ? undefined : stored[`${k}.other`]))
           : undefined;
     // 2. the theme's own file for this language, 3. its default file.
+    if (typeof cur === "string") used?.add(cur);
     if (cur === undefined) {
       const fromOwn = localeOwn ? lookup(localeOwn, parts) : undefined;
       cur = fromOwn !== undefined ? fromOwn : lookup(locale, parts);
@@ -660,7 +688,8 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       out = String((cur as any)[form] ?? (cur as any).other ?? k);
     }
     return out.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) =>
-      k in named ? String(named[k]) : m,
+      // nil prints nothing, as {{ x }} does in Liquid.
+      k in named ? String(named[k] ?? "") : m,
     );
   };
 
@@ -749,8 +778,8 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     handle: "main-menu",
     title: "Main menu",
     items: [
-      { title: "Home", url: "/", children: [] },
-      { title: "Shop all", url: "/collections/all", children: [] },
+      { title: byHash(input.storeText, "Home"), url: "/", children: [] },
+      { title: byHash(input.storeText, "Shop all"), url: "/collections/all", children: [] },
       ...catalog.collections
         .filter((c) => c.handle !== "all")
         .slice(0, 8)
@@ -1381,11 +1410,15 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
         id: bid,
         type: bt,
         settings: resolveTypedSettings(
-          {
-            ...(sc.blockTypes[bt]?.defaults ?? {}),
-            ...(b.settings ?? {}),
-            ...(override.blocks?.[bid] ?? {}),
-          },
+          swapTextSettings(
+            {
+              ...(sc.blockTypes[bt]?.defaults ?? {}),
+              ...(b.settings ?? {}),
+              ...(override.blocks?.[bid] ?? {}),
+            },
+            sc.blockTypes[bt]?.types ?? {},
+            swapSetting,
+          ),
           sc.blockTypes[bt]?.types ?? {},
         ),
         shopify_attributes: "",
@@ -1398,7 +1431,11 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
         return {
           id: bid,
           type: b.type,
-          settings: { ...b.settings, ...(override.blocks?.[bid] ?? {}) },
+          settings: swapTextSettings(
+            { ...b.settings, ...(override.blocks?.[bid] ?? {}) },
+            sc.blockTypes[b.type]?.types ?? {},
+            swapSetting,
+          ),
           shopify_attributes: "",
         };
       });
@@ -1407,11 +1444,15 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       id,
       type,
       settings: resolveTypedSettings(
-        {
-          ...sc.allDefaults,
-          ...(instance?.settings ?? {}),
-          ...(override.settings ?? {}),
-        },
+        swapTextSettings(
+          {
+            ...sc.allDefaults,
+            ...(instance?.settings ?? {}),
+            ...(override.settings ?? {}),
+          },
+          sc.types,
+          swapSetting,
+        ),
         sc.types,
       ),
       blocks,
@@ -1427,7 +1468,9 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       ? ` data-sf-key="${escapeHtml(sectionKey(scope, String(id)))}" data-sf-name="${escapeHtml(sc.name || type)}" data-sf-type="${escapeHtml(type)}"`
       : "";
     try {
-      const html = await engine.parseAndRender(src, { ...globals, section });
+      // Snippets see the global objects, and the section that rendered them
+      // (Shopify does both; Dawn 16's header menu snippet relies on it).
+      const html = await engine.parseAndRender(src, { ...globals, section }, { globals: { ...globals, section } });
       return `<div class="shopify-section shopify-section--${type}" id="shopify-section-${id}"${inspectAttrs}>${html}</div>`;
     } catch (e) {
       return `<!-- section "${type}" failed: ${escapeHtml((e as Error).message)} -->`;
@@ -1486,6 +1529,20 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     engine.registerTag(name, { parse() {}, render: () => "" });
   }
 
+  // ---- Parse check (the hardcoded-text tool) ---------------------------------
+  if (input.parseCheck) {
+    const errors: Record<string, string> = {};
+    for (const p of input.parseCheck.paths) {
+      try {
+        engine.parse(String(files[p] ?? ""));
+      } catch (e) {
+        errors[p] = (e as Error).message;
+      }
+    }
+    input.parseCheck.onResult(errors);
+    return "";
+  }
+
   // ---- Page content ---------------------------------------------------------
   async function renderTemplate(name: string): Promise<string | null> {
     const json = tryJSON<any>(files[`templates/${name}.json`]);
@@ -1501,7 +1558,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     const liquid = files[`templates/${name}.liquid`];
     if (liquid != null) {
       try {
-        return await engine.parseAndRender(liquid, globals);
+        return await engine.parseAndRender(liquid, globals, { globals });
       } catch (e) {
         return `<!-- template "${name}" failed: ${escapeHtml((e as Error).message)} -->${fallbackTemplate(route, catalog, mount, money)}`;
       }
@@ -1534,10 +1591,11 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   let html: string;
   if (layoutSrc) {
     try {
-      html = await engine.parseAndRender(layoutSrc, {
-        ...globals,
-        content_for_layout: content,
-      });
+      html = await engine.parseAndRender(
+        layoutSrc,
+        { ...globals, content_for_layout: content },
+        { globals: { ...globals, content_for_layout: content } },
+      );
     } catch (e) {
       html = `<!doctype html><html><head><title>${escapeHtml(globals.page_title)}</title></head><body><!-- layout failed: ${escapeHtml((e as Error).message)} -->${content}</body></html>`;
     }

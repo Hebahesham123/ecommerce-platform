@@ -471,7 +471,7 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   ok("translate: the handler checks the origin, then the limit, before translating", tr.indexOf("fromOwnPage(") >= 0 && tr.indexOf("fromOwnPage(") < tr.indexOf("translateLimiter.take(") && tr.indexOf("translateLimiter.take(") < tr.indexOf("translateBatch("));
   ok("translate: 403 and 429", /403\)/.test(tr) && /429\)/.test(tr) && /Retry-After/.test(tr));
   ok("translate: only translatable strings are sent, the rest come back as they were", /q\.filter\(translatable\)/.test(tr) && /got\.get\(s\) \?\? s/.test(tr));
-  ok("translate: the script is injected per page with machineTranslationAllowed(path)", /localizationScript\(mount, keepAsIs, machineTranslationAllowed\(path\), publishedLanguages\(languages\)\.map\(\(l\) => l\.code\), defaultLanguage\(languages\)\)/.test(handler));
+  ok("translate: the script is injected per page with machineTranslationAllowed(path) (and Settings → Languages can switch it off)", /const machineOn = machineTranslationAllowed\(path\) && mode !== "off";/.test(handler) && /localizationScript\(mount, keepAsIs, machineOn, publishedLanguages\(languages\)\.map\(\(l\) => l\.code\), defaultLanguage\(languages\)\)/.test(handler));
   ok("translate: without translation the script keeps language, RTL and prices, and sends nothing", /var TR=\$\{translate \? "true" : "false"\}/.test(handler) && /function queue\(ts\)\{if\(!TR\|\|/.test(handler));
 
   // Behind Caddy -> Varnish -> web, and under the configured store address (fix/lang-switch).

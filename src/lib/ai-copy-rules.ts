@@ -48,6 +48,44 @@ export const NO_COPIED_EXAMPLES_RULE =
 export const FEATURE_LINES_RULE =
   `Every feature that starts with "• " goes on its own line, starting with "• ", even where the source runs several "• " items together in one paragraph.`;
 
+/**
+ * Store interface text in Arabic (buttons, labels, short messages): it speaks
+ * to every shopper, so it is gender-neutral. A masculine command ("أضف إلى
+ * السلة") addresses men only; the verbal noun ("إضافة إلى السلة") addresses
+ * nobody in particular, which is what a button should do.
+ */
+export const ARABIC_UI_NEUTRAL_RULE =
+  `Arabic interface text is gender-neutral. Buttons, labels and menu items use the verbal noun (مصدر) or a noun, never a ` +
+  `masculine or feminine command: "Add to cart" = "إضافة إلى السلة" (not "أضف إلى السلة"), "Checkout" = "إتمام الشراء", ` +
+  `"Enter" = "دخول", "Subscribe" = "اشتراك", "Shop now" = "تسوق الآن" is a command, write "التسوق الآن". Sentences addressed ` +
+  `to the shopper use neutral wording (a passive, a noun phrase, or "يمكنك" style only when unavoidable), never a gendered "أنتَ/أنتِ" form.`;
+
+/**
+ * Masculine commands that open Arabic button text. An AI answer for a short
+ * interface string that starts with one is not gender-neutral and is rejected
+ * (a person may still write one by hand: their choice is never overruled).
+ */
+export const ARABIC_MASCULINE_IMPERATIVES = [
+  "أضف", "اضف", "أضِف", "اشتر", "اشترِ", "اشتري", "ادخل", "أدخل", "اشترك", "تسوق", "تسوّق", "اختر", "ابحث", "اكتب",
+  "سجل", "سجّل", "تابع", "اضغط", "انقر", "أكمل", "اكمل", "ارجع", "احفظ", "اعرض", "شاهد", "تصفح", "تصفّح", "اطلب", "استمر",
+  "أرسل", "ارسل", "حدد", "حدّد", "اقرأ", "اكتشف", "جرب", "جرّب", "احصل", "ادفع", "اتصل", "أغلق", "اغلق",
+];
+
+/** Short Arabic interface text that opens with a masculine command. */
+export function arabicGenderedCommand(text: string): boolean {
+  const words = String(text ?? "").replace(/<[^>]*>|\{\{[^}]*\}\}/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 6) return false;
+  const first = words[0].replace(/^[«"'(]+|[»"'):!.؟?،,]+$/g, "");
+  return ARABIC_MASCULINE_IMPERATIVES.includes(first);
+}
+
+/** The writing rules for short interface strings in one language. */
+export function uiRulesFor(locale: string): string[] {
+  const base = locale.toLowerCase().split("-")[0];
+  if (base === "ar") return [ARABIC_UI_NEUTRAL_RULE, NATURAL_ARABIC_RULE];
+  return [`Buttons and actions are short commands in the imperative (e.g. "Add to cart" is an instruction to the shopper).`];
+}
+
 /** The rules every Arabic-writing prompt carries, as one "- " line each. */
 export function arabicCopyRules(): string {
   return [NO_ADDED_CLAIMS_RULE, NATURAL_ARABIC_RULE, GLOSSARY_RULE, BRAND_RULE, NO_COPIED_EXAMPLES_RULE, FEATURE_LINES_RULE]

@@ -8,7 +8,7 @@
  * and a fake AI. lib/theme-i18n-server.ts wires the real ones.
  */
 import { shortHash } from "@/lib/content-translations";
-import { BRAND_RULE, NATURAL_ARABIC_RULE, NO_ADDED_CLAIMS_RULE } from "@/lib/ai-copy-rules";
+import { BRAND_RULE, NO_ADDED_CLAIMS_RULE, arabicGenderedCommand, uiRulesFor } from "@/lib/ai-copy-rules";
 
 // =============================================================================
 // Languages (store_locales, 0095)
@@ -329,11 +329,12 @@ export function shortStringRules(locale: string, glossary: GlossaryRow[]): strin
     `Keep every {{ placeholder }} exactly as written, same name, same braces; translate the words around it.`,
     `Keep every HTML tag and its attributes exactly as written; translate only the text between tags.`,
     `Keep the length close to the English: these are buttons, labels and short messages that must fit the same space.`,
-    `Buttons and actions are short commands in the imperative (e.g. "Add to cart" is an instruction to the shopper).`,
+    // Per language: imperative buttons in English-like languages, the
+    // gender-neutral verbal noun in Arabic (ai-copy-rules).
+    ...uiRulesFor(locale),
     NO_ADDED_CLAIMS_RULE,
     BRAND_RULE.replace(/In Arabic text/, `In ${lang} text`),
   ];
-  if (baseLanguage(locale) === "ar") rules.push(NATURAL_ARABIC_RULE);
   if (glossary.length)
     rules.push(`Use these translations for the store's own terms, exactly: ` + glossary.map((g) => `"${g.term}" = "${g.translation}"`).join("; ") + `.`);
   rules.push(`Answer with a JSON array of strings only: one translation per input string, in the same order, the same count.`);
@@ -358,8 +359,11 @@ export function parseAiArray(raw: string | null, n: number): string[] | null {
   }
 }
 
+/** Arabic interface text that opens with a masculine command (other languages: never). */
+export const genderedFor = (locale: string, value: string): boolean => baseLanguage(locale) === "ar" && arabicGenderedCommand(value);
+
 export type TranslatedString = { text: string; value: string; from: "memory" | "ai" };
-export type RejectReason = "empty" | "placeholders" | "html" | "length" | "no_answer";
+export type RejectReason = "empty" | "placeholders" | "html" | "length" | "no_answer" | "gendered";
 export type RejectedString = { text: string; reason: RejectReason; value?: string };
 
 /**
@@ -388,7 +392,10 @@ export async function translateTexts(
   const todo: string[] = [];
   unique.forEach((t, i) => {
     const m = mem.get(hashes[i]);
-    if (m && m.source_text === t && checkTranslation(t, m.value).ok) done.push({ text: t, value: m.value, from: "memory" });
+    // A machine answer from before the gender-neutral rule is not reused;
+    // a person's own wording always is.
+    if (m && m.source_text === t && checkTranslation(t, m.value).ok && !(m.origin === "ai" && genderedFor(locale, m.value)))
+      done.push({ text: t, value: m.value, from: "memory" });
     else todo.push(t);
   });
   let aiCalls = 0;
@@ -414,6 +421,7 @@ export async function translateTexts(
       const v = out[j].trim();
       const c = checkTranslation(t, v);
       if (!c.ok) rejected.push({ text: t, reason: c.reason, value: v });
+      else if (genderedFor(locale, v)) rejected.push({ text: t, reason: "gendered", value: v });
       else {
         done.push({ text: t, value: v, from: "ai" });
         keep.push({ locale, source_hash: sourceHashOf(t), source_text: t, value: v, origin: "ai" });
@@ -446,13 +454,25 @@ export interface I18nRepo {
 }
 
 export const THEME_KEY = "theme_key";
+/** Text settings of the theme's sections, blocks and global settings (phase 2). */
+export const THEME_SETTING = "theme_setting";
+/** Navigation menu item titles (and the fallback menu's). */
+export const MENU_ITEM = "menu_item";
+/** The shop's name and description. */
+export const SHOP_TEXT = "shop";
+
+/** One translatable resource: a type and its id (a theme lineage, or "" for
+ *  store-wide text). A bare string means the theme keys of that lineage. */
+export type Res = { type: string; id: string };
+export const resOf = (r: string | Res): Res => (typeof r === "string" ? { type: THEME_KEY, id: r } : r);
 
 /** Register a theme's keys under its lineage. New keys are added, changed ones
  *  get the new text and hash (their translations turn outdated), vanished ones
  *  get removed_at (kept, with their translations), and keys that come back
  *  lose it. Returns the counts. */
-export async function registerThemeKeys(repo: I18nRepo, lineage: string, keys: Record<string, string>, now: Date) {
-  const existing = await repo.listSources(THEME_KEY, lineage);
+export async function registerThemeKeys(repo: I18nRepo, lineage: string | Res, keys: Record<string, string>, now: Date) {
+  const res = resOf(lineage);
+  const existing = await repo.listSources(res.type, res.id);
   const byField = new Map(existing.map((s) => [s.field, s]));
   const at = now.toISOString();
   const upserts: NewSource[] = [];
@@ -466,7 +486,7 @@ export async function registerThemeKeys(repo: I18nRepo, lineage: string, keys: R
     if (!old) added++;
     else if (old.source_hash !== hash) changed++;
     else restored++;
-    upserts.push({ resource_type: THEME_KEY, resource_id: lineage, field, source_text: text, source_hash: hash, removed_at: null, last_seen_at: at });
+    upserts.push({ resource_type: res.type, resource_id: res.id, field, source_text: text, source_hash: hash, removed_at: null, last_seen_at: at });
   }
   const gone = existing.filter((s) => !s.removed_at && !(s.field in keys)).map((s) => s.id);
   if (upserts.length) await repo.upsertSources(upserts);
@@ -485,8 +505,9 @@ export type StringItem = {
 };
 
 /** One language's view of a theme: every live key with its status. */
-export async function themeStrings(repo: I18nRepo, lineage: string, locale: string): Promise<StringItem[]> {
-  const [sources, trs] = await Promise.all([repo.listSources(THEME_KEY, lineage), repo.listTranslations(THEME_KEY, lineage, locale)]);
+export async function themeStrings(repo: I18nRepo, lineage: string | Res, locale: string): Promise<StringItem[]> {
+  const res = resOf(lineage);
+  const [sources, trs] = await Promise.all([repo.listSources(res.type, res.id), repo.listTranslations(res.type, res.id, locale)]);
   const byId = new Map(trs.map((t) => [t.source_id, t]));
   return sources
     .filter((s) => !s.removed_at)
@@ -531,8 +552,9 @@ export function filterStrings(items: StringItem[], filter: StringFilter, search:
 /** The flat key → value map the `t` filter reads for one language. Outdated
  *  translations still count (better than the default language until someone
  *  updates them, as on Shopify). */
-export async function translationMap(repo: I18nRepo, lineage: string, locale: string): Promise<Record<string, string>> {
-  const [sources, trs] = await Promise.all([repo.listSources(THEME_KEY, lineage), repo.listTranslations(THEME_KEY, lineage, locale)]);
+export async function translationMap(repo: I18nRepo, lineage: string | Res, locale: string): Promise<Record<string, string>> {
+  const res = resOf(lineage);
+  const [sources, trs] = await Promise.all([repo.listSources(res.type, res.id), repo.listTranslations(res.type, res.id, locale)]);
   const field = new Map(sources.filter((s) => !s.removed_at).map((s) => [s.id, s.field]));
   const out: Record<string, string> = {};
   for (const t of trs) {
@@ -564,11 +586,12 @@ export async function saveHumanTranslation(
 
 /** Machine → reviewed for these sources (outdated and missing ones are left:
  *  approving needs a current translation). Returns how many changed. */
-export async function approveTranslations(repo: I18nRepo, lineage: string, locale: string, ids: string[], who: string): Promise<number> {
+export async function approveTranslations(repo: I18nRepo, lineage: string | Res, locale: string, ids: string[], who: string): Promise<number> {
+  const res = resOf(lineage);
   const want = new Set(ids);
   const items = (await themeStrings(repo, lineage, locale)).filter((i) => want.has(i.id) && i.status === "machine");
   if (!items.length) return 0;
-  const trs = await repo.listTranslations(THEME_KEY, lineage, locale);
+  const trs = await repo.listTranslations(res.type, res.id, locale);
   const byId = new Map(trs.map((t) => [t.source_id, t]));
   await repo.saveTranslations(items.map((i) => ({ ...byId.get(i.id)!, status: "reviewed" as const, updated_by: who })));
   return items.length;
@@ -583,7 +606,7 @@ export async function approveTranslations(repo: I18nRepo, lineage: string, local
 export async function autoTranslateTheme(
   repo: I18nRepo,
   ai: AiCall | null,
-  lineage: string,
+  lineage: string | Res,
   locale: string,
   pick: { ids: string[] } | { missing: true },
   capLeft: number,
@@ -603,7 +626,8 @@ export async function autoTranslateTheme(
     { ai, memoryGet: (l, h) => repo.memoryGet(l, h), memoryPut: (rows) => repo.memoryPut(rows), glossary },
   );
   const byText = new Map(r.done.map((d) => [d.text, d]));
-  const sources = new Map((await repo.listSources(THEME_KEY, lineage)).map((s) => [s.id, s]));
+  const res = resOf(lineage);
+  const sources = new Map((await repo.listSources(res.type, res.id)).map((s) => [s.id, s]));
   const rows: TranslationRow[] = [];
   let fromMemory = 0;
   let fromAi = 0;
@@ -630,4 +654,28 @@ export async function autoTranslateTheme(
     /** Strings sent to the AI (memory hits are free), for the daily cap. */
     aiStrings: ai ? todo.length - fromMemory : 0,
   };
+}
+
+/**
+ * Current translations of one resource keyed by the SOURCE TEXT's hash, for
+ * text the renderer meets by value (settings, menus, the shop's name): an
+ * outdated translation is left out, because merchant text that changed (a new
+ * promotion, a renamed menu item) must not show the old wording.
+ */
+export async function currentByHash(repo: I18nRepo, res: Res, locale: string): Promise<Record<string, string>> {
+  const [sources, trs] = await Promise.all([repo.listSources(res.type, res.id), repo.listTranslations(res.type, res.id, locale)]);
+  const byId = new Map(sources.filter((s) => !s.removed_at).map((s) => [s.id, s]));
+  const out: Record<string, string> = {};
+  for (const t of trs) {
+    const s = byId.get(t.source_id);
+    if (s && t.value && t.source_hash === s.source_hash) out[s.source_hash] = t.value;
+  }
+  return out;
+}
+
+/** The stored translation of `text`, from a currentByHash map, or the text itself. */
+export function byHash(map: Record<string, string> | undefined, text: unknown): string {
+  const s = typeof text === "string" ? text : String(text ?? "");
+  if (!map || !s.trim()) return s;
+  return map[sourceHashOf(s)] ?? s;
 }
