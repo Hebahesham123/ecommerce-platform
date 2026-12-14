@@ -43,7 +43,8 @@
     "check:note": "node scripts/check-order-note.mjs",
     "check:fulfillment": "node scripts/check-fulfillment.mjs",
     "check:discount": "node scripts/check-discount.mjs",
-    "check:app-themes": "node scripts/check-app-themes.mjs"
+    "check:app-themes": "node scripts/check-app-themes.mjs",
+    "check:theme-robust": "node scripts/check-theme-robust.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1187.0",

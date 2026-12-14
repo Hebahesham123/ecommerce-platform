@@ -733,7 +733,23 @@ export async function renderStorefront(
     const viewed = pixel && route.type === "product" ? productViewEvent(route) : "";
     return { status, html: injectHead(html, headSnippet + viewed), translated: [...used] };
   } catch (e) {
-    return errorPage(`Render error: ${(e as Error).message}`);
+    // "Render error: object is not iterable" on its own is unactionable: it
+    // names no file, and the stack dies here. Keep the page's message short
+    // but put the frame that actually threw beside it, and log the rest.
+    const err = e as Error;
+    const frame = (err.stack ?? "")
+      .split("\n")
+      .slice(1)
+      .find((l) => /liquid-render|theme-schema|theme-render-service|theme-i18n/.test(l));
+    console.error("[theme render] failed", {
+      themeId: req.themeId,
+      route: route.type,
+      path: route.path,
+      message: err.message,
+      stack: err.stack,
+    });
+    const where = frame ? ` (${frame.trim().replace(/^at\s+/, "")})` : "";
+    return errorPage(`Render error: ${err.message}${where}`);
   }
 }
 

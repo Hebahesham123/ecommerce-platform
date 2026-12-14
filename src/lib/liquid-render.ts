@@ -21,6 +21,7 @@ import {
   themeSettingsData,
   globalSettingTypes,
   OBJECT_SETTING_TYPES,
+  asList,
   EMPTY_CUSTOMIZATION,
   type FoundLink,
   type ThemeCustomization,
@@ -609,8 +610,8 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const schema = tryJSON<any[]>(files["config/settings_schema.json"]);
   const schemaDefaults: Record<string, unknown> = {};
   if (Array.isArray(schema))
-    for (const panel of schema)
-      for (const s of panel?.settings ?? []) if (s?.id) schemaDefaults[s.id] = s.default ?? "";
+    for (const panel of asList<any>(schema))
+      for (const s of asList<any>(panel?.settings)) if (s?.id) schemaDefaults[s.id] = s.default ?? "";
 
   // Text settings in the shopper's language (phase 2), matched by their text.
   const used = input.usedTranslations;
@@ -1390,6 +1391,22 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     instance: any,
     scope = "layout",
   ): Promise<string> {
+    try {
+      return await renderSectionInner(type, instance, scope);
+    } catch (e) {
+      // Everything from here down reads JSON the merchant uploaded. Only the
+      // parseAndRender call used to be guarded, so a surprise in a schema or a
+      // block list threw past this function and the service replaced the whole
+      // page with one message. One bad section should cost one section.
+      return `<!-- section "${type}" failed: ${escapeHtml((e as Error).message)} -->`;
+    }
+  }
+
+  async function renderSectionInner(
+    type: string,
+    instance: any,
+    scope = "layout",
+  ): Promise<string> {
     const src = files[`sections/${type}.liquid`];
     if (!src) return `<!-- section "${type}" not found -->`;
     const sc = parseSectionSchema(src);
@@ -1401,8 +1418,9 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     // CSS gives `.shopify-section` padding and borders, and an invisible
     // section that still takes up a gap is not hidden, it is broken.
     if (sectionHidden(override, instance?.disabled)) return "";
-    const savedOrder: string[] =
-      instance?.block_order ?? Object.keys(instance?.blocks ?? {});
+    const savedOrder: string[] = instance?.block_order
+      ? asList<string>(instance.block_order)
+      : Object.keys(instance?.blocks ?? {});
     let blocks = savedOrder.map((bid) => {
       const b = instance?.blocks?.[bid] ?? {};
       const bt = b.type ?? "";
@@ -1481,7 +1499,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     const group = tryJSON<any>(files[`sections/${name}.json`]);
     if (!group?.order) return "";
     let out = "";
-    for (const id of group.order) {
+    for (const id of asList(group.order)) {
       const inst = group.sections?.[id];
       if (inst?.type)
         out += await renderSectionInstance(inst.type, { id, ...inst }, `sections/${name}`);
@@ -1548,7 +1566,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     const json = tryJSON<any>(files[`templates/${name}.json`]);
     if (json?.order) {
       let out = "";
-      for (const id of json.order) {
+      for (const id of asList(json.order)) {
         const inst = json.sections?.[id];
         if (inst?.type)
           out += await renderSectionInstance(inst.type, { id, ...inst }, `templates/${name}`);
