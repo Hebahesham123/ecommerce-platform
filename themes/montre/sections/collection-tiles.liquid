@@ -1,0 +1,119 @@
+{%- comment -%}
+  Shop by what a watch is for: dress, sport, skeleton, everyday.
+
+  Each tile takes a collection and shows how many pieces are in it, because on
+  a shop where some categories are still filling up, "22 pieces" is the honest
+  and useful thing to say. A collection with nothing in it says so rather than
+  leading a shopper to an empty page.
+{%- endcomment -%}
+
+<section class="section">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h2>{{ section.settings.title }}</h2>
+        {%- if section.settings.note != blank -%}<p>{{ section.settings.note }}</p>{%- endif -%}
+      </div>
+      <a class="head__link" href="{{ routes.collections_url }}">{{ 'general.all_collections' | t }}</a>
+    </div>
+
+    {%- comment -%}
+      How many tiles actually point at a collection. Counted first, because a
+      freshly uploaded theme has preset tiles with nothing chosen yet, and a
+      section that renders as a blank gap looks broken rather than unfinished.
+      With none chosen it falls back to the shop's own collections, so the home
+      page is right the moment the theme is uploaded.
+    {%- endcomment -%}
+    {%- assign chosen = 0 -%}
+    {%- for block in section.blocks -%}
+      {%- assign c = collections[block.settings.collection] -%}
+      {%- if c and c.handle != blank -%}{%- assign chosen = chosen | plus: 1 -%}{%- endif -%}
+    {%- endfor -%}
+
+    <div class="grid grid--wide">
+      {%- if chosen == 0 -%}
+        {%- assign shown = 0 -%}
+        {%- for c in all_collections -%}
+          {%- if c.handle != 'all' and shown < 4 -%}
+            {%- assign shown = shown | plus: 1 -%}
+            <a class="tile" href="{{ c.url }}">
+              {%- if c.featured_image -%}
+                <img src="{{ c.featured_image | image_url: width: 700 }}" alt="" loading="lazy">
+              {%- else -%}
+                <span class="tile__empty" aria-hidden="true"></span>
+              {%- endif -%}
+              <span class="tile__label">
+                {{ c.title }}
+                <span>
+                  {%- if c.products_count > 0 -%}
+                    {{ 'collection.piece_count' | t: count: c.products_count }}
+                  {%- else -%}
+                    {{ 'collection.coming_soon' | t }}
+                  {%- endif -%}
+                </span>
+              </span>
+            </a>
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+
+      {%- for block in section.blocks -%}
+        {%- assign c = collections[block.settings.collection] -%}
+        {%- if c and c.handle != blank -%}
+          <a class="tile" href="{{ c.url }}" {{ block.shopify_attributes }}>
+            {%- if block.settings.image -%}
+              <img src="{{ block.settings.image | image_url: width: 700 }}" alt="" loading="lazy">
+            {%- elsif c.featured_image -%}
+              <img src="{{ c.featured_image | image_url: width: 700 }}" alt="" loading="lazy">
+            {%- else -%}
+              <span class="tile__empty" aria-hidden="true"></span>
+            {%- endif -%}
+            <span class="tile__label">
+              {{ block.settings.title | default: c.title }}
+              <span>
+                {%- if c.products_count > 0 -%}
+                  {{ 'collection.piece_count' | t: count: c.products_count }}
+                {%- else -%}
+                  {{ 'collection.coming_soon' | t }}
+                {%- endif -%}
+              </span>
+            </span>
+          </a>
+        {%- endif -%}
+      {%- endfor -%}
+    </div>
+  </div>
+</section>
+<div class="wrap"><div class="ring" aria-hidden="true"></div></div>
+
+{% schema %}
+{
+  "name": "Collection tiles",
+  "settings": [
+    { "type": "text", "id": "title", "label": "Title", "default": "Shop by category" },
+    { "type": "text", "id": "note", "label": "One line under it" }
+  ],
+  "blocks": [
+    {
+      "type": "tile",
+      "name": "Tile",
+      "settings": [
+        { "type": "collection", "id": "collection", "label": "Collection" },
+        { "type": "text", "id": "title", "label": "Title (defaults to the collection's)" },
+        { "type": "image_picker", "id": "image", "label": "Image (defaults to the collection's)" }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "Collection tiles",
+      "blocks": [
+        { "type": "tile" },
+        { "type": "tile" },
+        { "type": "tile" },
+        { "type": "tile" }
+      ]
+    }
+  ]
+}
+{% endschema %}

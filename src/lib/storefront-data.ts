@@ -436,7 +436,11 @@ async function loadShop(): Promise<ShopInfo> {
 const CACHE_MS = 120_000;
 // Keyed by mount: the storefront and the theme preview bake different URLs
 // into their drops, so they can't share one entry.
-const cache = new Map<string, { at: number; value: Catalog }>();
+// On globalThis: the dashboard's actions and the storefront route are separate
+// bundles, so invalidateCatalog() from an action has to reach the copy the
+// storefront reads, not a private one of its own.
+const cache: Map<string, { at: number; value: Catalog }> = ((globalThis as { __storefrontCatalogCache?: Map<string, { at: number; value: Catalog }> }).__storefrontCatalogCache ??=
+  new Map());
 
 /** Drop the cached catalog — call after inventory edits if you want instant reflection. */
 export function invalidateCatalog(): void {

@@ -1,0 +1,54 @@
+{%- comment -%}
+  A row of pieces from one collection.
+
+  Used more than once on the home page — best sellers, then a curated edit —
+  so the collection and the heading are both settings, and the section is
+  dropped entirely when the collection it points at is empty. A heading over
+  nothing is worse than no heading.
+{%- endcomment -%}
+
+{%- assign c = collections[section.settings.collection] -%}
+{%- if c.handle == blank -%}
+  {%- assign c = collections['all'] -%}
+{%- endif -%}
+
+{%- if c.products_count > 0 -%}
+  <section class="section">
+    <div class="wrap">
+      <div class="head">
+        <div>
+          <h2>{{ section.settings.title | default: c.title }}</h2>
+          {%- if section.settings.note != blank -%}<p>{{ section.settings.note }}</p>{%- endif -%}
+        </div>
+        <a class="head__link" href="{{ c.url }}">{{ 'collection.see_all' | t }}</a>
+      </div>
+
+      <div class="grid">
+        {%- for product in c.products limit: section.settings.count -%}
+          {%- render 'product-card', product: product -%}
+        {%- endfor -%}
+      </div>
+    </div>
+  </section>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "Pieces from a collection",
+  "settings": [
+    { "type": "collection", "id": "collection", "label": "Collection" },
+    { "type": "text", "id": "title", "label": "Title (defaults to the collection's)" },
+    { "type": "text", "id": "note", "label": "One line under it" },
+    {
+      "type": "range",
+      "id": "count",
+      "label": "How many to show",
+      "min": 4,
+      "max": 20,
+      "step": 2,
+      "default": 10
+    }
+  ],
+  "presets": [{ "name": "Pieces from a collection" }]
+}
+{% endschema %}

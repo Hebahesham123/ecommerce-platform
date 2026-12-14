@@ -1,0 +1,30 @@
+{%- comment -%}
+  The pager, built by hand on purpose.
+
+  Shopify themes write `{{ paginate | default_pagination }}`. On this platform
+  that filter is a stub that returns an empty string, so the markup would be
+  silently absent and page two would be unreachable from page one. The parts
+  are all there on the `paginate` object, so the links are assembled here.
+
+    paginate   the object the {% paginate %} tag puts in scope
+{%- endcomment -%}
+
+{%- if paginate.pages > 1 -%}
+  <nav class="pager" aria-label="{{ 'general.pages' | t }}">
+    {%- if paginate.previous -%}
+      <a href="{{ paginate.previous.url }}" rel="prev">{{ 'general.previous' | t }}</a>
+    {%- endif -%}
+
+    {%- for part in paginate.parts -%}
+      {%- if part.is_link -%}
+        <a href="{{ part.url }}">{{ part.title }}</a>
+      {%- else -%}
+        <a href="{{ part.url }}" aria-current="page">{{ part.title }}</a>
+      {%- endif -%}
+    {%- endfor -%}
+
+    {%- if paginate.next -%}
+      <a href="{{ paginate.next.url }}" rel="next">{{ 'general.next' | t }}</a>
+    {%- endif -%}
+  </nav>
+{%- endif -%}

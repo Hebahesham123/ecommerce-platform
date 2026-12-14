@@ -1,0 +1,59 @@
+{%- comment -%}
+  What customers said.
+
+  Typed in rather than pulled from the reviews table, because the home page
+  wants three chosen ones and the /reviews page already shows them all — and
+  the link below sends anyone who wants the rest there.
+{%- endcomment -%}
+
+<section class="section">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h2>{{ section.settings.title }}</h2>
+        {%- if section.settings.note != blank -%}<p>{{ section.settings.note }}</p>{%- endif -%}
+      </div>
+      <a class="head__link" href="/reviews">{{ 'general.all_reviews' | t }}</a>
+    </div>
+
+    <div class="says">
+      {%- for block in section.blocks -%}
+        <figure class="say" {{ block.shopify_attributes }}>
+          <div class="say__stars" aria-hidden="true">★★★★★</div>
+          <blockquote>{{ block.settings.quote }}</blockquote>
+          <figcaption class="say__who">{{ block.settings.who }}</figcaption>
+        </figure>
+      {%- endfor -%}
+    </div>
+  </div>
+</section>
+
+{% schema %}
+{
+  "name": "What customers said",
+  "settings": [
+    { "type": "text", "id": "title", "label": "Title", "default": "What customers said" },
+    { "type": "text", "id": "note", "label": "One line under it" }
+  ],
+  "blocks": [
+    {
+      "type": "say",
+      "name": "Review",
+      "settings": [
+        { "type": "textarea", "id": "quote", "label": "What they said" },
+        { "type": "text", "id": "who", "label": "Who said it" }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "What customers said",
+      "blocks": [
+        { "type": "say", "settings": { "quote": "Arrived in two days, boxed properly, and the courier waited while I checked it.", "who": "Cairo" } },
+        { "type": "say", "settings": { "quote": "I asked three questions on WhatsApp before buying and got an answer to each.", "who": "Alexandria" } },
+        { "type": "say", "settings": { "quote": "Paid at the door. The piece is exactly what the photos showed.", "who": "Giza" } }
+      ]
+    }
+  ]
+}
+{% endschema %}
