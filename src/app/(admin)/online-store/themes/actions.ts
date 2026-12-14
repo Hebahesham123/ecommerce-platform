@@ -7,6 +7,7 @@ import * as storage from "@/lib/storage";
 import { mimeForPath, pickEntry, type Theme, type ThemeStatus } from "@/lib/themes";
 import { purgeThemeBundle, invalidatePublishedTheme } from "@/lib/theme-render-service";
 import { requireAdmin } from "@/lib/admin-guard";
+import { rescanThemeQuietly } from "@/lib/theme-scan";
 
 const BUCKET = "themes";
 
@@ -149,6 +150,9 @@ export async function uploadTheme(form: FormData): Promise<ThemeResult<Theme>> {
       return { ok: false, error: error.message };
     }
     await purgeThemeBundle(themeId);
+    // Translate & Adapt: register the theme's translatable keys (quietly; an
+    // upload never fails on this, and without 0096 it does nothing).
+    await rescanThemeQuietly(themeId, baseName);
     // A first upload (with nothing published yet) becomes the storefront's
     // fallback theme, so drop the cached published-theme id too.
     invalidatePublishedTheme();
@@ -174,6 +178,8 @@ export async function publishTheme(id: string): Promise<ThemeResult> {
     // The live storefront resolves its theme through a cached lookup — force it
     // to pick up the newly published theme on the next request.
     invalidatePublishedTheme();
+    // Translate & Adapt: the live theme's keys are the ones the dashboard lists.
+    await rescanThemeQuietly(id);
     revalidatePath("/online-store/themes");
     return { ok: true, data: undefined };
   } catch (e) {

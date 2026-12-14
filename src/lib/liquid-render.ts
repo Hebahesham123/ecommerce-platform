@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { FALLBACK_LANGUAGES, byHash, isRtl, languageDrop, localeFileFor, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
+import { swapTextSettings } from "@/lib/theme-settings-text";
 import { formatAmount, formatMoney, moneyFormatString } from "@/lib/money-format";
 import "server-only";
 import { Liquid } from "liquidjs";
@@ -87,6 +89,29 @@ export type RenderInput = {
    * <html lang="ar" dir="rtl">. Absent means English, as before.
    */
   locale?: "ar" | "en";
+  /**
+   * Translate & Adapt: the shopper's language code from store_locales ("en",
+   * "ar", "fr"…). `t` reads `themeTranslations` first, then the theme's own
+   * locales/<language>.json, then its default file. Absent: `locale`.
+   */
+  language?: string;
+  /** The store's languages (published ones go in the language selector). */
+  languages?: LanguageRow[];
+  /** Stored translations of the theme's keys for `language`, flat "a.b.c" → text. */
+  themeTranslations?: Record<string, string>;
+  /** Phase 2: current translations of text settings (sections, blocks,
+   *  global), keyed by the hash of the English text (theme-i18n byHash). */
+  settingText?: Record<string, string>;
+  /** Phase 2: menus and shop text by hash, for what the renderer builds
+   *  itself (the fallback menu's "Home" / "Shop all"). */
+  storeText?: Record<string, string>;
+  /** Filled with every stored translation the page shows, so the in-browser
+   *  machine translator can leave them alone (machine_translation: fallback). */
+  usedTranslations?: Set<string>;
+  /** Parse these files with the renderer's own engine (tags included) and
+   *  report each one's error; nothing is rendered. Used before and after the
+   *  hardcoded-text tool rewrites a file. */
+  parseCheck?: { paths: string[]; onResult: (errors: Record<string, string>) => void };
 };
 
 // ---- Small helpers ----------------------------------------------------------
@@ -587,28 +612,43 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     for (const panel of schema)
       for (const s of panel?.settings ?? []) if (s?.id) schemaDefaults[s.id] = s.default ?? "";
 
-  const settings = {
-    ...schemaDefaults,
-    ...themeSettingsData(files),
-    ...customization.settings,
+  // Text settings in the shopper's language (phase 2), matched by their text.
+  const used = input.usedTranslations;
+  const swapSetting = (text: string): string => {
+    const t = byHash(input.settingText, text);
+    if (t !== text) used?.add(t);
+    return t;
   };
+  const settings = swapTextSettings(
+    {
+      ...schemaDefaults,
+      ...themeSettingsData(files),
+      ...customization.settings,
+    },
+    globalSettingTypes(files),
+    swapSetting,
+  );
 
   // ---- Locales --------------------------------------------------------------
   const localeKey =
     Object.keys(files).find((k) => /^locales\/[\w-]+\.default\.json$/.test(k)) ??
     Object.keys(files).find((k) => /^locales\/en\.json$/.test(k)) ??
     Object.keys(files).find((k) => /^locales\/[\w-]+\.json$/.test(k) && !k.includes("schema"));
-  const locale = tryJSON<any>(localeKey ? files[localeKey] : undefined) ?? {};
-  // The shopper's language. Arabic reads the theme's own locales/ar.json
-  // (Shopify names it so; "ar.default.json" when Arabic is the default) and
-  // falls back to the default file key by key, so a half-translated theme
-  // shows English for the rest rather than raw keys.
+  // Shopify's locale files may open with a /* … */ header: not JSON, so it goes first.
+  const localeJSON = (txt: string | undefined) => tryJSON<any>(txt?.replace(/^\uFEFF?\s*\/\*[\s\S]*?\*\//, ""));
+  const locale = localeJSON(localeKey ? files[localeKey] : undefined) ?? {};
+  // The shopper's language. `t` looks a key up in three places, first hit wins:
+  //   1. the translation stored from the dashboard (Translate & Adapt, 0096)
+  //   2. the theme's own locales/<language>.json (Shopify names Arabic ar.json,
+  //      or ar.default.json when Arabic is the default)
+  //   3. the theme's default file, so a half-translated theme shows the
+  //      default language for the rest rather than raw keys.
   const shopperLocale = input.locale === "ar" ? "ar" : "en";
-  const arKey =
-    shopperLocale === "ar"
-      ? Object.keys(files).find((k) => /^locales\/ar(?:-[\w]+)?(?:\.default)?\.json$/i.test(k))
-      : undefined;
-  const localeAr = arKey && arKey !== localeKey ? tryJSON<any>(files[arKey]) : null;
+  const language = String(input.language || shopperLocale).toLowerCase();
+  const sourceLanguage = (localeKey?.match(/^locales\/([\w-]+?)(?:\.default)?\.json$/i)?.[1] ?? "en").toLowerCase();
+  const languageKey = language !== sourceLanguage ? localeFileFor(files, language) : null;
+  const localeOwn = languageKey && languageKey !== localeKey ? localeJSON(files[languageKey]) : null;
+  const stored: Record<string, string> = input.themeTranslations ?? {};
   const lookup = (root: any, parts: string[]): any => {
     let cur: any = root;
     for (const p of parts) {
@@ -618,11 +658,8 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     return cur;
   };
   const translate = (key: unknown, ...args: any[]): string => {
-    const parts = String(key ?? "").split(".");
-    const fromAr = localeAr ? lookup(localeAr, parts) : undefined;
-    const cur: any = fromAr !== undefined ? fromAr : lookup(locale, parts);
-    if (cur === undefined) return String(key ?? "");
-    let out = typeof cur === "string" ? cur : String(key ?? "");
+    const k = String(key ?? "");
+    const parts = k.split(".");
     // liquidjs hands named filter arguments over as [key, value] pairs.
     const named: Record<string, unknown> = {};
     for (const a of args) {
@@ -630,13 +667,29 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       else if (a && typeof a === "object" && !Array.isArray(a)) Object.assign(named, a);
     }
     // Shopify pluralises with a `count` argument (key.one / key.other).
-    if ("count" in named && cur && typeof cur === "object") {
-      const n = Number(named.count);
-      const form = n === 0 ? "zero" : n === 1 ? "one" : "other";
-      out = String((cur as any)[form] ?? (cur as any).other ?? String(key ?? ""));
+    const n = Number(named.count);
+    const form = "count" in named ? (n === 0 ? "zero" : n === 1 ? "one" : "other") : "";
+    // 1. stored from the dashboard (flat keys; plural forms as "key.one").
+    let cur: any =
+      typeof stored[k] === "string"
+        ? stored[k]
+        : form
+          ? (stored[`${k}.${form}`] ?? (form === "zero" ? undefined : stored[`${k}.other`]))
+          : undefined;
+    // 2. the theme's own file for this language, 3. its default file.
+    if (typeof cur === "string") used?.add(cur);
+    if (cur === undefined) {
+      const fromOwn = localeOwn ? lookup(localeOwn, parts) : undefined;
+      cur = fromOwn !== undefined ? fromOwn : lookup(locale, parts);
+    }
+    if (cur === undefined) return k;
+    let out = typeof cur === "string" ? cur : k;
+    if (form && cur && typeof cur === "object") {
+      out = String((cur as any)[form] ?? (cur as any).other ?? k);
     }
     return out.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) =>
-      k in named ? String(named[k]) : m,
+      // nil prints nothing, as {{ x }} does in Liquid.
+      k in named ? String(named[k] ?? "") : m,
     );
   };
 
@@ -725,8 +778,8 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     handle: "main-menu",
     title: "Main menu",
     items: [
-      { title: "Home", url: "/", children: [] },
-      { title: "Shop all", url: "/collections/all", children: [] },
+      { title: byHash(input.storeText, "Home"), url: "/", children: [] },
+      { title: byHash(input.storeText, "Shop all"), url: "/collections/all", children: [] },
       ...catalog.collections
         .filter((c) => c.handle !== "all")
         .slice(0, 8)
@@ -886,12 +939,12 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   // root_url: the language being shown is the shop itself (as on Shopify, so
   // links a theme builds from request.locale.root_url need no detour); the
   // other one is <mount>/<code>, which switches and comes back.
-  const langRoot = (code: "en" | "ar") => (code === shopperLocale ? routes.root_url : `${mount}/${code}`);
-  const languages = {
-    en: { iso_code: "en", endonym_name: "English", name: "English", primary: true, root_url: langRoot("en") },
-    ar: { iso_code: "ar", endonym_name: "العربية", name: "Arabic", primary: false, root_url: langRoot("ar") },
-  };
-  const currentLanguage = shopperLocale === "ar" ? languages.ar : languages.en;
+  // The store's published languages (store_locales, 0095; English + Arabic
+  // without it), as theme-i18n's languageDrop builds them.
+  const storeLanguages = input.languages?.length ? input.languages : FALLBACK_LANGUAGES.map((l) => ({ ...l }));
+  const availableLanguages = publishedLanguages(storeLanguages).map((l) => languageDrop(l.code, storeLanguages, language, mount));
+  const currentLanguage =
+    availableLanguages.find((l) => l.iso_code === language) ?? languageDrop(language, storeLanguages, language, mount);
 
   const globals: Record<string, unknown> = {
     // A global `link_list` / `collection` setting must reach the theme as the
@@ -970,7 +1023,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     localization: {
       language: currentLanguage,
       country: { iso_code: "EG", name: "Egypt", currency: { iso_code: currency, symbol: currency } },
-      available_languages: [languages.en, languages.ar],
+      available_languages: availableLanguages,
       available_countries: [],
       market: { handle: "main", id: "main" },
     },
@@ -1357,11 +1410,15 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
         id: bid,
         type: bt,
         settings: resolveTypedSettings(
-          {
-            ...(sc.blockTypes[bt]?.defaults ?? {}),
-            ...(b.settings ?? {}),
-            ...(override.blocks?.[bid] ?? {}),
-          },
+          swapTextSettings(
+            {
+              ...(sc.blockTypes[bt]?.defaults ?? {}),
+              ...(b.settings ?? {}),
+              ...(override.blocks?.[bid] ?? {}),
+            },
+            sc.blockTypes[bt]?.types ?? {},
+            swapSetting,
+          ),
           sc.blockTypes[bt]?.types ?? {},
         ),
         shopify_attributes: "",
@@ -1374,7 +1431,11 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
         return {
           id: bid,
           type: b.type,
-          settings: { ...b.settings, ...(override.blocks?.[bid] ?? {}) },
+          settings: swapTextSettings(
+            { ...b.settings, ...(override.blocks?.[bid] ?? {}) },
+            sc.blockTypes[b.type]?.types ?? {},
+            swapSetting,
+          ),
           shopify_attributes: "",
         };
       });
@@ -1383,11 +1444,15 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       id,
       type,
       settings: resolveTypedSettings(
-        {
-          ...sc.allDefaults,
-          ...(instance?.settings ?? {}),
-          ...(override.settings ?? {}),
-        },
+        swapTextSettings(
+          {
+            ...sc.allDefaults,
+            ...(instance?.settings ?? {}),
+            ...(override.settings ?? {}),
+          },
+          sc.types,
+          swapSetting,
+        ),
         sc.types,
       ),
       blocks,
@@ -1403,7 +1468,9 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       ? ` data-sf-key="${escapeHtml(sectionKey(scope, String(id)))}" data-sf-name="${escapeHtml(sc.name || type)}" data-sf-type="${escapeHtml(type)}"`
       : "";
     try {
-      const html = await engine.parseAndRender(src, { ...globals, section });
+      // Snippets see the global objects, and the section that rendered them
+      // (Shopify does both; Dawn 16's header menu snippet relies on it).
+      const html = await engine.parseAndRender(src, { ...globals, section }, { globals: { ...globals, section } });
       return `<div class="shopify-section shopify-section--${type}" id="shopify-section-${id}"${inspectAttrs}>${html}</div>`;
     } catch (e) {
       return `<!-- section "${type}" failed: ${escapeHtml((e as Error).message)} -->`;
@@ -1462,6 +1529,20 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     engine.registerTag(name, { parse() {}, render: () => "" });
   }
 
+  // ---- Parse check (the hardcoded-text tool) ---------------------------------
+  if (input.parseCheck) {
+    const errors: Record<string, string> = {};
+    for (const p of input.parseCheck.paths) {
+      try {
+        engine.parse(String(files[p] ?? ""));
+      } catch (e) {
+        errors[p] = (e as Error).message;
+      }
+    }
+    input.parseCheck.onResult(errors);
+    return "";
+  }
+
   // ---- Page content ---------------------------------------------------------
   async function renderTemplate(name: string): Promise<string | null> {
     const json = tryJSON<any>(files[`templates/${name}.json`]);
@@ -1477,7 +1558,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     const liquid = files[`templates/${name}.liquid`];
     if (liquid != null) {
       try {
-        return await engine.parseAndRender(liquid, globals);
+        return await engine.parseAndRender(liquid, globals, { globals });
       } catch (e) {
         return `<!-- template "${name}" failed: ${escapeHtml((e as Error).message)} -->${fallbackTemplate(route, catalog, mount, money)}`;
       }
@@ -1510,10 +1591,11 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   let html: string;
   if (layoutSrc) {
     try {
-      html = await engine.parseAndRender(layoutSrc, {
-        ...globals,
-        content_for_layout: content,
-      });
+      html = await engine.parseAndRender(
+        layoutSrc,
+        { ...globals, content_for_layout: content },
+        { globals: { ...globals, content_for_layout: content } },
+      );
     } catch (e) {
       html = `<!doctype html><html><head><title>${escapeHtml(globals.page_title)}</title></head><body><!-- layout failed: ${escapeHtml((e as Error).message)} -->${content}</body></html>`;
     }
@@ -1540,17 +1622,17 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
 
   // An Arabic page is right-to-left from its first byte, not after the
   // injected script flips it once the page has already been drawn.
-  if (shopperLocale === "ar") html = arabicHtmlTag(html);
+  if (isRtl(language)) html = rtlHtmlTag(html, language);
 
   return html;
 }
 
-/** <html ...> with lang="ar" dir="rtl", whatever the theme wrote there. */
-function arabicHtmlTag(html: string): string {
+/** <html ...> with lang="<code>" dir="rtl", whatever the theme wrote there. */
+function rtlHtmlTag(html: string, code: string): string {
   return html.replace(/<html\b([^>]*)>/i, (_m, attrs: string) => {
     const rest = String(attrs)
       .replace(/\s(?:lang|dir)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
       .replace(/\s(?:lang|dir)(?=[\s>]|$)/gi, "");
-    return `<html lang="ar" dir="rtl"${rest}>`;
+    return `<html lang="${escapeHtml(code)}" dir="rtl"${rest}>`;
   });
 }

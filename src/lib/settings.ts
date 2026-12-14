@@ -266,6 +266,8 @@ export const SECTIONS: Section[] = [
     label: { ar: "اللغات", en: "Languages" },
     desc: { ar: "لغات المتجر", en: "Store languages" },
     icon: "globe",
+    // The languages are rows in store_locales (0095); this card opens that screen.
+    href: "/settings/languages",
     fields: [
       { key: "default_language", label: { ar: "اللغة الافتراضية", en: "Default language" }, type: "select", half: true,
         options: sel(["ar","العربية","Arabic"],["en","الإنجليزية","English"]) },

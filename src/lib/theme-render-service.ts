@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
+import { getStoreLanguages, renderTextFor, themeTranslationsFor } from "@/lib/theme-i18n-server";
+import { byHash } from "@/lib/theme-i18n";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import * as storage from "@/lib/storage";
 import { renderThemePage, type FileMap, type RenderRoute } from "@/lib/liquid-render";
@@ -7,6 +9,7 @@ import {
   getCatalog,
   loadProductDetail,
   searchProducts,
+  type MenuItemDef,
   type ProductDrop,
 } from "@/lib/storefront-data";
 import { aiRankSearch } from "@/lib/ai-search";
@@ -79,7 +82,11 @@ type StaticBundle = {
 };
 type Bundle = LiquidBundle | StaticBundle;
 
-const bundleCache = new Map<string, { at: number; bundle: Bundle }>();
+// On globalThis: the storefront route and the dashboard's actions are separate
+// bundles, and a purge in one (a code edit, the hardcoded-text tool, a revert)
+// must reach the copy the storefront renders from.
+const bundleCache: Map<string, { at: number; bundle: Bundle }> = ((globalThis as { __themeBundleCache?: Map<string, { at: number; bundle: Bundle }> }).__themeBundleCache ??=
+  new Map());
 
 /**
  * Building a bundle from scratch costs ~100 storage round trips (a recursive
@@ -331,6 +338,14 @@ export async function loadCustomization(themeId: string): Promise<ThemeCustomiza
   return value;
 }
 
+/** A theme's source files as text (Liquid themes only), for scanning its
+ *  translatable keys. `fresh` skips the caches: right after an upload or edit. */
+export async function loadThemeFiles(themeId: string, fresh = false): Promise<Record<string, string> | null> {
+  const bundle = await loadBundle(themeId, fresh);
+  if ("error" in bundle || bundle.kind !== "liquid") return null;
+  return bundle.files;
+}
+
 /** The customizer's editable view of a theme: sections, settings, templates. */
 export async function getThemeMap(
   themeId: string,
@@ -449,9 +464,22 @@ export type StorefrontRequest = {
    * its locales/<lang>.json. Absent means English, as before.
    */
   locale?: Locale;
+  /**
+   * The shopper's language code from store_locales ("en", "ar", "fr"…): the
+   * theme's `t` filter reads stored translations for it first, and the
+   * language selector lists the store's published languages. Absent: the
+   * same as `locale`.
+   */
+  language?: string;
 };
 
-export type StorefrontResponse = { html: string; status: number };
+export type StorefrontResponse = {
+  html: string;
+  status: number;
+  /** Stored translations this page shows (Translate & Adapt): the in-browser
+   *  machine translator leaves them alone in "fallback" mode. */
+  translated?: string[];
+};
 
 function errorPage(message: string): StorefrontResponse {
   return {
@@ -655,23 +683,55 @@ export async function renderStorefront(
       ? { ...bundle.files, ...resolveOverrideKeys(bundle.files, overrides) }
       : bundle.files;
 
+    // Translate & Adapt: the store's languages and the stored translations of
+    // the theme's own text for this shopper's language (none before 0095/0096).
+    const language = req.language ?? locale;
+    const [languages, themeTranslations, text] = await Promise.all([
+      getStoreLanguages(),
+      themeTranslationsFor(req.themeId, files, language),
+      renderTextFor(req.themeId, files, language),
+    ]);
+    // Phase 2: menus and the shop's own text in this language, matched by text.
+    const used = new Set<string>();
+    const swap = (v: unknown): string => {
+      const s = String(v ?? "");
+      const t = byHash(text.store, s);
+      if (t !== s) used.add(t);
+      return t;
+    };
+    const swapItems = (items: MenuItemDef[]): MenuItemDef[] =>
+      items.map((i) => ({ ...i, title: swap(i.title), children: swapItems(i.children ?? []) }));
+    const localCatalog = Object.keys(text.store).length
+      ? {
+          ...catalog,
+          shop: { ...catalog.shop, name: swap(catalog.shop.name), description: swap(catalog.shop.description) },
+          menus: catalog.menus.map((m) => ({ ...m, items: swapItems(m.items) })),
+        }
+      : catalog;
+
     const html = await renderThemePage({
       files,
       assetBase: bundle.assetBase,
       assetVersion: bundle.version,
       mount,
-      catalog,
+      catalog: localCatalog,
       route,
       cssAssets: bundle.cssAssets,
-      shopName: req.shopName,
+      shopName: req.shopName ? swap(req.shopName) : req.shopName,
       customization: req.customization ?? (await loadCustomization(req.themeId)),
       collectLinks: req.collectLinks,
       inspect: req.inspect,
       locale,
+      language,
+      languages,
+      themeTranslations,
+      settingText: text.settings,
+      storeText: text.store,
+      usedTranslations: used,
     });
     // A product page tells Meta which product was viewed, by SKU (the catalog's id).
     const viewed = pixel && route.type === "product" ? productViewEvent(route) : "";
-    return { status, html: injectHead(html, headSnippet + viewed) };
+    return { status, html: injectHead(html, headSnippet + viewed), translated: [...used] };
   } catch (e) {
     return errorPage(`Render error: ${(e as Error).message}`);
   }
@@ -707,4 +767,58 @@ function productViewEvent(route: RenderRoute): string {
   } catch {
     return "";
   }
+}
+
+// ---- Checks for the hardcoded-text tool (Translate & Adapt) ------------------
+/**
+ * Parse files with the storefront's own Liquid engine (its custom tags
+ * included), with `overrides` in place of what is stored. Returns path →
+ * error for every file that does not parse.
+ */
+export async function liquidParseErrors(themeId: string, overrides: Record<string, string>): Promise<Record<string, string>> {
+  const bundle = await loadBundle(themeId, false);
+  if ("error" in bundle || bundle.kind !== "liquid") return {};
+  const files = { ...bundle.files, ...overrides };
+  let errors: Record<string, string> = {};
+  await renderThemePage({
+    files,
+    assetBase: bundle.assetBase,
+    mount: "/shop",
+    catalog: await getCatalog("/shop"),
+    route: { type: "index", path: "/", query: {}, page: 1 },
+    parseCheck: { paths: Object.keys(overrides), onResult: (e) => (errors = e) },
+  });
+  return errors;
+}
+
+/** What a rendered page reports as broken: `section "x" failed`, `template
+ *  "y" failed`, `layout failed` (the renderer keeps going and leaves these). */
+export function renderFailureMarkers(html: string): string[] {
+  return [...html.matchAll(/<!-- (section "[^"]+" failed|template "[^"]+" failed|layout failed)/g)].map((m) => m[1]);
+}
+
+/**
+ * Render the home page and one product page (where most hardcoded text
+ * lives) and list their failure markers. `overrides` render unsaved content;
+ * `fresh` re-reads the stored files.
+ */
+export async function themeRenderFailures(themeId: string, opts: { overrides?: Record<string, string>; fresh?: boolean } = {}): Promise<string[]> {
+  const catalog = await getCatalog("/shop");
+  const product = catalog.products[0]?.handle;
+  const paths = ["/", ...(product ? [`/products/${product}`] : [])];
+  const out = new Set<string>();
+  for (const path of paths) {
+    const res = await renderStorefront({
+      themeId,
+      mount: "/shop",
+      path,
+      query: {},
+      cartLines: [],
+      fresh: opts.fresh,
+      fileOverrides: opts.overrides,
+    });
+    for (const m of renderFailureMarkers(res.html)) out.add(m);
+    if (/<body>Render error:/.test(res.html)) out.add("render error");
+  }
+  return [...out];
 }

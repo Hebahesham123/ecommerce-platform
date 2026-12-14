@@ -6,6 +6,8 @@ import * as storage from "@/lib/storage";
 import { purgeThemeBundle } from "@/lib/theme-render-service";
 import { mimeForPath, isEditablePath } from "@/lib/themes";
 import { requireAdmin } from "@/lib/admin-guard";
+import { rescanThemeQuietly, scanAffects } from "@/lib/theme-scan";
+import { writeThemeFile } from "@/lib/theme-file-write";
 
 const BUCKET = "themes";
 
@@ -113,44 +115,20 @@ export async function saveThemeFile(
   }
 
   try {
-    const supabase = getServerSupabase();
-    const prefix = await themePrefix(themeId);
-    const full = `${prefix}/${path}`;
-
-    // Keep the uploaded original the first time this file is touched.
-    let modified = true;
+    // Keeps the uploaded original the first time this file is touched (so
+    // Revert works), then uploads. Liquid and JSON get a short cache header:
+    // they are read by the renderer, not by browsers (lib/theme-file-write).
+    let modified: boolean;
     try {
-      const { data: existing } = await supabase
-        .from("theme_file_edits")
-        .select("id")
-        .eq("theme_id", themeId)
-        .eq("path", path)
-        .maybeSingle();
-      if (!existing) {
-        const { data: current } = await storage.download(BUCKET, full);
-        const originalContent = current ? await current.text() : "";
-        await supabase
-          .from("theme_file_edits")
-          .insert({ theme_id: themeId, path, original_content: originalContent });
-      }
-    } catch {
-      // No edit history table — saving still works, revert just won't.
-      modified = false;
+      modified = (await writeThemeFile(themeId, path, content, await themePrefix(themeId))).modified;
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
     }
 
-    // Liquid and JSON are read by the RENDERER, never by a browser, and only
-    // once per bundle rebuild - so there is nothing to gain from a long cache
-    // header and an hour of stale theme to lose. Assets (css, js, images) keep
-    // the year: they are served to shoppers and already carry a version token.
-    const isSource = /\.(liquid|json)$/i.test(path);
-    const { error } = await storage.upload(BUCKET, full, new TextEncoder().encode(content), {
-      contentType: mimeForPath(path),
-      upsert: true,
-      cacheControl: isSource ? "60" : "31536000",
-    });
-    if (error) return { ok: false, error };
-
     await purgeThemeBundle(themeId);
+    // Translate & Adapt: a changed locale file changes the keys (and a changed
+    // English string turns its translations outdated).
+    if (scanAffects(path)) await rescanThemeQuietly(themeId);
     revalidatePath(`/online-store/themes/${themeId}/code`);
     return { ok: true, data: { modified } };
   } catch (e) {
@@ -192,6 +170,7 @@ export async function revertThemeFile(
       .eq("path", path);
 
     await purgeThemeBundle(themeId);
+    if (scanAffects(path)) await rescanThemeQuietly(themeId);
     revalidatePath(`/online-store/themes/${themeId}/code`);
     return { ok: true, data: { content: original } };
   } catch (e) {
