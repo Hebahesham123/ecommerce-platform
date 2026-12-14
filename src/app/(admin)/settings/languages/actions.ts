@@ -3,8 +3,22 @@
 import { requireAdmin } from "@/lib/admin-guard";
 import { writeAudit } from "@/lib/audit";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { invalidateStoreLanguages, invalidateThemeTranslations, isMissingTable, readStoreLanguages } from "@/lib/theme-i18n-server";
-import { LANGUAGE_NAMES, languageName, validLanguageCode, type LanguageRow } from "@/lib/theme-i18n";
+import {
+  MACHINE_MODE_ROW,
+  THEME_SETTING,
+  cleanMachineMode,
+  invalidateStoreLanguages,
+  invalidateThemeTranslations,
+  isMissingTable,
+  machineMode,
+  readStoreLanguages,
+  storedLineage,
+  supabaseRepo,
+  themeSourceLanguage,
+  type MachineMode,
+} from "@/lib/theme-i18n-server";
+import { LANGUAGE_NAMES, languageName, progressOf, themeStrings, validLanguageCode, type LanguageRow } from "@/lib/theme-i18n";
+import { getPublishedThemeId, loadThemeFiles } from "@/lib/theme-render-service";
 
 /**
  * Settings → Languages (store_locales, 0095). Add a language (unpublished, so
@@ -133,6 +147,76 @@ export async function removeLanguage(code: string): Promise<R<{ code: string }>>
     if (error) throw error;
     await done("languages.remove", `Language ${c} removed (its translations are kept)`, { code: c }, row, null);
     return { ok: true, data: { code: c } };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+// ---- machine translation (Translate & Adapt, phase 2) -------------------------------
+
+export type MachineView = {
+  mode: MachineMode;
+  /** Per target language: how much of the theme (its keys and text settings) has a translation. */
+  coverage: { code: string; name: string; endonym: string; translated: number; total: number; pct: number }[];
+};
+
+export async function getMachineTranslation(): Promise<R<MachineView>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    invalidateThemeTranslations();
+    const mode = await machineMode();
+    const coverage: MachineView["coverage"] = [];
+    const themeId = await getPublishedThemeId();
+    const lineage = themeId ? await storedLineage(themeId) : null;
+    if (lineage) {
+      const { rows } = await readStoreLanguages();
+      const files = themeId ? await loadThemeFiles(themeId) : null;
+      const source = files ? themeSourceLanguage(files) : "en";
+      const repo = supabaseRepo();
+      for (const l of rows) {
+        if (l.code === source) continue;
+        const items = [
+          ...(await themeStrings(repo, lineage, l.code)),
+          ...(await themeStrings(repo, { type: THEME_SETTING, id: lineage }, l.code)),
+        ];
+        const p = progressOf(items);
+        coverage.push({
+          code: l.code,
+          ...languageName(l.code),
+          translated: p.translated,
+          total: p.total,
+          pct: p.total ? Math.round((p.translated / p.total) * 100) : 0,
+        });
+      }
+    }
+    return { ok: true, data: { mode, coverage } };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+export async function setMachineTranslation(mode: string): Promise<R<{ mode: MachineMode }>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  if (!["on", "fallback", "off"].includes(String(mode))) return { ok: false, error: "bad_mode" };
+  try {
+    const before = await machineMode();
+    const next = cleanMachineMode({ mode });
+    const { error } = await getServerSupabase()
+      .from("store_settings")
+      .upsert({ id: MACHINE_MODE_ROW, data: { mode: next } }, { onConflict: "id" });
+    if (error) throw error;
+    invalidateThemeTranslations();
+    await writeAudit({
+      action: "languages.machine_translation",
+      subject: MACHINE_MODE_ROW,
+      summary: `Machine translation: ${before} → ${next}`,
+      before: { mode: before },
+      after: { mode: next },
+      meta: { code: MACHINE_MODE_ROW },
+    });
+    return { ok: true, data: { mode: next } };
   } catch (e) {
     return { ok: false, error: errorOf(e) };
   }

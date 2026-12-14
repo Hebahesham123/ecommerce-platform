@@ -3,8 +3,12 @@ import { aiComplete, aiEnabled } from "@/lib/ai";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import {
   FALLBACK_LANGUAGES,
+  MENU_ITEM,
+  SHOP_TEXT,
   THEME_KEY,
+  THEME_SETTING,
   cleanLanguages,
+  currentByHash,
   defaultLocaleFile,
   extractThemeKeys,
   registerThemeKeys,
@@ -184,6 +188,7 @@ type Caches = {
   lang: { at: number; rows: LanguageRow[]; fromTable: boolean } | null;
   lineage: Map<string, { at: number; lineage: string | null }>;
   map: Map<string, { at: number; map: Record<string, string> }>;
+  machine?: { at: number; mode: MachineMode } | null;
 };
 const caches: Caches = ((globalThis as { __themeI18nCaches?: Caches }).__themeI18nCaches ??= {
   lang: null,
@@ -247,6 +252,7 @@ const MAP_TTL_MS = 5 * 60_000;
 export function invalidateThemeTranslations(): void {
   caches.map.clear();
   caches.lineage.clear();
+  caches.machine = null;
 }
 
 /** The language a theme is written in: its default locale file's name ("en"). */
@@ -279,9 +285,115 @@ export async function themeTranslationsFor(themeId: string, files: FileMap, lang
   return map;
 }
 
+/** One cached map per (key, language): five minutes, cleared on every save. */
+async function cachedMap(key: string, load: () => Promise<Record<string, string>>): Promise<Record<string, string>> {
+  const hit = caches.map.get(key);
+  if (hit && Date.now() - hit.at < MAP_TTL_MS) return hit.map;
+  let map: Record<string, string> = {};
+  try {
+    map = await load();
+  } catch {
+    map = {};
+  }
+  caches.map.set(key, { at: Date.now(), map });
+  return map;
+}
+
+/**
+ * Phase 2: what the renderer swaps by text. `settings` holds the theme's text
+ * settings, `store` the menus and the shop's name and description, each keyed
+ * by the hash of the current English (outdated translations are left out).
+ * Both {} in the theme's own language, without a lineage, or without 0096.
+ */
+export async function renderTextFor(
+  themeId: string,
+  files: FileMap,
+  language: string,
+): Promise<{ settings: Record<string, string>; store: Record<string, string> }> {
+  if (!isSupabaseConfigured() || !language || language === themeSourceLanguage(files)) return { settings: {}, store: {} };
+  const lineage = await storedLineage(themeId);
+  const [settings, store] = await Promise.all([
+    lineage
+      ? cachedMap(`setting|${lineage}|${language}`, () => currentByHash(supabaseRepo(), { type: THEME_SETTING, id: lineage }, language))
+      : {},
+    storeTextFor(language),
+  ]);
+  return { settings, store };
+}
+
+/** Menus and the shop's name/description in `language`, by the hash of their
+ *  current text ({} without translations or without 0096). Also read by the
+ *  app's menus API (?lang). */
+export async function storeTextFor(language: string): Promise<Record<string, string>> {
+  if (!isSupabaseConfigured() || !language) return {};
+  const repo = supabaseRepo();
+  const [menus, shop] = await Promise.all([
+    cachedMap(`menu|${language}`, () => currentByHash(repo, { type: MENU_ITEM, id: "" }, language)),
+    cachedMap(`shop|${language}`, () => currentByHash(repo, { type: SHOP_TEXT, id: "" }, language)),
+  ]);
+  return { ...menus, ...shop };
+}
+
+// ---- machine translation in the browser ---------------------------------------------------
+
+/** on: the in-browser translator works on all text still in the source
+ *  language; fallback: only on text that has no stored translation; off:
+ *  never (no text leaves the page). */
+export type MachineMode = "on" | "fallback" | "off";
+export const MACHINE_MODE_ROW = "machine_translation";
+export const cleanMachineMode = (raw: unknown): MachineMode => {
+  const m = (raw as { mode?: unknown } | null)?.mode;
+  return m === "on" || m === "off" ? m : "fallback";
+};
+
+/** The store's machine-translation mode (store_settings, no migration), cached for a minute. */
+export async function machineMode(): Promise<MachineMode> {
+  const c = caches.machine;
+  if (c && Date.now() - c.at < LANG_TTL_MS) return c.mode;
+  let mode: MachineMode = "fallback";
+  if (isSupabaseConfigured()) {
+    try {
+      const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", MACHINE_MODE_ROW).maybeSingle();
+      mode = cleanMachineMode(data?.data);
+    } catch {
+      /* the default */
+    }
+  }
+  caches.machine = { at: Date.now(), mode };
+  return mode;
+}
+
+// ---- the glossary ---------------------------------------------------------------------------
+
+/** Seeded once for Arabic (a deleted term stays deleted): the cart is
+ *  "سلة التسوق" (never "حقيبتك"), checkout is "إتمام الشراء". */
+export const GLOSSARY_SEED: { locale: string; term: string; translation: string; note: string }[] = [
+  { locale: "ar", term: "Cart", translation: "سلة التسوق", note: "Never «حقيبتك» for the cart." },
+  { locale: "ar", term: "Bag", translation: "سلة التسوق", note: "In a cart context: the cart, not a handbag." },
+  { locale: "ar", term: "Checkout", translation: "إتمام الشراء", note: "A noun, gender-neutral." },
+];
+export const GLOSSARY_SEEDED_ROW = "translation_glossary_seeded";
+
+export async function ensureGlossarySeed(): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const sb = getServerSupabase();
+  const { data } = await sb.from("store_settings").select("id").eq("id", GLOSSARY_SEEDED_ROW).maybeSingle();
+  if (data) return;
+  const { error } = await sb
+    .from("translation_glossary")
+    .upsert(GLOSSARY_SEED, { onConflict: "locale,term", ignoreDuplicates: true });
+  if (error) fail(error);
+  await sb.from("store_settings").upsert({ id: GLOSSARY_SEEDED_ROW, data: { at: new Date().toISOString() } });
+}
+
 // ---- scanning ------------------------------------------------------------------------
 
+export type Counts = Awaited<ReturnType<typeof registerThemeKeys>>;
+
 export type ScanResult = {
+  /** Phase 2: the theme's text settings, and the menus and shop text. */
+  settings?: Counts;
+  store?: Counts;
   lineage: string;
   suggested: string;
   file: string | null;
@@ -299,7 +411,15 @@ export type ScanResult = {
  * declared name; it is stored on the theme the first time. Throws
  * MigrationMissing without 0096.
  */
-export async function scanThemeFiles(themeId: string, files: FileMap, uploadName: string): Promise<ScanResult> {
+export type ScanExtras = {
+  /** extractSettingTexts(files, customization): field → text. */
+  settings?: Record<string, string>;
+  /** Menus and the shop's name/description: field → text. */
+  menus?: Record<string, string>;
+  shop?: Record<string, string>;
+};
+
+export async function scanThemeFiles(themeId: string, files: FileMap, uploadName: string, extras: ScanExtras = {}): Promise<ScanResult> {
   const sb = getServerSupabase();
   const suggested = themeLineage(files, uploadName);
   const { data, error } = await sb.from("themes").select("lineage").eq("id", themeId).maybeSingle();
@@ -311,16 +431,37 @@ export async function scanThemeFiles(themeId: string, files: FileMap, uploadName
     if (upErr) fail(upErr);
   }
   const { file, keys } = extractThemeKeys(files);
-  const counts = await registerThemeKeys(supabaseRepo(), lineage, keys, new Date());
+  const repo = supabaseRepo();
+  const now = new Date();
+  const counts = await registerThemeKeys(repo, lineage, keys, now);
+  const settings = extras.settings ? await registerThemeKeys(repo, { type: THEME_SETTING, id: lineage }, extras.settings, now) : undefined;
+  let store: Counts | undefined;
+  if (extras.menus && extras.shop) {
+    const m = await registerThemeKeys(repo, { type: MENU_ITEM, id: "" }, extras.menus, now);
+    const sh = await registerThemeKeys(repo, { type: SHOP_TEXT, id: "" }, extras.shop, now);
+    store = {
+      total: m.total + sh.total,
+      added: m.added + sh.added,
+      changed: m.changed + sh.changed,
+      restored: m.restored + sh.restored,
+      removed: m.removed + sh.removed,
+      unchanged: m.unchanged + sh.unchanged,
+    };
+  }
   invalidateThemeTranslations();
-  return { lineage, suggested, file, ...counts };
+  return { lineage, suggested, file, ...counts, settings, store };
 }
 
 /** Scan, but never fail the caller (upload, publish and file save call this). */
-export async function scanThemeQuietly(themeId: string, files: FileMap | null, uploadName: string): Promise<ScanResult | null> {
+export async function scanThemeQuietly(
+  themeId: string,
+  files: FileMap | null,
+  uploadName: string,
+  extras: ScanExtras = {},
+): Promise<ScanResult | null> {
   if (!files || !isSupabaseConfigured()) return null;
   try {
-    return await scanThemeFiles(themeId, files, uploadName);
+    return await scanThemeFiles(themeId, files, uploadName, extras);
   } catch (e) {
     if (!(e instanceof MigrationMissing)) console.error("[theme-i18n] scan failed:", (e as Error).message);
     return null;
@@ -335,4 +476,4 @@ export async function themeAi(): Promise<AiCall | null> {
   return (req) => aiComplete({ system: req.system, prompt: req.prompt, maxTokens: req.maxTokens, fast: true, timeoutMs: 60_000 });
 }
 
-export { THEME_KEY };
+export { MENU_ITEM, SHOP_TEXT, THEME_KEY, THEME_SETTING };
