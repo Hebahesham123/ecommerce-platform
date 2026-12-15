@@ -753,7 +753,7 @@ console.log("\n18. Beauty Bar theme edit: a space before each heading accent (sc
   const before = {
     "sections/category-circles.liquid": `<h2 class="cc__heading">\n  {{ section.settings.heading }}\n  {%- if section.settings.heading_italic != blank -%} <em class="cc__heading-em">{{ section.settings.heading_italic }}</em>{%- endif -%}\n</h2>`,
     "sections/price-tiers.liquid": `<h2 class="pt__heading">\n  {{ section.settings.heading }}\n  {%- if section.settings.heading_italic != blank -%}\n    <em class="pt__heading-em">{{ section.settings.heading_italic }}</em>\n  {%- endif -%}\n</h2>`,
-    "sections/offer-ticker-bar.liquid": `<span class="ot__line">\n  {%- if section.settings.offer_lead != blank -%}\n    <strong class="ot__lead">{{ section.settings.offer_lead }}</strong>\n  {%- endif -%}\n  {%- if section.settings.offer_rest != blank -%}\n    <span class="ot__rest">{{ section.settings.offer_rest }}</span>\n  {%- endif -%}\n</span>`,
+    "sections/offer-ticker-bar.liquid": `<style>#ot .ot__lead{\n    letter-spacing:-.01em; margin-right:5px;\n  }</style><span class="ot__line">\n  {%- if section.settings.offer_lead != blank -%}\n    <strong class="ot__lead">{{ section.settings.offer_lead }}</strong>\n  {%- endif -%}\n  {%- if section.settings.offer_rest != blank -%}\n    <span class="ot__rest">{{ section.settings.offer_rest }}</span>\n  {%- endif -%}\n</span>`,
   };
   const after = {};
   for (const [file, find, replace, times] of TE.EDITS) {
@@ -771,11 +771,11 @@ console.log("\n18. Beauty Bar theme edit: a space before each heading accent (sc
   const settings = { heading: "Shop", heading_italic: "By Category", offer_lead: "Extra 10% off", offer_rest: "— tap to copy your code" };
   const enB = await renderP(page(before, settings), "en");
   const enA = await renderP(page(after, settings), "en");
-  ok("before: «Shop<em» and «</strong><span» (the bug)", /Shop<em class="cc__heading-em">/.test(enB) && /<\/strong><span class="ot__rest">/.test(enB));
+  ok("before: «Shop<em», and the offer gap is a physical margin-right (the bug)", /Shop<em class="cc__heading-em">/.test(enB) && /margin-right:5px/.test(enB));
   ok("after: exactly one space before each accent", /Shop <em class="cc__heading-em">By Category/.test(enA) && /Shop <em class="pt__heading-em">/.test(enA), visible(enA));
-  ok("after: one space between the offer lead and the rest", /Extra 10% off<\/strong> <span class="ot__rest">— tap/.test(enA));
+  ok("offer bar: the 5px gap is logical (margin-inline-end), no text space added (English unchanged)", /margin-inline-end:5px;/.test(enA) && !/margin-right:5px/.test(enA) && /Extra 10% off<\/strong><span class="ot__rest">— tap/.test(enA));
   const empty = await renderP(page(after, { heading: "Shop", heading_italic: "", offer_lead: "", offer_rest: "tap" }), "en");
-  ok("no accent / no lead: nothing dangling (no stray <em>, the space only starts a line)", !/<em/.test(empty) && /<span class="ot__line"> <span class="ot__rest">tap/.test(empty));
+  ok("no accent: nothing dangling (no stray <em>, no space)", !/<em/.test(empty) && /Shop\s*<\/h2>/.test(empty));
   const ar = await renderP(page(after, { ...settings, heading: "التسوق", heading_italic: "حسب الفئة" }), "ar");
   ok("ar: the Liquid space and the shim's ::before are one collapsible space (no double)", /التسوق <em class="cc__heading-em">/.test(ar) && /em::before\{content:" "\}/.test(ar) && !/التسوق  /.test(ar));
   ok("the logo is not touched", !TE.EDITS.some(([f]) => /header/.test(f)));

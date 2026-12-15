@@ -1,5 +1,5 @@
-// Beauty Bar theme: a real space before each heading's accent <em>, and
-// between the offer bar's bold lead and the rest.
+// Beauty Bar theme: a real space before each heading's accent <em>, and the
+// offer bar's gap after its bold lead on the right side in RTL too.
 //
 // The theme writes `{{ heading }}{%- if heading_italic != blank -%} <em>` and
 // the `-%}` eats every space after it, so the page says "Shop<em>By Category"
@@ -35,7 +35,10 @@ export const EDITS = [
   ["sections/details-zoom.liquid", '<em class="pdz__em">', '{{ \' \' }}<em class="pdz__em">', 1],
   ["sections/customer-review.liquid", '<em class="rv__heading-em">', '{{ \' \' }}<em class="rv__heading-em">', 1],
   ["sections/shop-by-category.liquid", '<em class="sc__heading-em">', '{{ \' \' }}<em class="sc__heading-em">', 1],
-  ["sections/offer-ticker-bar.liquid", '<span class="ot__rest">', '{{ \' \' }}<span class="ot__rest">', 1],
+  // The offer bar's gap is the lead's margin-right: 5px. Physical, so in RTL
+  // it lands before the lead and "10%—" runs into the rest. Logical instead:
+  // the same 5px after the lead in both directions (English unchanged).
+  ["sections/offer-ticker-bar.liquid", "letter-spacing:-.01em; margin-right:5px;", "letter-spacing:-.01em; margin-inline-end:5px;", 1],
 ];
 
 const count = (s, x) => s.split(x).length - 1;
