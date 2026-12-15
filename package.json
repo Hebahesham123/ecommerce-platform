@@ -39,6 +39,7 @@
     "check:translation-prompt": "node scripts/check-translation-prompt.mjs",
     "check:translate-adapt": "node scripts/check-translate-adapt.mjs",
     "check:store-settings": "node scripts/check-store-settings.mjs",
+    "check:theme-files": "node scripts/check-theme-files-private.mjs",
     "check:variants": "node scripts/check-variants-schema.mjs",
     "check:sections": "node scripts/check-section-visibility.mjs",
     "check:note": "node scripts/check-order-note.mjs",

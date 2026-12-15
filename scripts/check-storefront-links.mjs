@@ -70,9 +70,13 @@ ok("a shopify:// pointer is resolved before being treated as external",
 // ---- an edited theme file appears now ---------------------------------------
 // purgeThemeBundle was already called on save, so the bundle was rebuilt
 // immediately - from a CDN that had been told the file was good for a year.
-ok("each file is fetched at a URL that changes when the file does",
-   /function versionedFileUrl\(f: StoredFile\): string/.test(service)
-   && /await fetch\(versionedFileUrl\(f\), \{ cache: "no-store" \}\)/.test(service));
+// Since theme sources stopped being public (check:theme-files), each file is
+// read through the file store's API, which no CDN sits in front of: the
+// current bytes, with no ?v= token needed.
+ok("each file is read as it is now (the file store's API, not a cached public URL)",
+   /return \[rel\(f\.path\), await readSource\(f\)\]/.test(service)
+   && /async function readSource\(f: StoredFile\)[\s\S]{0,200}storage\.download\(BUCKET, where\)/.test(service)
+   && !/fetch\(versionedFileUrl/.test(service));
 // Saving goes through lib/theme-file-write (shared with the hardcoded-text tool).
 const fileWrite = read("src/lib/theme-file-write.ts");
 ok("and source files stop claiming a year",

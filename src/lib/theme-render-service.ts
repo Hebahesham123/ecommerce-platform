@@ -61,7 +61,9 @@ export function invalidateCustomization(id?: string): void {
   else customizationCache.clear();
 }
 
-type StoredFile = { path: string; url: string; mtime?: string };
+/** path: relative to the theme's folder; storagePath: in the bucket (absent in
+ *  bundles cached before it existed: then taken from the public URL). */
+type StoredFile = { path: string; url: string; mtime?: string; storagePath?: string };
 
 // ---- Theme bundle (sources + asset base), cached in memory ------------------
 type LiquidBundle = {
@@ -153,31 +155,33 @@ async function listAll(prefix: string): Promise<StoredFile[]> {
   const files = await storage.listAll(BUCKET, prefix);
   return files.map((f) => ({
     path: f.path.slice(prefix.length + 1),
+    storagePath: f.path,
     url: storage.publicUrl(BUCKET, f.path),
     mtime: f.updatedAt,
   }));
 }
 
-/**
- * The URL to read one file's CURRENT bytes.
- *
- * purgeThemeBundle already drops the assembled bundle, so a code-editor save
- * made the renderer rebuild from storage immediately - and it still served the
- * old theme for the best part of an hour. The reason is one layer further
- * down: files are uploaded with `cacheControl: 31536000` and fetched by their
- * public URL, and `cache: "no-store"` governs Next's own cache, not the CDN in
- * front of storage. The rebuild was fetching a year-old promise.
- *
- * A per-file token derived from its mtime makes the URL change whenever the
- * file does, so the fetch cannot be answered from the edge with the previous
- * bytes - and files that have NOT changed are still cached, which is the
- * reason the long header is there.
- */
-function versionedFileUrl(f: StoredFile): string {
-  const t = f.mtime ? Date.parse(f.mtime) : NaN;
-  if (!Number.isFinite(t)) return f.url;
-  const token = Math.floor(t / 1000).toString(36);
-  return f.url + (f.url.includes("?") ? "&" : "?") + "v=" + token;
+/** A theme source file's current text, read through the file store's API
+ *  (the public /media URL answers 404 for sources). "" when it is missing.
+ *  Always the current bytes: the public URL sat behind a year-long cache, so a
+ *  code-editor save used to need a per-file ?v= token to be seen at all. */
+async function readSource(f: StoredFile): Promise<string> {
+  const where = f.storagePath ?? storagePathOfUrl(f.url);
+  if (!where) return "";
+  const { data, error } = await storage.download(BUCKET, where);
+  if (error || !data) return "";
+  return data.text();
+}
+
+/** ".../themes/<id>/sections/x.liquid?v=1" -> "<id>/sections/x.liquid". */
+export function storagePathOfUrl(url: string): string | null {
+  try {
+    const p = new URL(url).pathname;
+    const i = p.indexOf(`/${BUCKET}/`);
+    return i < 0 ? null : decodeURIComponent(p.slice(i + BUCKET.length + 2));
+  } catch {
+    return null;
+  }
 }
 
 /** A short cache-busting token for a theme's assets: the newest file mtime.
@@ -256,8 +260,10 @@ async function loadBundle(
     const entries = await Promise.all(
       textFiles.map(async (f) => {
         try {
-          const r = await fetch(versionedFileUrl(f), { cache: "no-store" });
-          return [rel(f.path), r.ok ? await r.text() : ""] as const;
+          // Through the file store's API, not the public URL: theme sources
+          // are not public (Caddy @theme_source), and this read is never
+          // answered from a cache with an older copy either.
+          return [rel(f.path), await readSource(f)] as const;
         } catch {
           return [rel(f.path), ""] as const;
         }
@@ -526,8 +532,7 @@ export async function renderStorefront(
       : null;
     const target = match ?? bundle.entry;
     try {
-      const r = await fetch(target.url, { cache: "no-store" });
-      const html = await r.text();
+      const html = await readSource(target);
       const folder = target.url.slice(0, target.url.lastIndexOf("/") + 1);
       return { status: 200, html: injectHead(injectBase(html, folder), headSnippet) };
     } catch (e) {
