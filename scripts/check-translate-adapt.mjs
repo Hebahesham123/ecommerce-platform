@@ -746,6 +746,41 @@ console.log("\n17. RTL: heading accents, text logo, edge spaces, brand names kep
   eq("a memory hit gets the edge back too", r.done.map((d) => d.value), [" — الضغط لنسخ الكود"]);
 }
 
+console.log("\n18. Beauty Bar theme edit: a space before each heading accent (scripts/theme-edits)\n");
+{
+  const TE = await import(new URL("../scripts/theme-edits/beautybar-heading-spaces.mjs", import.meta.url));
+  // The theme's own line shapes, as uploaded.
+  const before = {
+    "sections/category-circles.liquid": `<h2 class="cc__heading">\n  {{ section.settings.heading }}\n  {%- if section.settings.heading_italic != blank -%} <em class="cc__heading-em">{{ section.settings.heading_italic }}</em>{%- endif -%}\n</h2>`,
+    "sections/price-tiers.liquid": `<h2 class="pt__heading">\n  {{ section.settings.heading }}\n  {%- if section.settings.heading_italic != blank -%}\n    <em class="pt__heading-em">{{ section.settings.heading_italic }}</em>\n  {%- endif -%}\n</h2>`,
+    "sections/offer-ticker-bar.liquid": `<span class="ot__line">\n  {%- if section.settings.offer_lead != blank -%}\n    <strong class="ot__lead">{{ section.settings.offer_lead }}</strong>\n  {%- endif -%}\n  {%- if section.settings.offer_rest != blank -%}\n    <span class="ot__rest">{{ section.settings.offer_rest }}</span>\n  {%- endif -%}\n</span>`,
+  };
+  const after = {};
+  for (const [file, find, replace, times] of TE.EDITS) {
+    if (!before[file]) continue;
+    const r = TE.applyEdit(before[file], find, replace, times);
+    ok(`${file}: applies exactly once`, !r.error, r.error);
+    after[file] = r.text;
+    ok(`${file}: a second run refuses (already applied)`, Boolean(TE.applyEdit(r.text, find, replace, times).error));
+  }
+  const page = (secs, settings) => ({
+    "layout/theme.liquid": "<html><head></head><body>{{ content_for_layout }}</body></html>",
+    "templates/index.json": JSON.stringify({ sections: Object.fromEntries(Object.keys(secs).map((f, i) => [`s${i}`, { type: f.replace(/^sections\/|\.liquid$/g, ""), settings }])), order: Object.keys(secs).map((_, i) => `s${i}`) }),
+    ...Object.fromEntries(Object.entries(secs).map(([f, src]) => [f, src + `{% schema %}{"name":"x","settings":[]}{% endschema %}`])),
+  });
+  const settings = { heading: "Shop", heading_italic: "By Category", offer_lead: "Extra 10% off", offer_rest: "— tap to copy your code" };
+  const enB = await renderP(page(before, settings), "en");
+  const enA = await renderP(page(after, settings), "en");
+  ok("before: «Shop<em» and «</strong><span» (the bug)", /Shop<em class="cc__heading-em">/.test(enB) && /<\/strong><span class="ot__rest">/.test(enB));
+  ok("after: exactly one space before each accent", /Shop <em class="cc__heading-em">By Category/.test(enA) && /Shop <em class="pt__heading-em">/.test(enA), visible(enA));
+  ok("after: one space between the offer lead and the rest", /Extra 10% off<\/strong> <span class="ot__rest">— tap/.test(enA));
+  const empty = await renderP(page(after, { heading: "Shop", heading_italic: "", offer_lead: "", offer_rest: "tap" }), "en");
+  ok("no accent / no lead: nothing dangling (no stray <em>, the space only starts a line)", !/<em/.test(empty) && /<span class="ot__line"> <span class="ot__rest">tap/.test(empty));
+  const ar = await renderP(page(after, { ...settings, heading: "التسوق", heading_italic: "حسب الفئة" }), "ar");
+  ok("ar: the Liquid space and the shim's ::before are one collapsible space (no double)", /التسوق <em class="cc__heading-em">/.test(ar) && /em::before\{content:" "\}/.test(ar) && !/التسوق  /.test(ar));
+  ok("the logo is not touched", !TE.EDITS.some(([f]) => /header/.test(f)));
+}
+
 fs.rmSync(stubDir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
