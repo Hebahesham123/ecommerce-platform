@@ -255,6 +255,11 @@ try {
   }
   console.log(`  applied ${before.length} earlier migration(s) cleanly`);
 
+  // ---- what the server has that no migration creates -----------------------
+  // store_settings allows one row (single_row): see migration-test/prod-shape.sql.
+  r = await engine.psql(path.join(FIXTURES, "prod-shape.sql"), ["-1"]);
+  if (r.status !== 0) die("prod-shape.sql failed:\n" + r.out);
+
   // ---- the fixture, if this migration has one -------------------------------
   // Per migration, in migration-test/<nnnn>/. A seed written for 0073 is
   // applied AFTER 0073 when the target is 0074, so 0073's backfill never sees

@@ -1,6 +1,7 @@
 import "server-only";
 import { aiComplete, aiEnabled } from "@/lib/ai";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { readSettingKey, writeSettingKey } from "@/lib/store-settings-keys";
 import {
   FALLBACK_LANGUAGES,
   MENU_ITEM,
@@ -346,15 +347,14 @@ export const cleanMachineMode = (raw: unknown): MachineMode => {
   return m === "on" || m === "off" ? m : "fallback";
 };
 
-/** The store's machine-translation mode (store_settings, no migration), cached for a minute. */
+/** The store's machine-translation mode (a key of the store_settings default row), cached for a minute. */
 export async function machineMode(): Promise<MachineMode> {
   const c = caches.machine;
   if (c && Date.now() - c.at < LANG_TTL_MS) return c.mode;
   let mode: MachineMode = "fallback";
   if (isSupabaseConfigured()) {
     try {
-      const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", MACHINE_MODE_ROW).maybeSingle();
-      mode = cleanMachineMode(data?.data);
+      mode = cleanMachineMode(await readSettingKey(getServerSupabase(), MACHINE_MODE_ROW));
     } catch {
       /* the default */
     }
@@ -377,13 +377,12 @@ export const GLOSSARY_SEEDED_ROW = "translation_glossary_seeded";
 export async function ensureGlossarySeed(): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const sb = getServerSupabase();
-  const { data } = await sb.from("store_settings").select("id").eq("id", GLOSSARY_SEEDED_ROW).maybeSingle();
-  if (data) return;
+  if (await readSettingKey(sb, GLOSSARY_SEEDED_ROW).catch(() => null)) return;
   const { error } = await sb
     .from("translation_glossary")
     .upsert(GLOSSARY_SEED, { onConflict: "locale,term", ignoreDuplicates: true });
   if (error) fail(error);
-  await sb.from("store_settings").upsert({ id: GLOSSARY_SEEDED_ROW, data: { at: new Date().toISOString() } });
+  await writeSettingKey(sb, GLOSSARY_SEEDED_ROW, { at: new Date().toISOString() });
 }
 
 // ---- scanning ------------------------------------------------------------------------

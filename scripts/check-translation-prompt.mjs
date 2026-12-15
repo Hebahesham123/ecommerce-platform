@@ -639,7 +639,7 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   const route = fs.readFileSync(path.join(ROOT, "src/app/api/translations/dispatch/route.ts"), "utf8");
   ok("sweep: ticks every 5 minutes, with its own key", /every\("\/api\/translations\/dispatch", key, 90_000, 5 \* 60_000\)/.test(inst) && /TRANSLATE_DISPATCH_KEY = key/.test(inst));
   ok("sweep: the route answers 404 without the key", /timingSafeEqual/.test(route) && /status: 404/.test(route));
-  ok("sweep: settings are stored in store_settings rows of its own", S.CONFIG_ROW === "translation_sweep" && S.STATUS_ROW === "translation_sweep_status");
+  ok("sweep: settings are keys of the store_settings default row (single_row)", S.CONFIG_ROW === "translation_sweep" && S.STATUS_ROW === "translation_sweep_status");
 }
 
 // ---- 14. money in the Liquid storefront (src/lib/money-format.ts) -------------------------
