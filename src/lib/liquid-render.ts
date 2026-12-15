@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { FALLBACK_LANGUAGES, byHash, isRtl, languageDrop, localeFileFor, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
+import { FALLBACK_LANGUAGES, byHash, hasStored, isRtl, languageDrop, localeFileFor, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
 import { swapTextSettings } from "@/lib/theme-settings-text";
 import { formatAmount, formatMoney, moneyFormatString } from "@/lib/money-format";
 import "server-only";
@@ -617,7 +617,10 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const used = input.usedTranslations;
   const swapSetting = (text: string): string => {
     const t = byHash(input.settingText, text);
-    if (t !== text) used?.add(t);
+    // A translation kept exactly as the source ("Beauty", a brand name) is
+    // still a stored one: named, so the browser translator leaves it alone
+    // instead of turning the logo into «جمال حاجز».
+    if (t !== text || hasStored(input.settingText, text)) used?.add(t);
     return t;
   };
   const settings = swapTextSettings(
@@ -1643,9 +1646,47 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
 
   // An Arabic page is right-to-left from its first byte, not after the
   // injected script flips it once the page has already been drawn.
-  if (isRtl(language)) html = rtlHtmlTag(html, language);
+  if (isRtl(language)) html = withRtlTypeShim(rtlHtmlTag(html, language));
 
   return html;
+}
+
+/**
+ * Right-to-left type fixes, for every theme, on RTL pages only (an English
+ * page does not get a byte of it).
+ *
+ * Themes write a heading as a word and an accent <em> with nothing between
+ * them, either on purpose or because {%- -%} ate the space:
+ *   {{ heading }}{%- if heading_italic != blank -%} <em>{{ heading_italic }}</em>
+ * renders "Shop<em>By Category</em>" (Dawn-style headers do the same with the
+ * logo, "Beauty<em>Bar</em>"). In Latin type the italic is what separates the
+ * two; in Arabic there is no italic, so the words simply run together
+ * ("التسوقحسب الفئة").
+ *
+ *  1. The accent inside a heading or a text logo is upright: Arabic has no
+ *     italic, and the slant browsers fake for it looks broken. Colour and
+ *     weight stay the theme's (the !important beats the theme's own
+ *     `#section .x-em { font-style: italic }`, nothing else is touched).
+ *  2. A space before the accent. Generated as ::before content, so it is a
+ *     real collapsible space: where the theme already has one the two collapse
+ *     into one, and at the start of a line (an accent on a line of its own)
+ *     it disappears. Nothing is added where a space is already shown.
+ *  3. A text logo takes its direction from its own letters (plaintext): a
+ *     Latin name stays left-to-right, its order and spacing untouched by the
+ *     page's direction; an Arabic name stays right-to-left. Kept on one
+ *     line: the space from (2) must not let a header wrap "BEAUTY / BAR".
+ */
+export const RTL_TYPE_SHIM_CSS = [
+  'html[dir="rtl"] :is(h1,h2,h3,h4,h5,h6,[class$="__logo"],[class*="__logo "],[class~="logo"]) :is(em,i){font-style:normal!important}',
+  'html[dir="rtl"] :is(h1,h2,h3,h4,h5,h6,[class$="__logo"],[class*="__logo "],[class~="logo"]) em::before{content:" "}',
+  'html[dir="rtl"] :is([class$="__logo"],[class*="__logo "],[class~="logo"]):not(:has(img,svg,picture)){unicode-bidi:plaintext;white-space:nowrap}',
+].join("");
+
+/** The shim as the last thing in <head>, so it comes after the theme's own CSS. */
+export function withRtlTypeShim(html: string): string {
+  const tag = `<style id="rtl-type-shim">${RTL_TYPE_SHIM_CSS}</style>`;
+  if (html.includes('id="rtl-type-shim"')) return html;
+  return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${tag}</head>`) : tag + html;
 }
 
 /** <html ...> with lang="<code>" dir="rtl", whatever the theme wrote there. */

@@ -217,6 +217,18 @@ export function tagsOf(s: string): string[] {
 
 export type CheckResult = { ok: true } | { ok: false; reason: "empty" | "placeholders" | "html" | "length" };
 
+/** The translation with the source's own leading and trailing whitespace:
+ *  " — tap to copy" stays " — …" in every language. The theme prints the
+ *  value as it is, so a space the source puts at an edge (between a bold
+ *  lead and the rest, say) must survive the editor, the AI and the memory,
+ *  which all hand back trimmed text. Whitespace inside is the translator's. */
+export function keepEdges(source: string, value: string): string {
+  if (!source.trim()) return value;
+  const lead = /^\s*/.exec(source)![0];
+  const trail = /\s*$/.exec(source)![0];
+  return lead + value.trim() + trail;
+}
+
 /** A translation the theme can use: not empty, the same {{ placeholders }},
  *  the same HTML tags (attributes included), and not wildly longer than the
  *  source (4× or 60 characters more, whichever is larger). */
@@ -395,7 +407,7 @@ export async function translateTexts(
     // A machine answer from before the gender-neutral rule is not reused;
     // a person's own wording always is.
     if (m && m.source_text === t && checkTranslation(t, m.value).ok && !(m.origin === "ai" && genderedFor(locale, m.value)))
-      done.push({ text: t, value: m.value, from: "memory" });
+      done.push({ text: t, value: keepEdges(t, m.value), from: "memory" });
     else todo.push(t);
   });
   let aiCalls = 0;
@@ -418,7 +430,7 @@ export async function translateTexts(
     }
     const keep: MemoryRow[] = [];
     batch.forEach((t, j) => {
-      const v = out[j].trim();
+      const v = keepEdges(t, out[j]);
       const c = checkTranslation(t, v);
       if (!c.ok) rejected.push({ text: t, reason: c.reason, value: v });
       else if (genderedFor(locale, v)) rejected.push({ text: t, reason: "gendered", value: v });
@@ -573,7 +585,7 @@ export async function saveHumanTranslation(
   value: string,
   who: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const v = value.trim();
+  const v = keepEdges(source.source_text, value);
   const c = checkTranslation(source.source_text, v);
   if (!c.ok) return { ok: false, reason: c.reason };
   const prev = (await repo.listTranslations(source.resource_type, source.resource_id, locale)).find((t) => t.source_id === source.id);
@@ -674,6 +686,13 @@ export async function currentByHash(repo: I18nRepo, res: Res, locale: string): P
 }
 
 /** The stored translation of `text`, from a currentByHash map, or the text itself. */
+/** Whether `map` holds a stored translation of `text`, even one written
+ *  exactly as the source (a brand name kept as it is). */
+export function hasStored(map: Record<string, string> | undefined, text: unknown): boolean {
+  const s = typeof text === "string" ? text : String(text ?? "");
+  return Boolean(map && s.trim() && typeof map[sourceHashOf(s)] === "string");
+}
+
 export function byHash(map: Record<string, string> | undefined, text: unknown): string {
   const s = typeof text === "string" ? text : String(text ?? "");
   if (!map || !s.trim()) return s;

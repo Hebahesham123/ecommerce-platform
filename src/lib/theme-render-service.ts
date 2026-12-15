@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
 import { getStoreLanguages, renderTextFor, themeTranslationsFor } from "@/lib/theme-i18n-server";
-import { byHash } from "@/lib/theme-i18n";
+import { byHash, hasStored } from "@/lib/theme-i18n";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import * as storage from "@/lib/storage";
 import { renderThemePage, type FileMap, type RenderRoute } from "@/lib/liquid-render";
@@ -696,7 +696,7 @@ export async function renderStorefront(
     const swap = (v: unknown): string => {
       const s = String(v ?? "");
       const t = byHash(text.store, s);
-      if (t !== s) used.add(t);
+      if (t !== s || hasStored(text.store, s)) used.add(t);
       return t;
     };
     const swapItems = (items: MenuItemDef[]): MenuItemDef[] =>
