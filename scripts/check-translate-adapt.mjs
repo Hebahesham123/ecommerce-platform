@@ -690,6 +690,62 @@ console.log("\n16. Page titles: current_tags and the store name\n");
   ok("saving Settings → General clears it, so the new name shows at once", /if \(section === "general"\) invalidateCatalog\(\);/.test(read("src/app/(admin)/settings/actions.ts")));
 }
 
+console.log("\n17. RTL: heading accents, text logo, edge spaces, brand names kept\n");
+{
+  // The theme's own lines (Beauty Bar): the logo, a heading whose {%- -%}
+  // eats the space before <em>, and the offer line.
+  const files = {
+    "layout/theme.liquid": `<html lang="en"><head><style>#cc .cc__heading-em{font-style:italic}</style></head><body>{% section 'header' %}{{ content_for_layout }}</body></html>`,
+    "sections/header.liquid": `<a href="/" class="site-header__logo">
+      {{ section.settings.logo_text | default: 'Beauty' }}<em>{{ section.settings.logo_em | default: 'Bar' }}</em>
+    </a>{% schema %}{"name":"Header","settings":[{"type":"text","id":"logo_text","default":"Beauty"},{"type":"text","id":"logo_em","default":"Bar"}]}{% endschema %}`,
+    "templates/index.json": JSON.stringify({ sections: { cc: { type: "cc", settings: { heading: "Shop", heading_italic: "By Category" } } }, order: ["cc"] }),
+    "sections/cc.liquid": `<h2 class="cc__heading">
+  {{ section.settings.heading }}
+  {%- if section.settings.heading_italic != blank -%} <em class="cc__heading-em">{{ section.settings.heading_italic }}</em>{%- endif -%}
+</h2>{% schema %}{"name":"CC","settings":[{"type":"text","id":"heading"},{"type":"text","id":"heading_italic"}]}{% endschema %}`,
+  };
+  const en = await renderP(files, "en");
+  const ar = await renderP(files, "ar");
+  ok("cause: {%- -%} eats the space, the page says «Shop<em» (as Shopify renders it)", /Shop<em class="cc__heading-em">By Category/.test(en) && /Beauty<em>Bar<\/em>/.test(en));
+  ok("the renderer keeps the theme's markup as written in Arabic too (no HTML rewriting)", /Shop<em class="cc__heading-em">/.test(ar) && /Beauty<em>Bar<\/em>/.test(ar));
+  ok("en: no shim at all (the English page is unchanged)", !/rtl-type-shim/.test(en) && !/dir="rtl"/.test(en));
+  ok("ar: dir=rtl and the shim, once", /<html lang="ar" dir="rtl"/.test(ar) && (ar.match(/id="rtl-type-shim"/g) ?? []).length === 1);
+  ok("ar: the shim is the last thing in <head>, after the theme's own CSS", /cc__heading-em\{font-style:italic\}<\/style>[\s\S]*<style id="rtl-type-shim">[^<]*<\/style><\/head>/.test(ar));
+  const css = L.RTL_TYPE_SHIM_CSS;
+  const rules = css.split("}").filter(Boolean);
+  ok("every rule is scoped to html[dir=\"rtl\"]", rules.length === 3 && rules.every((r) => r.startsWith('html[dir="rtl"] ')), css);
+  ok("accent in a heading or text logo is upright in RTL (beats the theme's #id rule)", /:is\(h1,h2,h3,h4,h5,h6,[^)]*__logo[^)]*\) :is\(em,i\)\{font-style:normal!important/.test(css));
+  ok("a real (collapsible) space before the accent, not a physical margin", /em::before\{content:" "\}/.test(css) && !/margin-(left|right)|padding-(left|right)/.test(css));
+  ok("a text logo takes its direction from its letters (Latin stays LTR); image logos untouched", /:not\(:has\(img,svg,picture\)\)\{unicode-bidi:plaintext;white-space:nowrap\}/.test(css));
+  eq("the shim is added once however often it runs", L.withRtlTypeShim(L.withRtlTypeShim("<html><head></head></html>")).match(/rtl-type-shim/g).length, 1);
+  ok("no </head>: still added", /^<style id="rtl-type-shim">/.test(L.withRtlTypeShim("<p>x</p>")));
+
+  // A brand name kept as written is a stored translation: named for the browser translator.
+  const h = (t) => I.sourceHashOf(t);
+  const used = new Set();
+  await renderP(files, "ar", { settingText: { [h("Beauty")]: "Beauty", [h("Bar")]: "Bar", [h("Shop")]: "التسوق", [h("By Category")]: "حسب الفئة" }, usedTranslations: used });
+  ok("a translation kept exactly as the source (the logo) is reported as stored", used.has("Beauty") && used.has("Bar") && used.has("التسوق"), JSON.stringify([...used]));
+  ok("hasStored: identical stored → true, none → false", I.hasStored({ [h("Beauty")]: "Beauty" }, "Beauty") && !I.hasStored({}, "Beauty") && !I.hasStored({ [h(" ")]: "x" }, " "));
+  const rs = read("src/lib/theme-render-service.ts");
+  ok("menus and shop text: same rule (hasStored)", /if \(t !== s \|\| hasStored\(text\.store, s\)\) used\.add\(t\);/.test(rs));
+
+  // Edge spaces: the source's leading/trailing whitespace survives every path.
+  eq("keepEdges: leading space", I.keepEdges(" — tap to copy your code", "— الضغط لنسخ الكود"), " — الضغط لنسخ الكود");
+  eq("keepEdges: trailing, and the translator's own edges dropped", I.keepEdges("Shop ", "  التسوق  "), "التسوق ");
+  eq("keepEdges: no edges in the source, none in the result", I.keepEdges("Bags", " شنط "), "شنط");
+  eq("keepEdges: inner spaces are the translator's", I.keepEdges(" a b ", "ا  ب"), " ا  ب ");
+  const rp = memRepoWith({ "x.rest": " — tap to copy your code", "x.lead": "Extra 10% off" });
+  const saved = await I.saveHumanTranslation(rp, rp.sources.find((s) => s.field === "x.rest"), "ar", "— الضغط لنسخ الكود", "admin");
+  const v = (f) => [...rp.trs.values()].find((t) => t.source_id === `x${f}`)?.value;
+  ok("saving in the editor keeps the source's leading space", saved.ok && v("x.rest") === " — الضغط لنسخ الكود", JSON.stringify(v("x.rest")));
+  const rp2 = memRepoWith({ "x.rest": " — tap to copy your code" });
+  await I.autoTranslateTheme(rp2, fakeAi(() => "— الضغط لنسخ الكود"), "dawn", "ar", { missing: true }, 10, "admin");
+  ok("the AI's trimmed answer gets the edge back", [...rp2.trs.values()][0]?.value === " — الضغط لنسخ الكود", JSON.stringify([...rp2.trs.values()][0]?.value));
+  const r = await I.translateTexts([" — tap to copy your code"], "ar", { ai: null, memoryGet: async () => [{ locale: "ar", source_hash: h(" — tap to copy your code"), source_text: " — tap to copy your code", value: "— الضغط لنسخ الكود", origin: "human" }], memoryPut: async () => {}, glossary: [] });
+  eq("a memory hit gets the edge back too", r.done.map((d) => d.value), [" — الضغط لنسخ الكود"]);
+}
+
 fs.rmSync(stubDir, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
