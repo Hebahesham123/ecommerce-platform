@@ -36,6 +36,7 @@ import { analyticsScript } from "@/lib/analytics-script";
 import { readSeoSettings, type SeoSettings } from "@/lib/seo-settings";
 import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
+import { storefrontText } from "@/lib/storefront-text";
 import { latinArabicStrings } from "@/lib/catalog-locale";
 import { localeOf, type Locale } from "@/lib/content-translations";
 import { getStoreLanguages, machineMode } from "@/lib/theme-i18n-server";
@@ -719,7 +720,7 @@ tick();
 /** Client script: cap every quantity input to live stock and block the "+" at
  *  the ceiling. The server already refuses to oversell — this keeps the on-page
  *  stepper honest since the uploaded theme's own JS ignores stock. */
-async function stockGuardScript(mount: string, path: string, lines: CartLine[]): Promise<string> {
+async function stockGuardScript(mount: string, path: string, lines: CartLine[], language = "en"): Promise<string> {
   let catalog: any;
   try {
     catalog = await getStorefrontCatalog(mount);
@@ -763,11 +764,13 @@ async function stockGuardScript(mount: string, path: string, lines: CartLine[]):
   const GUARD = `(function(){
 if(window.__BB_SG__)return;window.__BB_SG__=1;
 var S=window.__BB_STOCK__||{};var MOUNT=window.__BB_MOUNT__||'';
+var TX=window.__BB_STOCK_TXT__||{};
+function left(n){var f='other';try{f=new Intl.PluralRules(TX.lang||'en').select(n);}catch(e){}var L=TX.left||{};var s=L[f]||L.other||'Only {{ count }} left in stock';return s.split('{{ count }}').join(String(n));}
 function digits(s){var o='';for(var i=0;i<s.length;i++){var c=s[i];if(c>='0'&&c<='9')o+=c;else break;}return o;}
 function idFor(input){var n=input.getAttribute('name')||'';if(n.indexOf('updates[')===0){var e=n.indexOf(']');if(e>8)return n.slice(8,e);}var d=input.getAttribute('data-quantity-variant-id')||input.getAttribute('data-variant-id')||input.getAttribute('data-id');if(d)return d;var f=input.closest&&input.closest('form');if(f){var el=f.querySelector('[name="id"]');if(el&&el.value)return el.value;}var row=input.closest&&input.closest('[class*="cart-item"],[class*="cart__row"],[class*="line-item"],[class*="CartItem"],tr,li');if(row){var a=row.querySelector('a[href*="variant="]');if(a){var h=a.getAttribute('href')||'';var q=h.indexOf('variant=');if(q>=0){var num=digits(h.slice(q+8));if(num)return num;}}}return null;}
 function isQty(input){if(!input||input.tagName!=='INPUT')return false;var t=(input.getAttribute('type')||'').toLowerCase();var n=input.getAttribute('name')||'';return t==='number'||n==='quantity'||n.indexOf('updates[')===0||(input.className||'').indexOf('quantity')>-1;}
 function capFor(input){var id=idFor(input);if(id!=null){var s=S[id];if(s!=null)return s;}var n=input.getAttribute('name')||'';var isCart=n.indexOf('updates[')===0;var pmx=window.__BB_PAGE_MAX__;if(pmx!=null&&!isCart)return pmx;var mx=parseInt(input.getAttribute('max')||'',10);return isNaN(mx)?Infinity:mx;}
-function note(input,cap){var host=(input.closest&&(input.closest('.quantity')||input.closest('[class*=quantity]')||input.closest('[class*=qty]')))||input.parentElement;if(!host||!host.parentElement)return;var el=host.parentElement.querySelector('.bb-stock-note');if(!el){el=document.createElement('div');el.className='bb-stock-note';el.style.cssText='font:600 12px system-ui,-apple-system,sans-serif;color:#b91c1c;margin-top:6px';host.parentElement.insertBefore(el,host.nextSibling);}el.textContent=(cap<=0?'Out of stock':'Only '+cap+' left in stock');clearTimeout(el._t);el._t=setTimeout(function(){if(el)el.textContent='';},2600);}
+function note(input,cap){var host=(input.closest&&(input.closest('.quantity')||input.closest('[class*=quantity]')||input.closest('[class*=qty]')))||input.parentElement;if(!host||!host.parentElement)return;var el=host.parentElement.querySelector('.bb-stock-note');if(!el){el=document.createElement('div');el.className='bb-stock-note';el.style.cssText='font:600 12px system-ui,-apple-system,sans-serif;color:#b91c1c;margin-top:6px';host.parentElement.insertBefore(el,host.nextSibling);}el.textContent=(cap<=0?(TX.out||'Out of stock'):left(cap));clearTimeout(el._t);el._t=setTimeout(function(){if(el)el.textContent='';},2600);}
 function clamp(input,silent){if(!isQty(input))return;var cap=capFor(input);if(cap===Infinity){setPlus(input,false);return;}input.setAttribute('max',cap<1?1:cap);var v=parseInt(input.value||'1',10);if(isNaN(v))v=1;if(v>cap){input.value=(cap<1?1:cap);v=(cap<1?1:cap);if(!silent)note(input,cap);}capDisplays(findWrap(input),cap);setPlus(input,v>=cap);}
 function guardInput(input){if(input.__bbG)return;input.__bbG=1;var d=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value');if(!d||!d.set)return;try{Object.defineProperty(input,'value',{configurable:true,get:function(){return d.get.call(this);},set:function(v){var cap=capFor(this);var num=parseInt(v,10);if(!isNaN(num)&&cap!==Infinity&&num>cap){v=(cap<1?1:cap);note(this,cap);}d.set.call(this,v);}});}catch(e){}}
 function plusHit(t){if(!t.getAttribute)return false;var s=((t.getAttribute('name')||'')+' '+(t.getAttribute('data-action')||'')+' '+(t.className||'')+' '+(t.getAttribute('aria-label')||'')).toLowerCase();if(/plus|increase|increment|qty-up|quantity-up/.test(s))return true;return (t.textContent||'').replace(/\\s/g,'')==='+';}
@@ -795,7 +798,15 @@ if(document.readyState!=='loading')scan();else document.addEventListener('DOMCon
 new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
 setInterval(scan,150);
 })();`;
-  return `<script>window.__BB_STOCK__=${JSON.stringify(stock)};window.__BB_PAGE_MAX__=${JSON.stringify(pageMax)};window.__BB_MOUNT__=${JSON.stringify(mount)};${GUARD}</script>`;
+  // The note under a capped stepper, in the shopper's language (storefront-text).
+  const txt = (key: string) => storefrontText(language, key) ?? storefrontText("en", key);
+  const leftText = txt("products.product.only_left_in_stock");
+  const stockText = {
+    lang: language,
+    out: String(txt("products.product.sold_out") ?? "Out of stock"),
+    left: typeof leftText === "string" ? { other: leftText } : (leftText ?? {}),
+  };
+  return `<script>window.__BB_STOCK__=${JSON.stringify(stock)};window.__BB_PAGE_MAX__=${JSON.stringify(pageMax)};window.__BB_MOUNT__=${JSON.stringify(mount)};window.__BB_STOCK_TXT__=${JSON.stringify(stockText).replace(/</g, "\\u003c")};${GUARD}</script>`;
 }
 
 /**
@@ -1538,7 +1549,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   });
   // Inject the language toggle + Arabic translation, plus a stock guard that
   // caps every quantity stepper to live stock, on every page.
-  const stockGuard = await stockGuardScript(mount, path, renderLines);
+  const stockGuard = await stockGuardScript(mount, path, renderLines, language);
   // Product pages only: swap the gallery when the shopper picks a variant.
   const variantGallery = await variantGalleryScript(mount, path);
   // Catalogue pages are rendered cart-LESS so they can be shared-cached; re-sync

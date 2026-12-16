@@ -10,6 +10,7 @@ import {
   invalidateThemeBundle,
   invalidateCustomization,
 } from "@/lib/theme-render-service";
+import { policyLinkTargets } from "@/lib/shop-policies-server";
 import { getCatalog } from "@/lib/storefront-data";
 import {
   EMPTY_CUSTOMIZATION,
@@ -110,6 +111,8 @@ export async function loadCustomizer(themeId: string): Promise<ActionResult<Cust
             handle: p.handle,
             title: String(p.title),
           })),
+          // Policies with text (Settings → Policies), as Shopify's link picker offers them.
+          policies: await policyLinkTargets(),
         },
       },
     };

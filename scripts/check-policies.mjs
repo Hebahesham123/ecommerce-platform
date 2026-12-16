@@ -155,9 +155,86 @@ console.log("\n2. Templates: generic, with the store's own details from settings
   ok("no settings: brackets for the merchant, never invented details", bare.includes("[email address]") && !/@/.test(bare));
   const esc = P.policyTemplate("contact", { name: "A<b>&", email: "x\"@y" }, "en");
   ok("settings values are escaped into the HTML", esc.includes("A&lt;b&gt;&amp;") && !esc.includes("A<b>"));
-  const srcFiles = ["src/lib/shop-policies.ts", "src/lib/shop-policies-server.ts", "src/app/(admin)/settings/policies/page.tsx", "src/app/(admin)/settings/policies/actions.ts", "src/app/store/checkout/checkout-client.tsx", "src/app/store/checkout/page.tsx"];
+  ok("no settings: the missing parts are highlighted placeholders", /<mark data-placeholder="">\[email address\]<\/mark>/.test(bare));
+  const srcFiles = ["src/lib/shop-policies.ts", "src/app/(admin)/settings/policies/policy-details-form.tsx", "src/lib/shop-policies-server.ts", "src/app/(admin)/settings/policies/page.tsx", "src/app/(admin)/settings/policies/actions.ts", "src/app/store/checkout/checkout-client.tsx", "src/app/store/checkout/page.tsx"];
   const branded = srcFiles.filter((f) => /beauty\s*bar|بيوتي/i.test(read(f)));
   eq("no store's own name in the code (templates, settings, checkout)", branded, []);
+}
+
+console.log("\n2b. Policy details, shipping and payments in the templates\n");
+{
+  // Cleaning what the form sends.
+  const r = P.readPolicyDetails({ returnWindowDays: "14", refundDays: -3, returnFeeOriginal: "50", returnFeeStoreCredit: 0, returnShippingPaidBy: "nobody", exchanges: "yes", finalSaleReturnable: "maybe", deliveryDaysMin: 5, deliveryDaysMax: "2", legalName: "  X LLC  ", governingLaw: 7 });
+  eq("readPolicyDetails: numbers parsed, negatives dropped, min/max ordered, unknown choices empty", [r.returnWindowDays, r.refundDays, r.returnFeeOriginal, r.returnFeeStoreCredit, r.returnShippingPaidBy, r.exchanges, r.finalSaleReturnable, r.deliveryDaysMin, r.deliveryDaysMax, r.legalName, r.governingLaw], [14, null, 50, 0, "", "yes", "", 2, 5, "X LLC", ""]);
+  eq("nothing saved: every detail empty", P.readPolicyDetails(null), P.EMPTY_POLICY_DETAILS);
+
+  // Settings: general + shipping + payments; the details saved through the server module.
+  globalThis.__POL.rows = [{ __t: "store_settings", id: "default", updated_at: "t0", data: {
+    general: { store_name: "Nile Goods", legal_name: "Nile Goods LLC", store_email: "hello@nile.example", address1: "1 Tahrir St", city: "Cairo", country: "Egypt", currency: "EGP" },
+    shipping: { free_shipping_enabled: true, free_shipping_threshold: 1500, zones: [{ name: "Cairo", areas: "Cairo, Giza", rate_name: "Standard", rate_price: 50 }, { name: "Upper Egypt", areas: "", rate_name: "", rate_price: 80 }, { name: "", areas: "" }] },
+    payments: { methods: [{ id: "cod", name: "Cash on delivery", name_ar: "الدفع عند الاستلام", kind: "cod" }, { id: "valu", name: "ValU", name_ar: "ڤاليو", kind: "instalment" }, { id: "off", name: "Old", kind: "wallet", enabled: false }] },
+  } }];
+  const saved = await PS.savePolicyDetails({ returnWindowDays: 14, refundDays: 7, returnFeeOriginal: 50, returnFeeStoreCredit: 0, returnShippingPaidBy: "customer", exchanges: "yes", finalSaleReturnable: "no", deliveryDaysMin: 2, deliveryDaysMax: 5, governingLaw: "Egypt", legalName: "", address: "" });
+  const row = globalThis.__POL.rows.find((x) => x.__t === "store_settings" && x.id === "default");
+  ok("savePolicyDetails: stored in store_settings data.policy_details, other keys kept", row.data.policy_details?.returnWindowDays === 14 && row.data.general?.store_name === "Nile Goods" && row.data.shipping?.zones?.length === 3);
+  eq("loadPolicyDetails reads them back", await PS.loadPolicyDetails(), saved);
+
+  const d = await PS.shopDetails();
+  eq("shopDetails: shipping zones (empty rows dropped) and free-shipping threshold", [d.shipping.freeOver, d.shipping.zones.map((z) => [z.name, z.price])], [1500, [["Cairo", 50], ["Upper Egypt", 80]]]);
+  eq("shopDetails: the payment methods the checkout offers (disabled ones out)", d.payments.map((m) => m.name), ["Cash on delivery", "ValU"]);
+  eq("shopDetails: currency and details", [d.currency, d.details.returnWindowDays], ["EGP", 14]);
+
+  const refund = P.policyTemplate("refund", d, "en");
+  ok("refund (en): return window, refund time, who pays return shipping", refund.includes("within 14 days") && refund.includes("within 7 business days") && refund.includes("Return shipping is paid by the customer."), refund);
+  ok("refund (en): return fee by refund method", refund.includes("Refund to the original payment method: 50 EGP") && refund.includes("Refund as store credit: no fee"));
+  ok("refund (en): exchanges yes, final sale not returnable", refund.includes("You can exchange an item") && refund.includes("Items bought on final sale can't be returned or exchanged."));
+  eq("refund (en): only the 'other items' list is left to fill in", P.countPlaceholders(refund), 1);
+  const ship = P.policyTemplate("shipping_policy", d, "en");
+  ok("shipping (en): each zone with its fee", ship.includes("<li>Cairo (Cairo, Giza): 50 EGP</li>") && ship.includes("<li>Upper Egypt: 80 EGP</li>"), ship);
+  ok("shipping (en): delivery days and free-shipping threshold", ship.includes("2 to 5 business days") && ship.includes("Orders over 1,500 EGP ship free."));
+  eq("shipping (en): only the processing time is left to fill in", P.countPlaceholders(ship), 1);
+  const terms = P.policyTemplate("terms", d, "en");
+  ok("terms (en): payment methods, address and governing law", terms.includes("We accept: Cash on delivery, ValU.") && terms.includes("Nile Goods LLC, 1 Tahrir St, Cairo, Egypt") && terms.includes("governed by the laws of Egypt"), terms);
+  eq("terms (en): nothing left to fill in", P.countPlaceholders(terms), 0);
+  const arRefund = P.policyTemplate("refund", d, "ar");
+  const arShip = P.policyTemplate("shipping_policy", d, "ar");
+  const arTerms = P.policyTemplate("terms", d, "ar");
+  ok("Arabic: fees in ج.م, zones, Arabic payment names, governing law", arRefund.includes("50 ج.م") && arRefund.includes("دون رسوم") && arShip.includes("<li>Cairo (Cairo, Giza): 50 ج.م</li>") && arShip.includes("1,500 ج.م") && arTerms.includes("الدفع عند الاستلام، ڤاليو") && arTerms.includes("لقوانين Egypt"), arShip);
+  const genderedFilled = P.POLICY_KEYS.filter((k) => AR_RULES.arabicGenderedSentence(P.policyTemplate(k, d, "ar")));
+  eq("Arabic filled templates: no gendered command", genderedFilled, []);
+  const choices = [["customer", "store", "store_if_faulty", ""], ["yes", "no", ""]];
+  let neutral = true;
+  for (const payer of choices[0]) for (const yn of choices[1]) {
+    const dd = { ...d, details: { ...d.details, returnShippingPaidBy: payer, exchanges: yn, finalSaleReturnable: yn, deliveryDaysMin: 3, deliveryDaysMax: 3 } };
+    for (const k of P.POLICY_KEYS) if (AR_RULES.arabicGenderedSentence(P.policyTemplate(k, dd, "ar"))) neutral = false;
+  }
+  ok("…every choice of every detail stays gender-neutral", neutral);
+
+  // Nothing known: highlighted placeholders, never invented values.
+  const none = { name: "Nile Goods", email: "hello@nile.example" };
+  const r0 = P.policyTemplate("refund", none, "en");
+  ok("no details: placeholders for window, fees, shipping payer, refund time, exchanges, final sale", P.countPlaceholders(r0) >= 8 && r0.includes('<mark data-placeholder="">[who pays return shipping]</mark>') && r0.includes("[Do you offer exchanges?]"), r0);
+  const s0 = P.policyTemplate("shipping_policy", none, "en");
+  ok("no shipping settings readable: placeholders for zones and the free-shipping offer", s0.includes("[delivery areas and fees]") && s0.includes("[Describe any free-shipping offer]"));
+  const t0 = P.policyTemplate("terms", none, "en");
+  ok("no payments readable: 'shown at checkout'; governing law is a placeholder", t0.includes("Payment methods are shown at checkout.") && t0.includes("[country]"));
+  const sNone = P.policyTemplate("shipping_policy", { ...none, shipping: { freeOver: null, zones: [] } }, "en");
+  ok("shipping read, no free-shipping offer: no sentence about it, no placeholder", !/ship free|free-shipping/.test(sNone));
+
+  // The placeholder survives saving, is highlighted in the editor and plain on the storefront.
+  ok("cleanPolicyHtml keeps <mark data-placeholder> and drops anything else on it", PS.cleanPolicyHtml('<p><mark data-placeholder="" onclick="x()" style="color:red">[number]</mark></p>') === "<p><mark data-placeholder>[number]</mark></p>" && P.countPlaceholders(PS.cleanPolicyHtml('<p><mark data-placeholder="">[a]</mark></p>')) === 1);
+  ok("a placeholder typed over is no longer counted, and loses its mark on save", P.countPlaceholders('<p><mark data-placeholder="">14</mark> and <mark data-placeholder="">[x]</mark></p>') === 1 && PS.cleanPolicyHtml('<p>within <mark data-placeholder="">14</mark> days, <mark data-placeholder="">[x]</mark></p>') === "<p>within 14 days, <mark data-placeholder>[x]</mark></p>");
+  ok("a plain <mark> (not a placeholder) is unwrapped", PS.cleanPolicyHtml("<p><mark>hi</mark></p>") === "<p>hi</p>");
+  ok("unmarkPlaceholders: the storefront shows the brackets, not the highlight", P.unmarkPlaceholders('<p>within <mark data-placeholder="">[number]</mark> days</p>') === "<p>within [number] days</p>");
+  const drops = P.policyDrops({ ...P.readPolicies(null), refund: '<p>within <mark data-placeholder="">[number]</mark> days</p>' }, { refund: '<p>خلال <mark data-placeholder="">[عدد]</mark> يومًا</p>' }, "ar", "/shop");
+  ok("policyDrops: no <mark> reaches the storefront (source or translation)", drops.length === 1 && !drops[0].body.includes("<mark") && drops[0].body.includes("[عدد]"));
+  const rte = read("src/components/rich-text-editor.tsx");
+  ok("the editor highlights placeholders", /\[&_mark\]:bg-amber-200/.test(rte));
+  const page = read("src/app/(admin)/settings/policies/page.tsx");
+  ok("Settings → Policies shows the Policy details form and a to-fill count per policy", /<PolicyDetailsForm /.test(page) && /countPlaceholders\(draft\[d\.key\]\)/.test(page));
+  const form = read("src/app/(admin)/settings/policies/policy-details-form.tsx");
+  const fields = ["returnWindowDays", "returnFeeOriginal", "returnFeeStoreCredit", "returnShippingPaidBy", "refundDays", "exchanges", "finalSaleReturnable", "deliveryDaysMin", "deliveryDaysMax", "legalName", "address", "governingLaw"];
+  eq("the form has every detail", fields.filter((f) => !form.includes(`key: "${f}"`)), []);
 }
 
 console.log("\n3. Save and load (store_settings data.policies), registered for translation\n");
@@ -287,7 +364,7 @@ console.log("\n5. Storefront: /policies/<handle> in the theme layout, shop.polic
   ok("renderStorefront routes /policies/<handle> (404 when empty or unknown)", /segments\[0\] === "policies" && segments\.length === 2\)[\s\S]{0,120}policyRoute\(policies, segments\[1\][\s\S]{0,60}\?\? notFound\(\)/.test(svc));
   ok("…in the shopper's language, and hands them to the theme", /localizedPolicies\(req\.language \?\? locale, mount\)/.test(svc) && /usedTranslations: used,\s*policies,/.test(svc));
   const sm = read("src/app/sitemap.ts");
-  ok("sitemap: the filled policies only", /filledPolicies\(await loadPolicies\(\)\)/.test(sm) && /\/policies\/\$\{d\.handle\}/.test(sm));
+  ok("sitemap: the filled policies only", /filledPolicies\(await loadPolicies\(\)\)\.map\(\(d\) => d\.handle\)/.test(sm) && /\/policies\/\$\{handle\}/.test(read("src/lib/sitemap-entries.ts")));
 }
 
 console.log("\n6. Checkout: the storefront's language, Arabic right-to-left, policies in a modal\n");
@@ -363,7 +440,7 @@ console.log("\n7. Wiring\n");
   ok("a Translate & Adapt save clears the policies' cache", /__shopPolicyCache\?\.drops\.clear\(\)/.test(read("src/lib/theme-i18n-server.ts")));
   ok("no new migration: shop_policy fits 0096's resource_type check", /resource_type ~ '\^\[a-z_\]\+\$'/.test(read("supabase/migrations/0096_translations.sql")) && /^[a-z_]+$/.test(I.SHOP_POLICY));
   const pa = read("src/app/(admin)/settings/policies/actions.ts");
-  ok("policy actions require an admin, and the save is audited", (pa.match(/await requireAdmin\(\)/g) || []).length === 3 && /settings\.policies_save/.test(pa));
+  ok("policy actions require an admin, and the saves are audited", (pa.match(/await requireAdmin\(\)/g) || []).length === 4 && /settings\.policies_save/.test(pa) && /settings\.policy_details_save/.test(pa));
 }
 
 fs.rmSync(SD, { recursive: true, force: true });

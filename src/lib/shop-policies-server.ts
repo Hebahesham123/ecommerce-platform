@@ -4,12 +4,17 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { readSettingKey, writeSettingKey } from "@/lib/store-settings-keys";
 import { MigrationMissing, readStoreLanguages, supabaseRepo } from "@/lib/theme-i18n-server";
 import { SHOP_POLICY, SHOP_TEXT, baseLanguage, byHash, currentByHash, defaultLanguage, registerThemeKeys, translationMap } from "@/lib/theme-i18n";
+import { methodsFrom } from "@/lib/payments";
+import { shippingFrom } from "@/lib/shipping";
 import {
   POLICY_KEYS,
   filledPolicies,
   policyDrops,
   readPolicies,
+  readPolicyDetails,
+  settlePlaceholders,
   type Policies,
+  type PolicyDetails,
   type PolicyDrop,
   type PolicyKey,
   type ShopDetails,
@@ -23,19 +28,32 @@ import {
  */
 
 export const POLICIES_KEY = "policies";
+/** Settings → Policies → Policy details (shop-policies PolicyDetails). */
+export const POLICY_DETAILS_KEY = "policy_details";
 const TTL_MS = 60_000;
 
 /** Policy HTML as the storefront may show it: text formatting, headings, lists, tables and links only. */
 export function cleanPolicyHtml(html: string | null | undefined): string {
-  return sanitizeHtml(String(html ?? ""), {
+  const clean = sanitizeHtml(String(html ?? ""), {
     allowedTags: [
       "p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b", "em", "i", "u", "s", "a", "ul", "ol", "li",
-      "blockquote", "div", "span", "hr", "table", "thead", "tbody", "tr", "th", "td",
+      "blockquote", "div", "span", "hr", "table", "thead", "tbody", "tr", "th", "td", "mark",
     ],
-    allowedAttributes: { "*": ["dir"], a: ["href", "title", "target", "rel"], td: ["colspan", "rowspan"], th: ["colspan", "rowspan"] },
+    // mark[data-placeholder]: a template's [placeholder], highlighted in the editor.
+    allowedAttributes: {
+      "*": ["dir"],
+      a: ["href", "title", "target", "rel"],
+      td: ["colspan", "rowspan"],
+      th: ["colspan", "rowspan"],
+      mark: ["data-placeholder"],
+    },
     allowedSchemes: ["http", "https", "mailto", "tel"],
     transformTags: { a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer" }, true) },
-  }).trim();
+  })
+    .replace(/<mark>([\s\S]*?)<\/mark>/gi, "$1") // a <mark> that is not a template placeholder
+    .trim();
+  // A placeholder the merchant typed over is text now, not a placeholder.
+  return settlePlaceholders(clean);
 }
 
 const cleanAll = (p: Policies): Policies => {
@@ -132,12 +150,44 @@ export async function savePolicies(input: Partial<Record<PolicyKey, unknown>>): 
   return clean;
 }
 
-/** The details a template fills in, from Settings > General. */
+/**
+ * The policies a menu or theme link can point at (as on Shopify): the ones
+ * with text, which are the ones the storefront serves. [] when unreadable.
+ */
+export async function policyLinkTargets(): Promise<{ handle: string; title: string; titleAr: string }[]> {
+  try {
+    return filledPolicies(await loadPolicies()).map((d) => ({ handle: d.handle, title: d.title.en, titleAr: d.title.ar }));
+  } catch {
+    return [];
+  }
+}
+
+/** Settings → Policies → Policy details, cleaned (all empty when never saved). */
+export async function loadPolicyDetails(): Promise<PolicyDetails> {
+  return readPolicyDetails(await readSettingKey(getServerSupabase(), POLICY_DETAILS_KEY));
+}
+
+/** Save the policy details (cleaned). They only feed templates: no policy text changes. */
+export async function savePolicyDetails(input: unknown): Promise<PolicyDetails> {
+  const clean = readPolicyDetails(input);
+  await writeSettingKey(getServerSupabase(), POLICY_DETAILS_KEY, clean);
+  return clean;
+}
+
+/**
+ * What a template fills in: Settings > General (name, contact, address,
+ * currency), Shipping (zones, fees, free-shipping threshold), Payments (the
+ * methods the checkout offers) and the policy details. A part that can't be
+ * read is left out, and the template shows a placeholder for it.
+ */
 export async function shopDetails(): Promise<ShopDetails> {
-  const g = await readSettingKey(getServerSupabase(), "general").catch(() => null);
-  const r = g && typeof g === "object" ? (g as Record<string, unknown>) : {};
+  const sb = getServerSupabase();
+  const read = (key: string) => readSettingKey(sb, key).then((v) => ({ ok: true as const, v }), () => ({ ok: false as const, v: null }));
+  const [g, details, shipping, payments] = await Promise.all([read("general"), read(POLICY_DETAILS_KEY), read("shipping"), read("payments")]);
+  const r = g.v && typeof g.v === "object" ? (g.v as Record<string, unknown>) : {};
   const s = (k: string) => (typeof r[k] === "string" ? (r[k] as string).trim() : "");
   const address = [s("address1"), s("city"), s("governorate"), s("country")].filter(Boolean).join(", ");
+  const ship = shipping.ok ? shippingFrom(shipping.v) : null;
   return {
     name: s("store_name"),
     legalName: s("legal_name"),
@@ -145,6 +195,10 @@ export async function shopDetails(): Promise<ShopDetails> {
     phone: s("store_phone"),
     whatsapp: s("store_whatsapp"),
     address,
+    currency: s("currency") || "EGP",
+    details: readPolicyDetails(details.v),
+    ...(ship ? { shipping: { freeOver: ship.freeOver, zones: ship.zones } } : {}),
+    ...(payments.ok ? { payments: methodsFrom(payments.v).map((m) => ({ name: m.name, nameAr: m.nameAr })) } : {}),
   };
 }
 

@@ -23,6 +23,8 @@
  * text is reported but left alone). Outputs at the edges stay outside.
  */
 
+import { commentRanges } from "@/lib/liquid-comments";
+
 export type FileMap = Record<string, string>;
 
 export type HardVar = { name: string; expr: string; capture?: string };
@@ -50,7 +52,9 @@ export type HardItem = {
 /** The .liquid files the tool reads. */
 export const HARDCODED_DIRS = /^(sections|snippets|templates|layout|blocks)\/.+\.liquid$/i;
 
-const SKIP_BLOCK_TAGS = ["schema", "javascript", "stylesheet", "style", "comment", "doc", "raw", "capture"];
+// {% comment %} is handled apart (commentRanges): comments nest, so the first
+// {% endcomment %} does not always close one.
+const SKIP_BLOCK_TAGS = ["schema", "javascript", "stylesheet", "style", "doc", "raw", "capture"];
 const SKIP_HTML = ["script", "style", "svg", "noscript", "textarea", "template"];
 const TEXT_ATTRS = new Set(["placeholder", "title", "aria-label", "alt"]);
 const CURRENCIES = /\b(EGP|USD|EUR|GBP|SAR|AED|KWD|QAR|BHD|OMR|JOD|LE|L\.E)\b|[$€£¥]|ج\.م|جنيه/gi;
@@ -64,6 +68,7 @@ export function skipRanges(src: string): [number, number][] {
     for (const m of src.matchAll(re)) out.push([m.index!, m.index! + m[0].length]);
   };
   for (const t of SKIP_BLOCK_TAGS) add(new RegExp(`\\{%-?\\s*${t}\\b[\\s\\S]*?\\{%-?\\s*end${t}\\s*-?%\\}`, "gi"));
+  for (const c of commentRanges(src)) out.push([c.start, c.end]);
   add(/\{%-?\s*liquid\b[\s\S]*?-?%\}/gi);
   add(/\{%-?\s*#[\s\S]*?-?%\}/g);
   add(/<!--[\s\S]*?-->/g);
@@ -173,6 +178,9 @@ export function isVisibleWords(text: string): boolean {
   if (/^[\w.-]+\.(png|jpe?g|svg|gif|webp|css|js|json|liquid)$/i.test(t.trim())) return false;
   // CSS-ish or code-ish leftovers.
   if (/[{};]|=>|^\s*[.#][\w-]+\s*$/.test(t)) return false;
+  // HTML the tokenizer could not read as a tag (an unbalanced quote, a tag
+  // cut in two): markup such as `<div class="x">` or `href="…"`, not words.
+  if (/<\/?[a-zA-Z][\w:-]*(?:[\s/>]|$)|\b[\w:-]+\s*=\s*["']/.test(t)) return false;
   return true;
 }
 

@@ -99,7 +99,7 @@ export function RichTextEditor({
           contentEditable
           suppressContentEditableWarning
           dir={dir}
-          className="rte-edit max-w-none overflow-auto p-3 text-sm leading-relaxed outline-none [&_a]:text-brand-700 [&_a]:underline [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2 [&_h3]:font-semibold [&_li]:ms-5 [&_ol]:list-decimal [&_p]:my-1.5 [&_ul]:list-disc"
+          className="rte-edit max-w-none overflow-auto p-3 text-sm leading-relaxed outline-none [&_a]:text-brand-700 [&_a]:underline [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2 [&_h3]:font-semibold [&_li]:ms-5 [&_mark]:rounded [&_mark]:bg-amber-200 [&_mark]:px-0.5 [&_mark]:text-amber-950 [&_mark]:ring-1 [&_mark]:ring-amber-400 [&_ol]:list-decimal [&_p]:my-1.5 [&_ul]:list-disc"
           style={{ minHeight }}
           onFocus={() => document.execCommand("defaultParagraphSeparator", false, "p")}
           onInput={emit}

@@ -39,6 +39,8 @@
     "check:translation-prompt": "node scripts/check-translation-prompt.mjs",
     "check:translate-adapt": "node scripts/check-translate-adapt.mjs",
     "check:policies": "node scripts/check-policies.mjs",
+    "check:sitemap": "node scripts/check-sitemap.mjs",
+    "check:storefront-i18n": "node scripts/check-storefront-i18n.mjs",
     "check:store-settings": "node scripts/check-store-settings.mjs",
     "check:theme-files": "node scripts/check-theme-files-private.mjs",
     "check:variants": "node scripts/check-variants-schema.mjs",
