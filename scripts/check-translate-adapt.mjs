@@ -747,5 +747,164 @@ console.log("\n17. RTL: heading accents, text logo, edge spaces, brand names kep
 }
 
 fs.rmSync(stubDir, { recursive: true, force: true });
+console.log("\n18. Phase 0: one lineage, several themes; reviewed translations kept\n");
+// Two themes of the lineage "dawn": the published one and a draft copy whose
+  // files lost one key and one setting (and gained one of each).
+const p0Schema = (extra) => JSON.stringify([{ name: "theme_info", theme_name: "Dawn" }, { name: "General", settings: [
+    { type: "text", id: "tagline", default: "Shared tagline" }, ...extra,
+  ] }]);
+const p0Published = {
+    "config/settings_schema.json": p0Schema([{ type: "text", id: "promo", default: "Published promo" }]),
+    "locales/en.default.json": JSON.stringify({ general: { hi: "Hello", bye: "Goodbye" }, cart: { add: "Add to cart" } }),
+  };
+const p0Draft = {
+    "config/settings_schema.json": p0Schema([{ type: "text", id: "draft_note", default: "Draft only note" }]),
+    "locales/en.default.json": JSON.stringify({ general: { hi: "Hello" }, cart: { add: "Add to cart" }, draft: { only: "Draft only" } }),
+  };
+{
+  const published = p0Published, draft = p0Draft;
+  const pubKeys = I.extractThemeKeys(published).keys;
+  const draftKeys = I.extractThemeKeys(draft).keys;
+  const pubSet = S.extractSettingTexts(published);
+  const draftSet = S.extractSettingTexts(draft);
+  ok("fixture: the published theme has general.bye, the draft doesn't", "general.bye" in pubKeys && !("general.bye" in draftKeys));
+  ok("fixture: settings.promo only in the published theme", "settings.promo" in pubSet && !("settings.promo" in draftSet), JSON.stringify(pubSet));
+
+  // The bug, as it was: scanning the draft alone hides the published theme's strings.
+  const before = memRepo();
+  await I.registerThemeKeys(before, "dawn", pubKeys, T0);
+  const rb = await I.registerThemeKeys(before, "dawn", draftKeys, T0);
+  eq("without the lineage (old behaviour): the draft scan removed general.bye", rb.removed, 1);
+
+  // The fix: the scan knows the lineage's other themes (lineageKeep).
+  const rp = memRepo();
+  const SETTING = { type: I.THEME_SETTING, id: "dawn" };
+  await I.registerThemeKeys(rp, "dawn", pubKeys, T0);
+  await I.registerThemeKeys(rp, SETTING, pubSet, T0);
+  const byeId = rp.sources.find((s) => s.field === "general.bye").id;
+  await I.saveHumanTranslation(rp, rp.sources.find((s) => s.id === byeId), "ar", "مع السلامة", "admin");
+  const rk = await I.registerThemeKeys(rp, "dawn", draftKeys, T0, { also: pubKeys });
+  const rs = await I.registerThemeKeys(rp, SETTING, draftSet, T0, { also: pubSet });
+  eq("draft scan with the published theme kept: nothing removed (keys, settings)", [rk.removed, rs.removed], [0, 0]);
+  eq("…the draft's own new key is added", rk.added, 1);
+  const live = (await I.themeStrings(rp, "dawn", "ar")).map((i) => i.field);
+  ok("…the published theme's general.bye is still active", live.includes("general.bye"), JSON.stringify(live));
+  eq("…and its translation still served", (await I.translationMap(rp, "dawn", "ar"))["general.bye"], "مع السلامة");
+  ok("…the published theme's setting is still active", (await I.themeStrings(rp, SETTING, "ar")).some((i) => i.field === "settings.promo"));
+  ok("…and the draft's own setting is there too", (await I.themeStrings(rp, SETTING, "ar")).some((i) => i.field === "settings.draft_note"));
+  // Publishing the draft back: the published scan keeps the draft's strings.
+  const rp2 = await I.registerThemeKeys(rp, "dawn", pubKeys, T0, { also: draftKeys });
+  eq("scan of the published theme keeps the draft's key (union of the lineage)", [rp2.removed, (await I.themeStrings(rp, "dawn", "ar")).some((i) => i.field === "draft.only")], [0, true]);
+  // A key no theme of the lineage has any more is still removed.
+  const { "general.bye": _b, ...pubWithout } = pubKeys;
+  const rg = await I.registerThemeKeys(rp, "dawn", pubWithout, T0, { also: draftKeys });
+  eq("a key gone from EVERY theme of the lineage is removed", rg.removed, 1);
+  // An earlier (buggy) scan removed a published field: the next scan brings it back.
+  const rr = await I.registerThemeKeys(rp, "dawn", draftKeys, T0, { also: pubKeys });
+  ok("a field an earlier scan removed comes back while a sibling has it", (await I.themeStrings(rp, "dawn", "ar")).some((i) => i.field === "general.bye") && rr.removed === 0);
+  eq("…with its reviewed translation intact", (await I.themeStrings(rp, "dawn", "ar")).find((i) => i.field === "general.bye").status, "reviewed");
+  // A sibling that couldn't be read: remove nothing rather than guess.
+  const rn = await I.registerThemeKeys(rp, "dawn", { "general.hi": "Hello" }, T0, { noRemove: true });
+  eq("a sibling that can't be read: nothing is marked removed", rn.removed, 0);
+  // An active field a sibling also has keeps the text this theme's scan gave it.
+  const before2 = rp.sources.find((s) => s.field === "general.hi").source_text;
+  await I.registerThemeKeys(rp, "dawn", draftKeys, T0, { also: { ...pubKeys, "general.hi": "Hello (other)" } });
+  eq("a shared field keeps this theme's text, not the sibling's", rp.sources.find((s) => s.field === "general.hi").source_text, before2);
+}
+{
+  // The real lineageKeep (theme-scan.ts), with the database and the renderer stubbed:
+  // the published theme's files reach the draft's scan.
+  const sd = fs.mkdtempSync(path.join(os.tmpdir(), "check-translate-adapt-scan-"));
+  const w = (n, src) => { const p = path.join(sd, n); fs.writeFileSync(p, src); return p; };
+  globalThis.__P0 = {
+    themes: [{ id: "pub", lineage: "dawn" }, { id: "draft", lineage: "dawn" }, { id: "other", lineage: "craft" }],
+    files: {}, queries: [],
+  };
+  const sbStub = w("sb.js", `
+    const q = (rows) => { const st = { rows, eqs: [] };
+      const b = { select() { return b; }, eq(c, v) { st.rows = st.rows.filter((r) => r[c] === v); globalThis.__P0.queries.push(["eq", c, v]); return b; },
+        neq(c, v) { st.rows = st.rows.filter((r) => r[c] !== v); return b; },
+        then(res, rej) { return Promise.resolve({ data: st.rows.map((r) => ({ id: r.id })), error: null }).then(res, rej); } };
+      return b; };
+    module.exports = { getServerSupabase: () => ({ from: () => q(globalThis.__P0.themes) }), isSupabaseConfigured: () => true };`);
+  const rsStub = w("rs.js", `module.exports = {
+    loadThemeFiles: async (id) => globalThis.__P0.files[id] ?? null,
+    loadCustomization: async () => ({}),
+  };`);
+  const sfStub = w("sf.js", `module.exports = { getCatalog: async () => ({ menus: [], shop: { name: "Store", description: "" } }) };`);
+  const srvStub = w("srv.js", `module.exports = { scanThemeFiles: async () => null, scanThemeQuietly: async () => null };`);
+  const J = require("jiti")(path.join(ROOT, "package.json"), {
+    alias: {
+      "@/lib/supabase/server": sbStub, "@/lib/theme-render-service": rsStub, "@/lib/storefront-data": sfStub,
+      "@/lib/theme-i18n-server": srvStub, "@/": path.join(ROOT, "src") + "/", "server-only": stub,
+    },
+    interopDefault: true, cache: false,
+  });
+  const SC = J(path.join(ROOT, "src/lib/theme-scan.ts"));
+  globalThis.__P0.files = { pub: p0Published, draft: p0Draft, other: { "locales/en.default.json": JSON.stringify({ x: { y: "Other lineage" } }) } };
+  const k = await SC.lineageKeep("draft")("dawn");
+  ok("lineageKeep(draft): the published theme's keys", "general.bye" in k.keys.also && !k.keys.noRemove, JSON.stringify(k.keys));
+  ok("…its settings too", "settings.promo" in k.settings.also && !k.settings.noRemove, JSON.stringify(k.settings));
+  ok("…never another lineage's, never the scanned theme's own", !("x.y" in k.keys.also) && !("draft.only" in k.keys.also));
+  // And the composition the scan does: the draft's scan keeps the published theme's strings.
+  const rp = memRepo();
+  await I.registerThemeKeys(rp, "dawn", I.extractThemeKeys(p0Published).keys, T0);
+  const r = await I.registerThemeKeys(rp, "dawn", I.extractThemeKeys(p0Draft).keys, T0, k.keys);
+  ok("draft scanned through lineageKeep: the published fields stay active", r.removed === 0 && (await I.themeStrings(rp, "dawn", "ar")).some((i) => i.field === "general.bye"));
+  globalThis.__P0.files.pub = null; // its files can't be read
+  const k2 = await SC.lineageKeep("draft")("dawn");
+  ok("a sibling whose files can't be read: removal off for keys and settings", k2.keys.noRemove === true && k2.settings.noRemove === true);
+  fs.rmSync(sd, { recursive: true, force: true });
+
+  const srv = read("src/lib/theme-i18n-server.ts");
+  ok("scanThemeFiles passes the lineage's siblings to both registrations",
+    /registerThemeKeys\(repo, lineage, keys, now, keep\.keys\)/.test(srv) && /extras\.settings, now, keep\.settings\)/.test(srv));
+  ok("…and a sibling lookup that fails removes nothing", /noRemove: true \}, settings: \{ noRemove: true \}/.test(srv));
+  ok("every scan from the hooks and the button gets lineageKeep", /lineageKeep: lineageKeep\(themeId\)/.test(read("src/lib/theme-scan.ts")));
+}
+{
+  // Reviewed → outdated is never rewritten by the AI.
+  const rp = memRepo();
+  await I.registerThemeKeys(rp, "dawn", { "r.reviewed": "Free delivery", "r.machine": "Sold out", "r.edited": "Close" }, T0);
+  const ai = fakeAi(fakeArabic);
+  await I.autoTranslateTheme(rp, ai, "dawn", "ar", { missing: true }, 100, "admin");
+  let items = await I.themeStrings(rp, "dawn", "ar");
+  const id = (f) => items.find((i) => i.field === f).id;
+  // A person approves the AI's text without changing it: reviewed, ai_hash still matches (edited = false).
+  eq("approve one AI translation as is", await I.approveTranslations(rp, "dawn", "ar", [id("r.reviewed")], "admin"), 1);
+  await I.saveHumanTranslation(rp, rp.sources.find((s) => s.id === id("r.edited")), "ar", "إغلاق", "admin");
+  items = await I.themeStrings(rp, "dawn", "ar");
+  const rev = items.find((i) => i.field === "r.reviewed");
+  eq("…reviewed, and NOT edited (the case the old rule missed)", [rev.status, rev.edited, rev.reviewed], ["reviewed", false, true]);
+  const reviewedValue = rev.value;
+  // Every English text changes; one new key.
+  await I.registerThemeKeys(rp, "dawn", { "r.reviewed": "Free delivery today", "r.machine": "Sold out!", "r.edited": "Close it", "r.missing": "Search" }, T0);
+  items = await I.themeStrings(rp, "dawn", "ar");
+  eq("all three translated ones are outdated now", items.filter((i) => i.status === "outdated").map((i) => i.field).sort(), ["r.edited", "r.machine", "r.reviewed"]);
+  ok("aiMayRewrite: only the untouched, unreviewed one", items.filter((i) => i.status === "outdated" && I.aiMayRewrite(i)).map((i) => i.field).join() === "r.machine");
+  // runThemeAuto's path: the pick is every string (the "Translate all" button) or the missing ones.
+  for (const [name, pick] of [["every id", { ids: rp.sources.map((s) => s.id) }], ["only the reviewed id", { ids: [id("r.reviewed")] }], ["missing", { missing: true }]]) {
+    const calls = ai.calls.length;
+    await I.autoTranslateTheme(rp, ai, "dawn", "ar", pick, 100, "admin");
+    const asked = ai.calls.slice(calls).flatMap((c) => JSON.parse(c.prompt.match(/\[[\s\S]*\]$/)[0]));
+    ok(`${name}: the reviewed source is never sent to the AI`, !asked.includes("Free delivery today"), JSON.stringify(asked));
+  }
+  items = await I.themeStrings(rp, "dawn", "ar");
+  const after = items.find((i) => i.field === "r.reviewed");
+  eq("outdated + reviewed: value unchanged", after.value, reviewedValue);
+  eq("…still shown as outdated, for a person to decide", after.status, "outdated");
+  eq("…still marked reviewed (not turned into machine)", rp.trs.get(`${after.id}|ar`).status, "reviewed");
+  eq("outdated + edited by hand: unchanged too", items.find((i) => i.field === "r.edited").value, "إغلاق");
+  eq("outdated + machine (untouched): redone", items.find((i) => i.field === "r.machine").status, "machine");
+  eq("missing: translated", items.find((i) => i.field === "r.missing").status, "machine");
+  const k = await I.autoTranslateTheme(rp, ai, "dawn", "ar", { ids: [after.id] }, 100, "admin");
+  eq("picking the reviewed one alone: listed as kept, nothing translated", [k.kept.map((x) => x.field), k.translated, k.aiStrings], [["r.reviewed"], 0, 0]);
+
+  const act = read("src/app/(admin)/online-store/translate/actions.ts");
+  ok("the estimate (chosenFor) uses the same rule as autoTranslateTheme", /function chosenFor[\s\S]{0,300}aiMaySend\(i\)/.test(act));
+  ok("the per-string Auto-translate button is hidden for reviewed outdated text", /i\.status === "outdated" && !i\.edited && !i\.reviewed/.test(read("src/app/(admin)/online-store/translate/page.tsx")));
+  ok("the product sweep never writes theme translations", !/autoTranslateTheme|saveTranslations|content_translations/.test(read("src/lib/translation-sweep.ts")));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

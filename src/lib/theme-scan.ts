@@ -2,6 +2,7 @@ import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getCatalog, type MenuItemDef } from "@/lib/storefront-data";
 import { loadCustomization, loadThemeFiles } from "@/lib/theme-render-service";
+import { extractThemeKeys, type LineageKeep } from "@/lib/theme-i18n";
 import { scanThemeFiles, scanThemeQuietly, type ScanExtras, type ScanResult } from "@/lib/theme-i18n-server";
 import { extractSettingTexts, translatableSettingText } from "@/lib/theme-settings-text";
 
@@ -52,9 +53,47 @@ export function menuTexts(menus: { handle: string; items: MenuItemDef[] }[]): Re
   return out;
 }
 
+/**
+ * The fields of every OTHER theme of the lineage (the published one while a
+ * draft is scanned, and the other way round), each from its own latest files
+ * and customizer settings: a field is removed only when no theme of the
+ * lineage has it. A sibling that can't be read turns removal off for that part
+ * instead of guessing (a sibling always has Liquid files: only their scan
+ * gives a theme a lineage).
+ */
+export function lineageKeep(themeId: string): (lineage: string) => Promise<{ keys: LineageKeep; settings: LineageKeep }> {
+  return async (lineage) => {
+    const { data, error } = await getServerSupabase().from("themes").select("id").eq("lineage", lineage).neq("id", themeId);
+    if (error) throw new Error(error.message);
+    const keys: LineageKeep = { also: {} };
+    const settings: LineageKeep = { also: {} };
+    for (const row of data ?? []) {
+      const id = String(row.id);
+      let files: Record<string, string> | null = null;
+      try {
+        files = await loadThemeFiles(id);
+      } catch (e) {
+        console.error("[theme-scan] sibling files:", (e as Error).message);
+      }
+      if (!files) {
+        keys.noRemove = settings.noRemove = true;
+        continue;
+      }
+      Object.assign(keys.also!, extractThemeKeys(files).keys);
+      try {
+        Object.assign(settings.also!, extractSettingTexts(files, await loadCustomization(id)));
+      } catch (e) {
+        console.error("[theme-scan] sibling settings:", (e as Error).message);
+        settings.noRemove = true;
+      }
+    }
+    return { keys, settings };
+  };
+}
+
 /** The phase-2 extras for one theme. Never throws: a part that can't be read is left out. */
 async function scanExtras(themeId: string, files: Record<string, string>): Promise<ScanExtras> {
-  const extras: ScanExtras = {};
+  const extras: ScanExtras = { lineageKeep: lineageKeep(themeId) };
   try {
     extras.settings = extractSettingTexts(files, await loadCustomization(themeId));
   } catch (e) {

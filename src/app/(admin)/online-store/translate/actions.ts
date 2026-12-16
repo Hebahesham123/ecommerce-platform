@@ -26,6 +26,7 @@ import {
   THEME_CAP_ROW,
   THEME_CAP_STATUS_ROW,
   approveTranslations,
+  aiMaySend,
   autoTranslateTheme,
   cleanThemeCap,
   cleanThemeCapStatus,
@@ -279,12 +280,11 @@ function pickOf(p: AutoPick): AutoPick {
   return p && "ids" in p && Array.isArray(p.ids) ? { ids: p.ids.map(String).slice(0, 5000) } : { missing: true };
 }
 
-/** Which strings a pick would send: the missing ones, and outdated ones still exactly as the AI wrote them. */
+/** Which strings a pick would send: the missing ones, and outdated ones still
+ *  exactly as the AI wrote them and never reviewed (aiMaySend, as autoTranslateTheme). */
 function chosenFor(items: StringItem[], pick: AutoPick): StringItem[] {
   const want = "ids" in pick ? new Set(pick.ids) : null;
-  return items.filter(
-    (i) => (want ? want.has(i.id) : i.status === "missing") && (i.status === "missing" || (i.status === "outdated" && !i.edited)),
-  );
+  return items.filter((i) => (want ? want.has(i.id) : i.status === "missing") && aiMaySend(i));
 }
 
 export type AutoEstimate = {

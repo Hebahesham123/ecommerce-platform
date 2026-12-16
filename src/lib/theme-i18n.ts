@@ -478,11 +478,26 @@ export const SHOP_TEXT = "shop";
 export type Res = { type: string; id: string };
 export const resOf = (r: string | Res): Res => (typeof r === "string" ? { type: THEME_KEY, id: r } : r);
 
+/** The other themes of the same lineage (a draft, an older copy, the
+ *  published one): what their own latest files hold. */
+export type LineageKeep = {
+  /** field → text, from every other theme of the lineage. */
+  also?: Record<string, string>;
+  /** Another theme of the lineage couldn't be read: mark nothing removed. */
+  noRemove?: boolean;
+};
+
 /** Register a theme's keys under its lineage. New keys are added, changed ones
  *  get the new text and hash (their translations turn outdated), vanished ones
  *  get removed_at (kept, with their translations), and keys that come back
- *  lose it. Returns the counts. */
-export async function registerThemeKeys(repo: I18nRepo, lineage: string | Res, keys: Record<string, string>, now: Date) {
+ *  lose it. Returns the counts.
+ *
+ *  A lineage is shared by several themes, so a key is gone only when NO theme
+ *  of the lineage has it: `keep.also` holds the other themes' fields. Such a
+ *  field is never marked removed, comes back if an earlier scan removed it, and
+ *  is added if missing; an active one keeps its text. The counts are this
+ *  theme's own. */
+export async function registerThemeKeys(repo: I18nRepo, lineage: string | Res, keys: Record<string, string>, now: Date, keep: LineageKeep = {}) {
   const res = resOf(lineage);
   const existing = await repo.listSources(res.type, res.id);
   const byField = new Map(existing.map((s) => [s.field, s]));
@@ -500,7 +515,14 @@ export async function registerThemeKeys(repo: I18nRepo, lineage: string | Res, k
     else restored++;
     upserts.push({ resource_type: res.type, resource_id: res.id, field, source_text: text, source_hash: hash, removed_at: null, last_seen_at: at });
   }
-  const gone = existing.filter((s) => !s.removed_at && !(s.field in keys)).map((s) => s.id);
+  const also = keep.also ?? {};
+  for (const [field, text] of Object.entries(also)) {
+    if (Object.hasOwn(keys, field)) continue;
+    const old = byField.get(field);
+    if (old && !old.removed_at) continue;
+    upserts.push({ resource_type: res.type, resource_id: res.id, field, source_text: text, source_hash: sourceHashOf(text), removed_at: null, last_seen_at: at });
+  }
+  const gone = keep.noRemove ? [] : existing.filter((s) => !s.removed_at && !(s.field in keys) && !Object.hasOwn(also, s.field)).map((s) => s.id);
   if (upserts.length) await repo.upsertSources(upserts);
   if (gone.length) await repo.markRemoved(gone, at);
   const total = Object.keys(keys).length;
@@ -514,6 +536,8 @@ export type StringItem = {
   value: string | null;
   status: StringStatus;
   edited: boolean;
+  /** A person approved the stored translation (it may be outdated since). */
+  reviewed: boolean;
 };
 
 /** One language's view of a theme: every live key with its status. */
@@ -535,6 +559,7 @@ export async function themeStrings(repo: I18nRepo, lineage: string | Res, locale
         // Written or changed by a person: no AI hash (typed by hand), or the
         // value no longer matches what the AI wrote. Auto-translate never overwrites these.
         edited: Boolean(t && (!t.ai_hash || t.ai_hash !== sourceHashOf(t.value))),
+        reviewed: t?.status === "reviewed",
       };
     });
 }
@@ -609,11 +634,21 @@ export async function approveTranslations(repo: I18nRepo, lineage: string | Res,
   return items.length;
 }
 
+/** Whether the AI may replace an OUTDATED translation: only one still exactly
+ *  as the AI wrote it and never reviewed. A hand edit or a reviewed
+ *  translation stays, shown as outdated, for a person to decide. */
+export const aiMayRewrite = (i: Pick<StringItem, "edited" | "reviewed">): boolean => !i.edited && !i.reviewed;
+
+/** Whether auto-translate may send this string: missing, or outdated and aiMayRewrite. */
+export const aiMaySend = (i: Pick<StringItem, "status" | "edited" | "reviewed">): boolean =>
+  i.status === "missing" || (i.status === "outdated" && aiMayRewrite(i));
+
 /**
  * Auto-translate: the chosen strings (or every missing one), memory first,
  * at most `capLeft` strings. Outdated strings are re-translated only when the
- * old translation is still exactly what the AI wrote (a hand edit is listed
- * as `kept`, never overwritten). Nothing is written for a rejected answer.
+ * old translation is still exactly what the AI wrote and nobody reviewed it
+ * (aiMayRewrite); the others are listed as `kept`, never overwritten. Nothing
+ * is written for a rejected answer.
  */
 export async function autoTranslateTheme(
   repo: I18nRepo,
@@ -627,9 +662,10 @@ export async function autoTranslateTheme(
   const items = await themeStrings(repo, lineage, locale);
   const want = "ids" in pick ? new Set(pick.ids) : null;
   const chosen = items.filter((i) => (want ? want.has(i.id) : i.status === "missing"));
-  const kept = chosen.filter((i) => i.status === "outdated" && i.edited);
-  const todo = chosen.filter((i) => i.status === "missing" || (i.status === "outdated" && !i.edited)).slice(0, Math.max(0, capLeft));
-  const skippedCap = chosen.filter((i) => i.status === "missing" || (i.status === "outdated" && !i.edited)).length - todo.length;
+  const kept = chosen.filter((i) => i.status === "outdated" && !aiMayRewrite(i));
+  const sendable = chosen.filter(aiMaySend);
+  const todo = sendable.slice(0, Math.max(0, capLeft));
+  const skippedCap = sendable.length - todo.length;
 
   const glossary = await repo.glossary(locale);
   const r = await translateTexts(

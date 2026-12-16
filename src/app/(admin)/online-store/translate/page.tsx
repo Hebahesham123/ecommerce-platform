@@ -649,7 +649,8 @@ function TranslateTab({
                               {ar ? "اعتماد" : "Approve"}
                             </button>
                           )}
-                          {(i.status === "missing" || (i.status === "outdated" && !i.edited)) && (
+                          {/* As aiMaySend: never offered for a hand edit or a reviewed translation. */}
+                          {(i.status === "missing" || (i.status === "outdated" && !i.edited && !i.reviewed)) && (
                             <button className="btn-outline h-7 px-2 text-xs" disabled={busy} onClick={() => askEstimate({ ids: [i.id] })}>
                               {ar ? "ترجمة آلية" : "Auto-translate"}
                             </button>
