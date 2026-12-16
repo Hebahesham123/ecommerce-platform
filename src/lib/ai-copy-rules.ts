@@ -79,6 +79,23 @@ export function arabicGenderedCommand(text: string): boolean {
   return ARABIC_MASCULINE_IMPERATIVES.includes(first);
 }
 
+/**
+ * Long Arabic text (a policy paragraph, a list) with a sentence or list item
+ * that opens with a gendered command: a masculine one from the list, or its
+ * feminine form (the same word + ي). arabicGenderedCommand only looks at
+ * short interface strings; this looks at every sentence.
+ */
+export function arabicGenderedSentence(text: string): boolean {
+  const plain = String(text ?? "")
+    .replace(/<\s*(br|\/p|\/li|\/h[1-6]|\/div|\/blockquote|\/td|\/th)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>|\{\{[^}]*\}\}/g, " ");
+  return plain.split(/[\n.!؟?:؛]+/).some((sentence) => {
+    const first = (sentence.trim().split(/\s+/)[0] ?? "").replace(/^[«"'(\-–—•]+|[»"'):!.؟?،,]+$/g, "");
+    if (!first) return false;
+    return ARABIC_MASCULINE_IMPERATIVES.includes(first) || (first.endsWith("ي") && ARABIC_MASCULINE_IMPERATIVES.includes(first.slice(0, -1)));
+  });
+}
+
 /** The writing rules for short interface strings in one language. */
 export function uiRulesFor(locale: string): string[] {
   const base = locale.toLowerCase().split("-")[0];

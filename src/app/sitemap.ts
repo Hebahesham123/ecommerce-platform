@@ -1,6 +1,8 @@
 import type { MetadataRoute } from "next";
 import { getStorefrontCatalog } from "@/lib/theme-render-service";
 import { listPublishedPosts } from "@/lib/blog";
+import { filledPolicies } from "@/lib/shop-policies";
+import { loadPolicies } from "@/lib/shop-policies-server";
 
 // Regenerate at most hourly: the sitemap is read by crawlers, not shoppers, so
 // an hour-stale list of products/collections is fine and keeps it cheap.
@@ -59,6 +61,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }
   } catch {
     // Never serve an empty sitemap on a catalog error — at least the home URL.
+  }
+
+  // The store's policies that have text (Settings > Policies); an empty one is
+  // a 404 on the storefront, so it is left out here too.
+  try {
+    for (const d of filledPolicies(await loadPolicies())) {
+      push(`${BASE}${MOUNT}/policies/${d.handle}`, { changeFrequency: "yearly", priority: 0.3 });
+    }
+  } catch {
+    // No policies readable: leave them out.
   }
 
   // The native blog: its index and each published article. Kept in its own

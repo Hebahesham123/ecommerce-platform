@@ -55,6 +55,7 @@ export const SECTIONS: Section[] = [
       { key: "legal_name", label: { ar: "الاسم القانوني", en: "Legal business name" }, type: "text", half: true },
       { key: "store_email", label: { ar: "بريد المتجر", en: "Store email" }, type: "email", half: true },
       { key: "store_phone", label: { ar: "هاتف المتجر", en: "Store phone" }, type: "tel", half: true },
+      { key: "store_whatsapp", label: { ar: "رقم واتساب المتجر", en: "Store WhatsApp number" }, type: "tel", half: true },
       { key: "address1", label: { ar: "العنوان", en: "Address" }, type: "text" },
       { key: "city", label: { ar: "المدينة", en: "City" }, type: "text", half: true },
       { key: "governorate", label: { ar: "المحافظة", en: "Governorate / State" }, type: "text", half: true },
@@ -285,13 +286,10 @@ export const SECTIONS: Section[] = [
     label: { ar: "السياسات", en: "Policies" },
     desc: { ar: "سياسات المتجر القانونية", en: "Legal store policies" },
     icon: "content",
-    fields: [
-      { key: "refund", label: { ar: "سياسة الاسترجاع", en: "Refund policy" }, type: "textarea" },
-      { key: "privacy", label: { ar: "سياسة الخصوصية", en: "Privacy policy" }, type: "textarea" },
-      { key: "terms", label: { ar: "شروط الخدمة", en: "Terms of service" }, type: "textarea" },
-      { key: "shipping_policy", label: { ar: "سياسة الشحن", en: "Shipping policy" }, type: "textarea" },
-      { key: "contact", label: { ar: "معلومات التواصل", en: "Contact information" }, type: "textarea" },
-    ],
+    // Rich text per policy, templates and translations: its own screen
+    // (shop-policies). The data stays in store_settings data.policies.
+    href: "/settings/policies",
+    fields: [],
   },
   {
     key: "gift_cards",

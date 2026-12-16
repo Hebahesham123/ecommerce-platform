@@ -95,6 +95,7 @@ const KIND_LABEL: Record<Kind, { ar: string; en: string; hint: [string, string] 
   settings: { ar: "إعدادات القالب", en: "Theme settings", hint: ["العناوين والنصوص المكتوبة في المخصِّص", "Headings and text typed in the customizer"] },
   menus: { ar: "القوائم", en: "Menus", hint: ["عناوين عناصر قوائم التنقل", "Navigation menu item titles"] },
   shop: { ar: "بيانات المتجر", en: "Store details", hint: ["اسم المتجر ووصفه", "The shop's name and description"] },
+  policies: { ar: "السياسات", en: "Policies", hint: ["سياسات المتجر من الإعدادات ← السياسات", "The store's policies, from Settings > Policies"] },
 };
 
 type Rejected = { id: string; field: string; reason: string; value?: string };
@@ -579,7 +580,7 @@ function TranslateTab({
                   />
                 </th>
                 <th className="p-1.5 text-start font-medium">{ar ? "المفتاح" : "Key"}</th>
-                <th className="p-1.5 text-start font-medium">{ov.theme?.sourceLanguage ?? "en"}</th>
+                <th className="p-1.5 text-start font-medium">{kind === "policies" ? ov.policyLanguage : (ov.theme?.sourceLanguage ?? "en")}</th>
                 <th className="p-1.5 text-start font-medium">{locale}</th>
                 <th className="p-1.5 text-start font-medium">{ar ? "الحالة" : "Status"}</th>
               </tr>
@@ -630,7 +631,7 @@ function TranslateTab({
                         </div>
                         <textarea
                           className="w-full rounded-lg border border-line bg-surface p-2 text-sm"
-                          rows={Math.min(6, Math.max(1, Math.ceil(i.source.length / 70)))}
+                          rows={Math.min(kind === "policies" ? 18 : 6, Math.max(1, Math.ceil(i.source.length / 70)))}
                           value={draft}
                           dir="auto"
                           autoFocus

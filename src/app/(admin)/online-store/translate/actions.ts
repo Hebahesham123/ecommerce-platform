@@ -20,12 +20,14 @@ import {
   themeSourceLanguage,
 } from "@/lib/theme-i18n-server";
 import { rescanTheme } from "@/lib/theme-scan";
+import { policySourceLanguage } from "@/lib/shop-policies-server";
 import { readSweepRow, writeSweepRow } from "@/lib/translation-sweep-server";
 import {
   MAX_THEME_DAILY_CAP,
   THEME_CAP_ROW,
   THEME_CAP_STATUS_ROW,
   approveTranslations,
+  SHOP_POLICY,
   aiMaySend,
   autoTranslateTheme,
   cleanThemeCap,
@@ -94,14 +96,16 @@ async function requireLineage(): Promise<{ theme: ThemeInfo; lineage: string }> 
 }
 
 /** What the screen translates: the theme's locale keys, its text settings,
- *  the navigation menus, and the shop's name and description. */
-export type Kind = "keys" | "settings" | "menus" | "shop";
-const KINDS: Kind[] = ["keys", "settings", "menus", "shop"];
+ *  the navigation menus, the shop's name and description, and the store's
+ *  policies (Settings > Policies, written in the store's default language). */
+export type Kind = "keys" | "settings" | "menus" | "shop" | "policies";
+const KINDS: Kind[] = ["keys", "settings", "menus", "shop", "policies"];
 const kindOf = (k: unknown): Kind => (KINDS.includes(k as Kind) ? (k as Kind) : "keys");
 
 async function resFor(kind: Kind): Promise<Res> {
   if (kind === "menus") return { type: MENU_ITEM, id: "" };
   if (kind === "shop") return { type: SHOP_TEXT, id: "" };
+  if (kind === "policies") return { type: SHOP_POLICY, id: "" };
   const { lineage } = await requireLineage();
   return { type: kind === "settings" ? THEME_SETTING : THEME_KEY, id: lineage };
 }
@@ -129,6 +133,8 @@ export type TranslateOverview = {
   languagesFromTable: boolean;
   languages: LanguageRow[];
   theme: ThemeInfo | null;
+  /** The language the policies are written in (the store's default). */
+  policyLanguage: string;
   lineages: string[];
   targets: TargetLanguage[];
   ai: { enabled: boolean; provider: "anthropic" | "openai" };
@@ -153,10 +159,11 @@ export async function getTranslateOverview(): Promise<R<TranslateOverview>> {
     }
     const repo = supabaseRepo();
     const targets: TargetLanguage[] = [];
+    const policySource = await policySourceLanguage();
     for (const l of languages) {
       if (theme && l.code === theme.sourceLanguage) continue;
       const n = languageName(l.code);
-      const kinds: TargetLanguage["kinds"] = { keys: null, settings: null, menus: null, shop: null };
+      const kinds: TargetLanguage["kinds"] = { keys: null, settings: null, menus: null, shop: null, policies: null };
       if (migration) {
         if (theme?.lineage) {
           kinds.keys = progressOf(await themeStrings(repo, theme.lineage, l.code));
@@ -164,6 +171,8 @@ export async function getTranslateOverview(): Promise<R<TranslateOverview>> {
         }
         kinds.menus = progressOf(await themeStrings(repo, { type: MENU_ITEM, id: "" }, l.code));
         kinds.shop = progressOf(await themeStrings(repo, { type: SHOP_TEXT, id: "" }, l.code));
+        // The policies are written in the store's default language: nothing to translate into it.
+        if (l.code !== policySource) kinds.policies = progressOf(await themeStrings(repo, { type: SHOP_POLICY, id: "" }, l.code));
       }
       targets.push({ code: l.code, name: n.name, endonym: n.endonym, published: l.published, progress: kinds.keys, kinds });
     }
@@ -175,6 +184,7 @@ export async function getTranslateOverview(): Promise<R<TranslateOverview>> {
         languagesFromTable: fromTable,
         languages,
         theme,
+        policyLanguage: policySource,
         lineages,
         targets,
         ai: { enabled: Boolean(aiFn), provider: cfg.provider === "openai" ? "openai" : "anthropic" },
@@ -361,7 +371,8 @@ export async function runThemeAuto(locale: string, pick: AutoPick, kind: Kind = 
     const repo = supabaseRepo();
     // The Arabic glossary starts with the cart and checkout terms (once).
     await ensureGlossarySeed().catch(() => {});
-    const r = await autoTranslateTheme(repo, ai, res, locale, pickOf(pick), Math.min(PER_REQUEST, cap.left), who);
+    const from = res.type === SHOP_POLICY ? await policySourceLanguage() : "en";
+    const r = await autoTranslateTheme(repo, ai, res, locale, pickOf(pick), Math.min(PER_REQUEST, cap.left), who, from);
     const used = cap.usedToday + r.aiStrings;
     if (r.aiStrings) await writeSweepRow(THEME_CAP_STATUS_ROW, { day: cap.day, strings: used });
     if (r.translated) invalidateThemeTranslations();

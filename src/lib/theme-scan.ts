@@ -5,6 +5,7 @@ import { loadCustomization, loadThemeFiles } from "@/lib/theme-render-service";
 import { extractThemeKeys, type LineageKeep } from "@/lib/theme-i18n";
 import { scanThemeFiles, scanThemeQuietly, type ScanExtras, type ScanResult } from "@/lib/theme-i18n-server";
 import { extractSettingTexts, translatableSettingText } from "@/lib/theme-settings-text";
+import { loadPolicies, registerPolicies } from "@/lib/shop-policies-server";
 
 /**
  * Register a theme's translatable text (Translate & Adapt) after the theme's
@@ -120,7 +121,9 @@ export async function rescanThemeQuietly(themeId: string, uploadName?: string, f
     // the cached files are fine there.
     const files = await loadThemeFiles(themeId, fresh);
     if (!files) return null;
-    return await scanThemeQuietly(themeId, files, uploadName ?? (await themeName(themeId)), await scanExtras(themeId, files));
+    const r = await scanThemeQuietly(themeId, files, uploadName ?? (await themeName(themeId)), await scanExtras(themeId, files));
+    await registerPolicies(await loadPolicies());
+    return r;
   } catch (e) {
     console.error("[theme-scan]", (e as Error).message);
     return null;
@@ -131,5 +134,8 @@ export async function rescanThemeQuietly(themeId: string, uploadName?: string, f
 export async function rescanTheme(themeId: string): Promise<ScanResult> {
   const files = await loadThemeFiles(themeId, true);
   if (!files) throw new Error("not_liquid");
-  return scanThemeFiles(themeId, files, await themeName(themeId), await scanExtras(themeId, files));
+  const r = await scanThemeFiles(themeId, files, await themeName(themeId), await scanExtras(themeId, files));
+  // The store's policies too (Settings > Policies): ones typed before they were translatable get registered here.
+  await registerPolicies(await loadPolicies());
+  return r;
 }
