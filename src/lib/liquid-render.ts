@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { FALLBACK_LANGUAGES, byHash, hasStored, isRtl, languageDrop, localeFileFor, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
 import { swapTextSettings } from "@/lib/theme-settings-text";
+import { liquidShopPolicies, type PolicyDrop } from "@/lib/shop-policies";
 import { formatAmount, formatMoney, moneyFormatString } from "@/lib/money-format";
 import "server-only";
 import { Liquid } from "liquidjs";
@@ -37,6 +38,7 @@ export type RouteType =
   | "search"
   | "cart"
   | "page"
+  | "policy"
   | "404";
 
 export type RenderRoute = {
@@ -51,8 +53,9 @@ export type RenderRoute = {
   searchTerms?: string;
   searchResults?: ProductDrop[];
   cart?: Record<string, unknown>;
-  /** For a custom "page" route: the <title> and the ready-made body HTML that
-   *  drops straight into the theme layout (header/footer come from the theme). */
+  /** For a custom "page" route (and a "policy" one): the <title> and the
+   *  ready-made body HTML that drops straight into the theme layout
+   *  (header/footer come from the theme). */
   pageTitle?: string;
   pageBody?: string;
 };
@@ -106,6 +109,9 @@ export type RenderInput = {
   /** Phase 2: menus and shop text by hash, for what the renderer builds
    *  itself (the fallback menu's "Home" / "Shop all"). */
   storeText?: Record<string, string>;
+  /** The store's filled policies in this language (shop-policies): shop.policies,
+   *  shop.refund_policy, shop.shipping_policy, shop.privacy_policy, shop.terms_of_service. */
+  policies?: PolicyDrop[];
   /** Filled with every stored translation the page shows, so the in-browser
    *  machine translator can leave them alone (machine_translation: fallback). */
   usedTranslations?: Set<string>;
@@ -908,7 +914,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
     if (route.type === "search") return `Search — ${shopName}`;
     if (route.type === "cart") return `Cart — ${shopName}`;
     if (route.type === "404") return `Page not found — ${shopName}`;
-    if (route.type === "page" && route.pageTitle) return `${route.pageTitle} — ${shopName}`;
+    if ((route.type === "page" || route.type === "policy") && route.pageTitle) return `${route.pageTitle} — ${shopName}`;
     return shopName;
   };
 
@@ -975,7 +981,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       collections_count: catalog.collections.length,
       customer_accounts_enabled: false,
       customer_accounts_optional: true,
-      policies: [],
+      ...liquidShopPolicies(input.policies ?? []),
       metafields: {},
     },
     request: {
@@ -1600,7 +1606,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   let content: string | null = null;
   // A custom page (e.g. Reviews / Requests) supplies its own body HTML, which we
   // drop straight into the theme layout so it inherits the store header & footer.
-  if (route.type === "page" && route.pageBody != null) {
+  if ((route.type === "page" || route.type === "policy") && route.pageBody != null) {
     content = route.pageBody;
   } else {
     for (const name of candidates) {

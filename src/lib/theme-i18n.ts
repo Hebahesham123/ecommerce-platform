@@ -8,7 +8,7 @@
  * and a fake AI. lib/theme-i18n-server.ts wires the real ones.
  */
 import { shortHash } from "@/lib/content-translations";
-import { BRAND_RULE, NO_ADDED_CLAIMS_RULE, arabicGenderedCommand, uiRulesFor } from "@/lib/ai-copy-rules";
+import { BRAND_RULE, NO_ADDED_CLAIMS_RULE, arabicGenderedCommand, arabicGenderedSentence, uiRulesFor } from "@/lib/ai-copy-rules";
 
 // =============================================================================
 // Languages (store_locales, 0095)
@@ -371,8 +371,28 @@ export function parseAiArray(raw: string | null, n: number): string[] | null {
   }
 }
 
+/** Requests of at most `n` texts and, with `chars`, about that many characters (a longer text goes alone). */
+export function batchesOf(texts: string[], n: number, chars?: number): string[][] {
+  const out: string[][] = [];
+  let cur: string[] = [];
+  let size = 0;
+  for (const t of texts) {
+    if (cur.length && (cur.length >= n || (chars && size + t.length > chars))) {
+      out.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(t);
+    size += t.length;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
 /** Arabic interface text that opens with a masculine command (other languages: never). */
 export const genderedFor = (locale: string, value: string): boolean => baseLanguage(locale) === "ar" && arabicGenderedCommand(value);
+/** The same rule for long text (policies): every sentence and list item is checked. */
+export const documentGenderedFor = (locale: string, value: string): boolean => baseLanguage(locale) === "ar" && arabicGenderedSentence(value);
 
 export type TranslatedString = { text: string; value: string; from: "memory" | "ai" };
 export type RejectReason = "empty" | "placeholders" | "html" | "length" | "no_answer" | "gendered";
@@ -393,6 +413,12 @@ export async function translateTexts(
     memoryGet: (locale: string, hashes: string[]) => Promise<MemoryRow[]>;
     memoryPut: (rows: MemoryRow[]) => Promise<void>;
     glossary: GlossaryRow[];
+    /** The system rules, when not the theme's short strings (documentRules). */
+    rules?: string;
+    /** Also cap a request's characters (documents' paragraphs are long). */
+    batchChars?: number;
+    /** The gender check (default genderedFor, short strings). */
+    gendered?: (locale: string, value: string) => boolean;
   },
 ): Promise<{ done: TranslatedString[]; rejected: RejectedString[]; aiCalls: number }> {
   const unique = [...new Set(texts.filter((t) => t && t.trim()))];
@@ -406,7 +432,7 @@ export async function translateTexts(
     const m = mem.get(hashes[i]);
     // A machine answer from before the gender-neutral rule is not reused;
     // a person's own wording always is.
-    if (m && m.source_text === t && checkTranslation(t, m.value).ok && !(m.origin === "ai" && genderedFor(locale, m.value)))
+    if (m && m.source_text === t && checkTranslation(t, m.value).ok && !(m.origin === "ai" && (deps.gendered ?? genderedFor)(locale, m.value)))
       done.push({ text: t, value: keepEdges(t, m.value), from: "memory" });
     else todo.push(t);
   });
@@ -415,13 +441,13 @@ export async function translateTexts(
     for (const t of todo) rejected.push({ text: t, reason: "no_answer" });
     return { done, rejected, aiCalls };
   }
-  const system = shortStringRules(locale, deps.glossary);
-  for (let i = 0; i < todo.length; i += AI_BATCH) {
-    const batch = todo.slice(i, i + AI_BATCH);
+  const system = deps.rules ?? shortStringRules(locale, deps.glossary);
+  for (const batch of batchesOf(todo, AI_BATCH, deps.batchChars)) {
     aiCalls++;
     const chars = batch.reduce((n, t) => n + t.length, 0);
+    const maxTokens = deps.batchChars ? Math.min(8192, 400 + chars * 2) : Math.min(4096, 200 + Math.ceil(chars * 1.5));
     const out = parseAiArray(
-      await deps.ai({ system, prompt: shortStringPrompt(batch), maxTokens: Math.min(4096, 200 + Math.ceil(chars * 1.5)) }).catch(() => null),
+      await deps.ai({ system, prompt: shortStringPrompt(batch), maxTokens }).catch(() => null),
       batch.length,
     );
     if (!out) {
@@ -433,7 +459,7 @@ export async function translateTexts(
       const v = keepEdges(t, out[j]);
       const c = checkTranslation(t, v);
       if (!c.ok) rejected.push({ text: t, reason: c.reason, value: v });
-      else if (genderedFor(locale, v)) rejected.push({ text: t, reason: "gendered", value: v });
+      else if ((deps.gendered ?? genderedFor)(locale, v)) rejected.push({ text: t, reason: "gendered", value: v });
       else {
         done.push({ text: t, value: v, from: "ai" });
         keep.push({ locale, source_hash: sourceHashOf(t), source_text: t, value: v, origin: "ai" });
@@ -442,6 +468,144 @@ export async function translateTexts(
     if (keep.length) await deps.memoryPut(keep);
   }
   return { done, rejected, aiCalls };
+}
+
+// =============================================================================
+// Documents (the store's policies): long rich text, a paragraph at a time
+// =============================================================================
+
+const BLOCK_TAG = /^<\s*(p|h[1-6]|ul|ol|li|div|blockquote|table|thead|tbody|tr|pre|section|article|header|footer|figure|dl|hr)\b/i;
+const CONTAINER_TAG = /^<\s*(div|section|article|ul|ol|blockquote|table|tbody|thead|dl)\b[^>]*>/i;
+const VOID_TAG = /^(br|hr|img|input|meta|link|source|wbr|col|area|base|embed|param|track)$/i;
+/** A paragraph longer than this inside a container is split into the container's own children. */
+const LONG_BLOCK = 1500;
+
+/** Top-level pieces of an HTML fragment, in order; joined they are the input exactly. */
+function topLevel(html: string): string[] {
+  const out: string[] = [];
+  const re = /<\s*(\/?)\s*([a-zA-Z][\w-]*)[^>]*?(\/?)\s*>/g;
+  let depth = 0;
+  let start = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    const [, close, name, selfClose] = m;
+    if (VOID_TAG.test(name) || selfClose) continue;
+    if (close) {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) {
+        out.push(html.slice(start, re.lastIndex));
+        start = re.lastIndex;
+      }
+    } else {
+      if (depth === 0 && m.index > start) {
+        out.push(html.slice(start, m.index));
+        start = m.index;
+      }
+      depth++;
+    }
+  }
+  if (start < html.length) out.push(html.slice(start));
+  return out;
+}
+
+/**
+ * A document as pieces: { s, tr } with tr = a paragraph (or heading, list
+ * item…) to translate, else markup or white space kept as it is. Inline runs
+ * at the top level (text with <strong>, <a>…) stay one piece; a long list or
+ * wrapper is split into its children. Joined, the pieces are the document.
+ */
+export function documentPieces(html: string): { s: string; tr: boolean }[] {
+  const out: { s: string; tr: boolean }[] = [];
+  const words = (s: string) => /[^\s]/.test(s.replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " "));
+  let inline = "";
+  const flush = () => {
+    if (inline) out.push({ s: inline, tr: words(inline) });
+    inline = "";
+  };
+  for (const part of topLevel(html)) {
+    const t = part.trimStart();
+    if (!BLOCK_TAG.test(t)) {
+      if (!words(part) && !inline) out.push({ s: part, tr: false });
+      else inline += part;
+      continue;
+    }
+    flush();
+    const open = CONTAINER_TAG.exec(t);
+    const closeAt = part.lastIndexOf("</");
+    if (part.length > LONG_BLOCK && open && closeAt > 0) {
+      const lead = part.length - t.length;
+      const head = part.slice(0, lead + open[0].length);
+      out.push({ s: head, tr: false });
+      out.push(...documentPieces(part.slice(head.length, closeAt)));
+      out.push({ s: part.slice(closeAt), tr: false });
+    } else out.push({ s: part, tr: words(part) });
+  }
+  flush();
+  return out;
+}
+
+/** The AI's rules for a policy page (not the theme's short-string rules). */
+export function documentRules(locale: string, from: string, glossary: GlossaryRow[]): string {
+  const lang = languageName(locale).name;
+  const src = languageName(from || "en").name;
+  const rules = [
+    `You translate the policy pages of an online store (refunds, shipping, privacy, terms of service, contact information) from ${src} into ${lang}. Each string is one paragraph, heading or list of the page.`,
+    `Translate faithfully and completely: keep every condition, period, number, amount and obligation; add nothing, leave nothing out. Use a clear, formal register.`,
+    `Keep every HTML tag and its attributes exactly as written; translate only the text between tags.`,
+    `Keep email addresses, phone numbers, web addresses and the store's name exactly as written. Text in [square brackets] is a note for the merchant: translate it and keep the brackets.`,
+    // The gender-neutral Arabic rule and natural Arabic (ai-copy-rules), as for the theme.
+    ...(baseLanguage(locale) === "ar" ? uiRulesFor(locale) : []),
+    NO_ADDED_CLAIMS_RULE,
+    BRAND_RULE.replace(/In Arabic text/, `In ${lang} text`),
+  ];
+  if (glossary.length)
+    rules.push(`Use these translations for the store's own terms, exactly: ` + glossary.map((g) => `"${g.term}" = "${g.translation}"`).join("; ") + `.`);
+  rules.push(`Answer with a JSON array of strings only: one translation per input string, in the same order, the same count.`);
+  return rules.map((r) => `- ${r}`).join("\n");
+}
+
+/** Characters per AI request for documents. */
+export const DOC_BATCH_CHARS = 3000;
+
+/**
+ * Translate whole documents (policies) into `locale`: each is cut into its
+ * paragraphs (documentPieces), the paragraphs go through translateTexts
+ * (memory first, the same checks: tags, length, gender-neutral Arabic) with
+ * the document rules, and a document is done only when every paragraph is;
+ * one rejected paragraph rejects the document (nothing half-translated is
+ * saved). Same result shape as translateTexts, keyed by the whole document.
+ */
+export async function translateDocuments(
+  texts: string[],
+  locale: string,
+  from: string,
+  deps: Parameters<typeof translateTexts>[2],
+): Promise<{ done: TranslatedString[]; rejected: RejectedString[]; aiCalls: number }> {
+  const docs = [...new Set(texts.filter((t) => t && t.trim()))];
+  const pieces = new Map(docs.map((d) => [d, documentPieces(d)]));
+  const paras = [...new Set(docs.flatMap((d) => pieces.get(d)!.filter((p) => p.tr).map((p) => p.s)))];
+  const r = await translateTexts(paras, locale, {
+    ...deps,
+    rules: documentRules(locale, from, deps.glossary),
+    batchChars: DOC_BATCH_CHARS,
+    gendered: documentGenderedFor,
+  });
+  const ok = new Map(r.done.map((d) => [d.text, d]));
+  const bad = new Map(r.rejected.map((x) => [x.text, x]));
+  const done: TranslatedString[] = [];
+  const rejected: RejectedString[] = [];
+  for (const d of docs) {
+    const ps = pieces.get(d)!;
+    const miss = ps.find((p) => p.tr && !ok.has(p.s));
+    if (miss) {
+      const why = bad.get(miss.s);
+      rejected.push({ text: d, reason: why?.reason ?? "no_answer", value: why?.value });
+      continue;
+    }
+    const fromMemory = ps.every((p) => !p.tr || ok.get(p.s)!.from === "memory");
+    done.push({ text: d, value: ps.map((p) => (p.tr ? ok.get(p.s)!.value : p.s)).join(""), from: fromMemory ? "memory" : "ai" });
+  }
+  return { done, rejected, aiCalls: r.aiCalls };
 }
 
 // =============================================================================
@@ -472,6 +636,8 @@ export const THEME_SETTING = "theme_setting";
 export const MENU_ITEM = "menu_item";
 /** The shop's name and description. */
 export const SHOP_TEXT = "shop";
+/** The store's policies (Settings > Policies): one source per policy, field = its key, rich text. */
+export const SHOP_POLICY = "shop_policy";
 
 /** One translatable resource: a type and its id (a theme lineage, or "" for
  *  store-wide text). A bare string means the theme keys of that lineage. */
@@ -658,6 +824,8 @@ export async function autoTranslateTheme(
   pick: { ids: string[] } | { missing: true },
   capLeft: number,
   who: string,
+  /** The language the sources are written in (policies: the store's default). */
+  sourceLanguage = "en",
 ) {
   const items = await themeStrings(repo, lineage, locale);
   const want = "ids" in pick ? new Set(pick.ids) : null;
@@ -668,11 +836,11 @@ export async function autoTranslateTheme(
   const skippedCap = sendable.length - todo.length;
 
   const glossary = await repo.glossary(locale);
-  const r = await translateTexts(
-    todo.map((i) => i.source),
-    locale,
-    { ai, memoryGet: (l, h) => repo.memoryGet(l, h), memoryPut: (rows) => repo.memoryPut(rows), glossary },
-  );
+  const deps = { ai, memoryGet: repo.memoryGet.bind(repo), memoryPut: repo.memoryPut.bind(repo), glossary };
+  const r =
+    resOf(lineage).type === SHOP_POLICY
+      ? await translateDocuments(todo.map((i) => i.source), locale, sourceLanguage, deps)
+      : await translateTexts(todo.map((i) => i.source), locale, deps);
   const byText = new Map(r.done.map((d) => [d.text, d]));
   const res = resOf(lineage);
   const sources = new Map((await repo.listSources(res.type, res.id)).map((s) => [s.id, s]));

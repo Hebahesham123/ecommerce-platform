@@ -255,6 +255,8 @@ export function invalidateThemeTranslations(): void {
   caches.map.clear();
   caches.lineage.clear();
   caches.machine = null;
+  // The policies per language (shop-policies-server) carry their translations too.
+  (globalThis as { __shopPolicyCache?: { drops: Map<string, unknown> } }).__shopPolicyCache?.drops.clear();
 }
 
 /** The language a theme is written in: its default locale file's name ("en"). */

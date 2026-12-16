@@ -5,9 +5,10 @@ import { PAGE_COPY } from "@/lib/page-copy";
 import { getCheckoutIdentity } from "../actions";
 import { getMyLoyalty } from "../loyalty-actions";
 import CheckoutClient from "./checkout-client";
-import { localTitle } from "@/lib/store-locale";
+import { checkoutLocale, shopperLanguage } from "@/lib/store-locale";
+import { localizedPolicies, localizedShopName } from "@/lib/shop-policies-server";
 
-export const generateMetadata = () => localTitle("Checkout", "إتمام الطلب");
+export const generateMetadata = async () => ({ title: (await checkoutLocale()) === "ar" ? "إتمام الطلب" : "Checkout" });
 
 // The theme's cart lives in a cookie, so this page can never be static.
 export const dynamic = "force-dynamic";
@@ -26,7 +27,10 @@ export const dynamic = "force-dynamic";
  * gift she has earned is offered here rather than left behind on another page.
  */
 export default async function CheckoutPage() {
-  const [initialItems, identity, copy, methods, loyalty] = await Promise.all([
+  // The storefront's language (as Shopify's checkout follows it) and the
+  // store's filled policies in it, for the footer.
+  const language = await shopperLanguage();
+  const [initialItems, identity, copy, methods, loyalty, lang, policies, shopName] = await Promise.all([
     readThemeCartItems(),
     getCheckoutIdentity(),
     getPageCopy(PAGE_COPY["web-checkout"].section),
@@ -34,6 +38,9 @@ export default async function CheckoutPage() {
     // Costs nothing for a guest: it returns before touching the database when
     // there is no session, and a shop without a loyalty programme fails soft.
     getMyLoyalty(),
+    checkoutLocale(),
+    localizedPolicies(language, "/shop").catch(() => []),
+    localizedShopName(language).catch(() => ""),
   ]);
   return (
     <CheckoutClient
@@ -42,6 +49,9 @@ export default async function CheckoutPage() {
       copy={copy}
       methods={methods}
       loyalty={loyalty.ok ? loyalty.data : null}
+      lang={lang}
+      shopName={shopName}
+      policies={policies.map((p) => ({ handle: p.handle, title: p.title, body: p.body }))}
     />
   );
 }

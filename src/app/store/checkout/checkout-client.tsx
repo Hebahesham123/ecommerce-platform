@@ -158,6 +158,37 @@ function Check({ checked, onChange, children }: { checked: boolean; onChange: (v
   );
 }
 
+/* -------------------------------- policies -------------------------------- */
+
+/** A store policy as the checkout shows it (shop-policies' drop, cleaned HTML). */
+export type CheckoutPolicy = { handle: string; title: string; body: string };
+
+/** One policy over the checkout, as Shopify opens them: Escape or ✕ closes it. */
+function PolicyModal({ policy, ar, onClose }: { policy: CheckoutPolicy; ar: boolean; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label={policy.title}>
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-[10px] bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-[var(--co-line-soft)] px-6 py-4">
+          <h3 className="text-[17px] font-semibold text-[var(--co-text)]">{policy.title}</h3>
+          <button type="button" onClick={onClose} aria-label={ar ? "إغلاق" : "Close"} className="text-lg text-[var(--co-muted)] hover:text-[var(--co-text)]">
+            ✕
+          </button>
+        </div>
+        <div
+          className="co-policy overflow-y-auto px-6 py-5 text-[14px] leading-relaxed text-[var(--co-text)] [&_a]:underline [&_h2]:mt-4 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:ms-5 [&_ol]:list-decimal [&_p]:my-2 [&_ul]:list-disc"
+          // Cleaned on the server (shop-policies-server cleanPolicyHtml) when saved and when read.
+          dangerouslySetInnerHTML={{ __html: policy.body }}
+        />
+      </div>
+    </div>
+  );
+}
+
 /* ---------------------------------- page ---------------------------------- */
 
 /** The signed-in shopper, resolved server-side from the session cookie. */
@@ -169,6 +200,9 @@ export default function CheckoutClient({
   copy = {},
   methods = [],
   loyalty = null,
+  lang = "en",
+  policies = [],
+  shopName = "",
 }: {
   initialItems: CartItem[];
   identity?: CheckoutIdentity | null;
@@ -178,10 +212,18 @@ export default function CheckoutClient({
   methods?: PaymentMethod[];
   /** The signed-in shopper's Society standing, so her gifts are offered here. */
   loyalty?: LoyaltySummary | null;
+  /** The storefront's language (sf_locale, as the store resolves it): checkout follows it, as on Shopify. */
+  lang?: "ar" | "en";
+  /** The store's filled policies in that language, for the footer. */
+  policies?: CheckoutPolicy[];
+  /** The store's name in that language (Settings > General, translated in Translate & Adapt). */
+  shopName?: string;
 }) {
-  // Checkout always renders in English by default, regardless of the store's
-  // Arabic-first language setting.
-  const ar = false;
+  // The shopper's storefront language: Arabic is right-to-left, with the
+  // payment methods' Arabic names (payName / payNote).
+  const ar = lang === "ar";
+  const dir = ar ? "rtl" : "ltr";
+  const [policyOpen, setPolicyOpen] = useState<CheckoutPolicy | null>(null);
   const router = useRouter();
   const { items: cartItems, clear, seed, hydrated } = useCart();
 
@@ -432,7 +474,7 @@ export default function CheckoutClient({
           : ar ? "لم يتحقق الحد الأدنى" : "Minimum not met";
       case "min_quantity":
         return ar
-          ? `أضيفي ${res.requiredQuantity ?? 2} قطع على الأقل`
+          ? `يلزم إضافة ${res.requiredQuantity ?? 2} قطع على الأقل`
           : `Add at least ${res.requiredQuantity ?? 2} items to use this code`;
       case "expired":
         return ar ? "انتهت صلاحية هذا الكود" : "This code has expired";
@@ -441,7 +483,7 @@ export default function CheckoutClient({
       case "usage_limit":
         return ar ? "تم استخدام هذا الكود بالكامل" : "This code has been fully used";
       case "already_used":
-        return ar ? "استخدمتِ هذا الكود من قبل" : "You've already used this code";
+        return ar ? "سبق استخدام هذا الكود" : "You've already used this code";
       case "no_matching_items":
         return ar
           ? "لا ينطبق هذا الكود على منتجات سلتك"
@@ -449,7 +491,7 @@ export default function CheckoutClient({
       case "not_eligible":
         return ar ? "هذا الكود غير متاح لهذا الطلب" : "This code isn't available on this order";
       case "empty":
-        return ar ? "أدخلي كود الخصم" : "Enter a code";
+        return ar ? "يُرجى إدخال كود الخصم" : "Enter a code";
       default:
         return ar ? "كود غير صالح" : "Enter a valid discount code or gift card";
     }
@@ -492,7 +534,7 @@ export default function CheckoutClient({
       }
       if (card.error === "too_many_attempts") {
         clearCoupon();
-        return ar ? "محاولات كثيرة. انتظري دقيقة." : "Too many attempts — wait a minute.";
+        return ar ? "محاولات كثيرة. يُرجى الانتظار دقيقة." : "Too many attempts — wait a minute.";
       }
       clearCoupon();
       return couponMessage(res);
@@ -509,7 +551,7 @@ export default function CheckoutClient({
   async function applyCoupon() {
     const c = couponInput.trim();
     if (!c) {
-      setCouponErr(ar ? "أدخلي كود الخصم" : "Enter a code");
+      setCouponErr(ar ? "يُرجى إدخال كود الخصم" : "Enter a code");
       return;
     }
     setCouponErr(await applyCode(c));
@@ -556,13 +598,13 @@ export default function CheckoutClient({
   function giftMessage(reason: string): string {
     switch (reason) {
       case "not_signed_in":
-        return ar ? "سجّلي الدخول أولاً" : "Sign in to use your rewards";
+        return ar ? "يلزم تسجيل الدخول أولاً" : "Sign in to use your rewards";
       case "insufficient_signatures":
         return ar ? "نقاطك لا تكفي" : "Not enough signatures";
       case "level_too_low":
         return ar ? "مستواك لا يسمح بهذه الهدية بعد" : "Your level does not reach this reward yet";
       case "already_redeemed":
-        return ar ? "استبدلتِها بالفعل" : "You have already claimed this one";
+        return ar ? "سبق استبدال هذه الهدية" : "You have already claimed this one";
       case "reward_unavailable":
         return ar ? "انتهت هذه الهدية" : "This reward has run out";
       default:
@@ -572,10 +614,10 @@ export default function CheckoutClient({
 
   async function startCheckout() {
     setErr(null);
-    if (!emailOk) { setErr(ar ? "أدخلي بريداً إلكترونياً صحيحاً" : "Enter a valid email"); return; }
-    if (!firstName.trim() || !lastName.trim()) { setErr(ar ? "أدخلي الاسم الأول واسم العائلة" : "Enter first and last name"); return; }
-    if (!address.trim() || !city.trim() || !gov) { setErr(ar ? "أكملي عنوان التوصيل" : "Complete the delivery address"); return; }
-    if (!phoneOk) { setErr(ar ? "أدخلي رقم هاتف صحيح" : "Enter a valid phone number"); return; }
+    if (!emailOk) { setErr(ar ? "يُرجى إدخال بريد إلكتروني صحيح" : "Enter a valid email"); return; }
+    if (!firstName.trim() || !lastName.trim()) { setErr(ar ? "يُرجى إدخال الاسم الأول واسم العائلة" : "Enter first and last name"); return; }
+    if (!address.trim() || !city.trim() || !gov) { setErr(ar ? "يُرجى استكمال عنوان التوصيل" : "Complete the delivery address"); return; }
+    if (!phoneOk) { setErr(ar ? "يُرجى إدخال رقم هاتف صحيح" : "Enter a valid phone number"); return; }
     if (items.length === 0) { setErr(ar ? "السلة فارغة" : "Cart is empty"); return; }
 
     // Signed in, verified in this session, or verified on this device before →
@@ -599,8 +641,8 @@ export default function CheckoutClient({
       setStep("channel");
       setErr(
         !res.ok && res.error === "too_many_requests"
-          ? (ar ? "طلبتِ أكواد كثيرة، انتظري ١٠ دقائق وحاولي مرة أخرى" : "Too many codes requested. Please wait 10 minutes and try again.")
-          : (ar ? "تعذّر إرسال الكود، حاولي مرة أخرى" : "Couldn't send the code, please try again"),
+          ? (ar ? "طلبات كثيرة للكود، يُرجى الانتظار ١٠ دقائق ثم المحاولة مرة أخرى" : "Too many codes requested. Please wait 10 minutes and try again.")
+          : (ar ? "تعذّر إرسال الكود، يُرجى المحاولة مرة أخرى" : "Couldn't send the code, please try again"),
       );
       return;
     }
@@ -616,7 +658,7 @@ export default function CheckoutClient({
       setErr(
         res.error === "wrong_code" ? (ar ? "الكود غير صحيح" : "Wrong code")
           : res.error === "expired" ? (ar ? "انتهت صلاحية الكود" : "Code expired")
-          : res.error === "too_many_attempts" ? (ar ? "محاولات خاطئة كثيرة، اطلبي كوداً جديداً" : "Too many wrong tries. Please request a new code.")
+          : res.error === "too_many_attempts" ? (ar ? "محاولات خاطئة كثيرة، يُرجى طلب كود جديد" : "Too many wrong tries. Please request a new code.")
           : (ar ? "تعذّر التحقق" : "Verification failed"),
       );
       return;
@@ -660,7 +702,7 @@ export default function CheckoutClient({
       setGiftCard(null);
       setErr(
         ar
-          ? "تم تسجيل الطلب، لكن بطاقة الهدايا لم تُخصم. تواصلي معنا لإتمام الدفع."
+          ? "تم تسجيل الطلب، لكن بطاقة الهدايا لم تُخصم. يُرجى التواصل معنا لإتمام الدفع."
           : "Your order was placed, but the gift card could not be used. Please contact us to settle it.",
       );
     }
@@ -883,8 +925,8 @@ export default function CheckoutClient({
   // the checkout chrome rather than claiming the cart is empty.
   if (!hydrated && initialItems.length === 0) {
     return (
-      <div className="co-root bb-checkout min-h-screen" dir="ltr">
-        <CheckoutHeader ar={ar} />
+      <div className="co-root bb-checkout min-h-screen" dir={dir}>
+        <CheckoutHeader ar={ar} shopName={shopName} />
         <div className="mx-auto w-full max-w-[600px] bg-white px-5 py-20 text-center">
           <div className="mx-auto h-3 w-40 animate-pulse rounded bg-[var(--co-line-soft)]" />
         </div>
@@ -894,15 +936,15 @@ export default function CheckoutClient({
 
   if (items.length === 0 && !placing) {
     return (
-      <div className="co-root bb-checkout min-h-screen" dir="ltr">
-        <CheckoutHeader ar={ar} />
+      <div className="co-root bb-checkout min-h-screen" dir={dir}>
+        <CheckoutHeader ar={ar} shopName={shopName} />
         <div className="mx-auto w-full max-w-[600px] bg-white px-5 py-20 text-center">
           <p className="text-[15px] text-[var(--co-muted)]">{ar ? "سلتك فارغة" : "Your cart is empty"}</p>
           <Link
             href={STOREFRONT_HOME}
             className="mt-5 inline-flex h-[52px] items-center rounded-[8px] bg-[var(--co-accent)] px-7 text-[16px] font-semibold text-white hover:bg-[var(--co-accent-hover)]"
           >
-            {ar ? "تسوّقي الآن" : "Continue shopping"}
+            {ar ? "متابعة التسوق" : "Continue shopping"}
           </Link>
         </div>
       </div>
@@ -912,8 +954,8 @@ export default function CheckoutClient({
   /* --------------------------------- render --------------------------------- */
 
   return (
-    <div className="co-root bb-checkout min-h-screen" dir="ltr">
-      <CheckoutHeader ar={ar} />
+    <div className="co-root bb-checkout min-h-screen" dir={dir}>
+      <CheckoutHeader ar={ar} shopName={shopName} />
 
       <div className="lg:grid lg:grid-cols-2">
         {/* ORDER SUMMARY — first in the DOM (so it sits under the header on
@@ -970,7 +1012,7 @@ export default function CheckoutClient({
               </div>
               {identity && (
                 <p className="mb-3 text-[14px] text-[var(--co-muted)]">
-                  {ar ? "مسجّلة الدخول باسم" : "Signed in as"}{" "}
+                  {ar ? "تم تسجيل الدخول باسم" : "Signed in as"}{" "}
                   <span className="font-medium text-[var(--co-text)]" dir="ltr">
                     {known?.name ? `${known.name} · ${identity.phone}` : identity.phone}
                   </span>
@@ -1130,7 +1172,7 @@ export default function CheckoutClient({
                   )}
                   {gifts.length > 0 || soon
                     ? ar
-                      ? "استخدمي هديتك أو كود خصم"
+                      ? "استخدام هدية أو كود خصم"
                       : "Use a reward or discount"
                     : ar
                       ? "إضافة خصم"
@@ -1175,16 +1217,22 @@ export default function CheckoutClient({
                 : say(copy, "submit", ar) || (ar ? "إتمام الطلب" : "Complete order")}
             </button>
 
-            <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 border-t border-[var(--co-line-soft)] pt-5 text-[13px]">
-              <Link href="/shop/policies/refund-policy" className="co-link">{ar ? "سياسة الاسترجاع" : "Refund policy"}</Link>
-              <Link href="/shop/policies/shipping-policy" className="co-link">{ar ? "الشحن" : "Shipping"}</Link>
-              <Link href="/shop/policies/privacy-policy" className="co-link">{ar ? "سياسة الخصوصية" : "Privacy policy"}</Link>
-              <Link href="/shop/policies/terms-of-service" className="co-link">{ar ? "شروط الخدمة" : "Terms of service"}</Link>
-              <Link href="/shop/pages/contact" className="co-link">{ar ? "تواصل معنا" : "Contact"}</Link>
-            </div>
+            {/* As Shopify's checkout: only the policies the store has written,
+                each opening over the checkout (the order isn't left). */}
+            {policies.length > 0 && (
+              <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 border-t border-[var(--co-line-soft)] pt-5 text-[13px]">
+                {policies.map((p) => (
+                  <button key={p.handle} type="button" className="co-link" data-policy={p.handle} onClick={() => setPolicyOpen(p)}>
+                    {p.title}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
+
+      {policyOpen && <PolicyModal policy={policyOpen} ar={ar} onClose={() => setPolicyOpen(null)} />}
 
       {/* OTP modal (opens on Complete order for unverified numbers) */}
       {(step === "channel" || step === "sending" || step === "code_sent") && (
@@ -1197,7 +1245,7 @@ export default function CheckoutClient({
             {step === "code_sent" ? (
               <>
                 <p className="mb-4 text-[14px] text-[var(--co-muted)]">
-                  {ar ? `أدخلي الكود المرسل عبر ${channel === "whatsapp" ? "واتساب" : "الرسائل"} إلى ${phone}` : `Enter the code sent via ${channel === "whatsapp" ? "WhatsApp" : "SMS"} to ${phone}`}
+                  {ar ? `يُرجى إدخال الكود المرسل عبر ${channel === "whatsapp" ? "واتساب" : "الرسائل"} إلى ${phone}` : `Enter the code sent via ${channel === "whatsapp" ? "WhatsApp" : "SMS"} to ${phone}`}
                 </p>
                 <input
                   value={code}
@@ -1227,7 +1275,7 @@ export default function CheckoutClient({
             ) : (
               <>
                 <p className="mb-4 text-[14px] text-[var(--co-muted)]">
-                  {ar ? `اختاري طريقة استلام كود التحقق على ${phone}` : `Choose how to receive the code on ${phone}`}
+                  {ar ? `يُرجى اختيار طريقة استلام كود التحقق على ${phone}` : `Choose how to receive the code on ${phone}`}
                 </p>
                 <div className="grid grid-cols-2 gap-3">
                   <button onClick={() => chooseChannel("whatsapp")} disabled={step === "sending"} className="flex flex-col items-center gap-2 rounded-[8px] border border-[var(--co-line)] p-4 hover:border-[var(--co-accent)] disabled:opacity-50">
@@ -1252,7 +1300,7 @@ export default function CheckoutClient({
 
 /* --------------------------------- header --------------------------------- */
 
-function CheckoutHeader({ ar }: { ar: boolean }) {
+function CheckoutHeader({ ar, shopName }: { ar: boolean; shopName: string }) {
   // Only somewhere inside this shop, and only a path — a `back` that could be
   // any address at all is an open redirect with a friendly name.
   const [back, setBack] = useState<string | null>(null);
@@ -1296,7 +1344,7 @@ function CheckoutHeader({ ar }: { ar: boolean }) {
           aria-label={ar ? "الصفحة الرئيسية" : "Home"}
           className="text-[22px] font-bold uppercase tracking-[0.01em] text-[var(--co-text)] transition hover:opacity-70"
         >
-          {ar ? "بيوتي بار" : "Beauty Bar"}
+          {shopName || (ar ? "الصفحة الرئيسية" : "Home")}
         </Link>
         <Link
           href={`${STOREFRONT_HOME}/cart`}

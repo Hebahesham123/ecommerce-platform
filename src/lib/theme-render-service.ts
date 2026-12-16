@@ -2,6 +2,8 @@
 import "server-only";
 import { getStoreLanguages, renderTextFor, themeTranslationsFor } from "@/lib/theme-i18n-server";
 import { byHash, hasStored } from "@/lib/theme-i18n";
+import { policyRoute, type PolicyDrop } from "@/lib/shop-policies";
+import { localizedPolicies } from "@/lib/shop-policies-server";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import * as storage from "@/lib/storage";
 import { renderThemePage, type FileMap, type RenderRoute } from "@/lib/liquid-render";
@@ -636,6 +638,11 @@ export async function renderStorefront(
     return { type: "404", path: req.path, query: req.query, page };
   };
 
+  // The store's policies in the shopper's language (Settings > Policies,
+  // translated in Translate & Adapt): the /policies/<handle> pages and the
+  // theme's shop.policies.
+  const policies = await localizedPolicies(req.language ?? locale, mount).catch(() => [] as PolicyDrop[]);
+
   if (req.customPage) {
     route = {
       type: "page",
@@ -674,6 +681,8 @@ export async function renderStorefront(
     };
   } else if (segments[0] === "cart") {
     route = { type: "cart", path: "/cart", query: req.query, page };
+  } else if (segments[0] === "policies" && segments.length === 2) {
+    route = policyRoute(policies, segments[1], req.query, page) ?? notFound();
   } else {
     route = notFound();
   }
@@ -733,6 +742,7 @@ export async function renderStorefront(
       settingText: text.settings,
       storeText: text.store,
       usedTranslations: used,
+      policies,
     });
     // A product page tells Meta which product was viewed, by SKU (the catalog's id).
     const viewed = pixel && route.type === "product" ? productViewEvent(route) : "";
