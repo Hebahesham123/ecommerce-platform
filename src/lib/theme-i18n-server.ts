@@ -20,6 +20,7 @@ import {
   type GlossaryRow,
   type I18nRepo,
   type LanguageRow,
+  type LineageKeep,
   type MemoryRow,
   type NewSource,
   type SourceRow,
@@ -416,7 +417,22 @@ export type ScanExtras = {
   /** Menus and the shop's name/description: field → text. */
   menus?: Record<string, string>;
   shop?: Record<string, string>;
+  /** What the lineage's OTHER themes hold (theme-scan's lineageKeep), so a
+   *  scan of one theme (a draft, a copy) never marks the other themes'
+   *  strings removed. Left out: only this theme counts (the tests). */
+  lineageKeep?: (lineage: string) => Promise<{ keys: LineageKeep; settings: LineageKeep }>;
 };
+
+/** The siblings' fields, or, when they can't be read, "remove nothing". */
+async function keepOf(extras: ScanExtras, lineage: string): Promise<{ keys: LineageKeep; settings: LineageKeep }> {
+  if (!extras.lineageKeep) return { keys: {}, settings: {} };
+  try {
+    return await extras.lineageKeep(lineage);
+  } catch (e) {
+    console.error("[theme-i18n] lineage siblings:", (e as Error).message);
+    return { keys: { noRemove: true }, settings: { noRemove: true } };
+  }
+}
 
 export async function scanThemeFiles(themeId: string, files: FileMap, uploadName: string, extras: ScanExtras = {}): Promise<ScanResult> {
   const sb = getServerSupabase();
@@ -432,8 +448,11 @@ export async function scanThemeFiles(themeId: string, files: FileMap, uploadName
   const { file, keys } = extractThemeKeys(files);
   const repo = supabaseRepo();
   const now = new Date();
-  const counts = await registerThemeKeys(repo, lineage, keys, now);
-  const settings = extras.settings ? await registerThemeKeys(repo, { type: THEME_SETTING, id: lineage }, extras.settings, now) : undefined;
+  const keep = await keepOf(extras, lineage);
+  const counts = await registerThemeKeys(repo, lineage, keys, now, keep.keys);
+  const settings = extras.settings
+    ? await registerThemeKeys(repo, { type: THEME_SETTING, id: lineage }, extras.settings, now, keep.settings)
+    : undefined;
   let store: Counts | undefined;
   if (extras.menus && extras.shop) {
     const m = await registerThemeKeys(repo, { type: MENU_ITEM, id: "" }, extras.menus, now);
