@@ -3,8 +3,11 @@
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/admin-guard";
 import { invalidateCatalog } from "@/lib/storefront-data";
-import { cleanProductTranslations, type ProductTranslations } from "@/lib/content-translations";
+import { LOCALES, cleanProductTranslations, type ProductTranslations } from "@/lib/content-translations";
 import { productRowWriteIsSafe, VARIANTS_DIFFER } from "@/lib/translation-backfill";
+import { PRODUCT, entryRows, saveEntryTranslations } from "@/lib/catalog-i18n";
+import { cleanRich, importLegacyFor, loadEntry, projectEntry } from "@/lib/catalog-i18n-server";
+import { supabaseRepo } from "@/lib/theme-i18n-server";
 
 /**
  * A product's search snippet: the title and description Google shows. They
@@ -88,11 +91,19 @@ export async function getProductTranslations(
   }
 }
 
+/**
+ * The editor's language tabs write through Translate & Adapt (0096, one row
+ * per field): each changed field is a person's translation (reviewed, so
+ * auto-translate never replaces it), an emptied one is cleared, and the
+ * product's column is projected for the storefront. A line whose original is
+ * empty (an Arabic SEO title for a product without one) has nothing to
+ * translate from: it goes into the column as typed, as before.
+ */
 export async function saveProductTranslations(
   itemId: string,
   translations: ProductTranslations,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  await requireAdmin();
+  const who = await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const pid = await productIdOf(itemId);
@@ -100,12 +111,46 @@ export async function saveProductTranslations(
     // Before 0089 this update also copied the product row onto every variant
     // (translation-backfill.ts explains); refused where that would change one.
     if (!(await productRowWriteIsSafe(getServerSupabase(), pid))) return { ok: false, error: VARIANTS_DIFFER };
-    const { error } = await getServerSupabase()
-      .from("products")
-      .update({ translations: cleanProductTranslations(translations) })
-      .eq("id", pid);
-    if (error) return { ok: false, error: missingColumn(error.message) ? "migration_missing" : error.message };
+    const entry = await loadEntry("products", pid);
+    if (!entry) return { ok: false, error: "no_product_for_variant" };
+    const repo = supabaseRepo();
+    await importLegacyFor("products", [entry], repo);
+    const wanted = cleanProductTranslations(translations);
+    const rejected: string[] = [];
+    const now = new Date();
+    for (const l of LOCALES) {
+      const { trByField } = await entryRows(repo, PRODUCT, pid, l);
+      const values: Record<string, string> = {};
+      for (const k of ["title", "description", "seo_title", "seo_description"] as const) {
+        if (!entry.fields[k]) continue;
+        const v = wanted[l]?.[k] ?? "";
+        if (v !== (trByField.get(k)?.value ?? "")) values[k] = v;
+      }
+      if (!Object.keys(values).length) continue;
+      const r = await saveEntryTranslations(repo, PRODUCT, entry, l, values, who, now, cleanRich);
+      rejected.push(...r.rejected.map((x) => x.reason));
+    }
+    await projectEntry("products", entry, repo);
+    // Lines with no original: straight into the column.
+    const column = cleanProductTranslations(entry.legacy) as Record<string, Record<string, unknown>>;
+    let extra = false;
+    for (const l of LOCALES) {
+      for (const k of ["title", "description", "seo_title", "seo_description"] as const) {
+        if (entry.fields[k]) continue;
+        const v = wanted[l]?.[k] ?? "";
+        if ((column[l]?.[k] ?? "") === v) continue;
+        column[l] = { ...(column[l] ?? {}) };
+        if (v) column[l][k] = v;
+        else delete column[l][k];
+        extra = true;
+      }
+    }
+    if (extra) {
+      const { error } = await getServerSupabase().from("products").update({ translations: cleanProductTranslations(column) }).eq("id", pid);
+      if (error) return { ok: false, error: missingColumn(error.message) ? "migration_missing" : error.message };
+    }
     invalidateCatalog();
+    if (rejected.length) return { ok: false, error: `rejected_${rejected[0]}` };
     return { ok: true };
   } catch (e) {
     return { ok: false, error: (e as Error).message };

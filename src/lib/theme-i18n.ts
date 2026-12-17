@@ -586,7 +586,8 @@ export async function translateDocuments(
   const paras = [...new Set(docs.flatMap((d) => pieces.get(d)!.filter((p) => p.tr).map((p) => p.s)))];
   const r = await translateTexts(paras, locale, {
     ...deps,
-    rules: documentRules(locale, from, deps.glossary),
+    // The policies' rules unless the caller brings its own (catalogue descriptions).
+    rules: deps.rules ?? documentRules(locale, from, deps.glossary),
     batchChars: DOC_BATCH_CHARS,
     gendered: documentGenderedFor,
   });
@@ -624,6 +625,8 @@ export interface I18nRepo {
   listTranslations(resourceType: string, resourceId: string, locale: string): Promise<TranslationRow[]>;
   /** Insert or update by (source_id, locale). */
   saveTranslations(rows: TranslationRow[]): Promise<void>;
+  /** Remove these sources' translations in one language (a person cleared them). */
+  deleteTranslations?(sourceIds: string[], locale: string): Promise<void>;
   memoryGet(locale: string, hashes: string[]): Promise<MemoryRow[]>;
   memoryPut(rows: MemoryRow[]): Promise<void>;
   glossary(locale: string): Promise<GlossaryRow[]>;

@@ -76,7 +76,7 @@ const groups: Group[] = [
       { href: "/products/bundles", key: "nav_bundles", icon: IcProducts },
       { href: "/inventory", key: "nav_inventory", icon: IcInventory },
       { href: "/inventory/locations", key: "nav_locations", icon: IcLocation },
-      { href: "/products/translations", key: "nav_translations", icon: IcGlobe },
+      { href: "/online-store/translate?type=products", key: "nav_translations", icon: IcGlobe },
       { href: "/gift-cards", key: "nav_gift_cards", icon: IcGift },
     ],
   },

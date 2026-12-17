@@ -82,3 +82,30 @@ export async function getPublishedPost(slug: string): Promise<PublishedPost | nu
     return null;
   }
 }
+
+/**
+ * Posts in the shopper's language: each field with a stored translation
+ * (Translate & Adapt, resource "blog_post"; an outdated one too, until someone
+ * updates it) replaces the original. Posts without one stay as written.
+ */
+export async function localizedPosts(posts: PublishedPost[], locale: string): Promise<PublishedPost[]> {
+  if (!posts.length) return posts;
+  try {
+    const { postTranslations } = await import("@/lib/catalog-i18n-server");
+    const map = await postTranslations(posts.map((p) => p.id), locale);
+    return posts.map((p) => {
+      const t = map.get(p.id);
+      if (!t) return p;
+      return {
+        ...p,
+        title: t.title ?? p.title,
+        excerpt: t.excerpt ?? p.excerpt,
+        body: t.body ?? p.body,
+        seoTitle: t.seo_title ?? p.seoTitle,
+        seoDescription: t.seo_description ?? p.seoDescription,
+      };
+    });
+  } catch {
+    return posts;
+  }
+}

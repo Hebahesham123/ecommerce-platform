@@ -1758,6 +1758,11 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
   let next = lines;
 
   const catalogFor = async () => getStorefrontCatalog(mount);
+  // The cart JSON a theme draws its drawer from, in the shopper's language
+  // (stored translations of titles and option values), so the drawer never
+  // shows text the page itself shows translated - and never sends it to the
+  // in-browser translator. Stock and pricing read the plain catalogue.
+  const shownFor = async () => getStorefrontCatalog(mount, (await shopperLanguage(req)).locale);
 
   if (base === "/cart/add") {
     // Shopify takes either a single {id, quantity} or a multi-line
@@ -1787,7 +1792,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
       const cookie = cartCookie(next);
-      const cart = cartJson(await buildPricedCart(next, catalog, mount));
+      const cart = cartJson(await buildPricedCart(next, await shownFor(), mount));
       const inCart = new Map((cart.items as any[]).map((i) => [String(i.id), i]));
       const added = requested.map((r) => inCart.get(r.id)).filter(Boolean);
 
@@ -1842,7 +1847,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
       const cookie = cartCookie(next);
-      return json(cartJson(await buildPricedCart(next, catalog, mount)), 200, cookie);
+      return json(cartJson(await buildPricedCart(next, await shownFor(), mount)), 200, cookie);
     }
     next = await clampLinesToStockDirect(next);
     return redirect(`${mount}/cart`, cartCookie(next));
@@ -1852,7 +1857,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     const cookie = cartCookie([]);
     if (ajax) {
       const catalog = await catalogFor();
-      return json(cartJson(await buildPricedCart([], catalog, mount)), 200, cookie);
+      return json(cartJson(await buildPricedCart([], await shownFor(), mount)), 200, cookie);
     }
     return redirect(`${mount}/cart`, cookie);
   }
@@ -1875,7 +1880,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     if (ajax) {
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
-      return json(cartJson(await buildPricedCart(next, catalog, mount)), 200, cartCookie(next));
+      return json(cartJson(await buildPricedCart(next, await shownFor(), mount)), 200, cartCookie(next));
     }
     next = await clampLinesToStockDirect(next);
     const cookie = cartCookie(next);
