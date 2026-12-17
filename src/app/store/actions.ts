@@ -5,6 +5,7 @@ import { priceDiscounts, type DiscountLine } from "@/lib/discount-engine";
 import { normalizePhone, phoneVariants } from "@/lib/phone";
 import { headers } from "next/headers";
 import { phoneFromToken } from "@/lib/api/token";
+import { shopperLanguage } from "@/lib/store-locale";
 import { redeemGiftCardForOrder } from "@/lib/gift-card-redeem";
 import {
   getSessionPhone,
@@ -554,10 +555,15 @@ export async function placeOrder(
     giftCardError?: string | null;
   }>
 > {
-  const res = await placeOrderCore(payload, {
-    channel: "web",
-    viewerPhone: await getSessionPhone(),
-  });
+  // The language is the storefront's (sf_locale, which a language subfolder's
+  // checkout link sets), decided here - never what the browser sent.
+  const res = await placeOrderCore(
+    { ...payload, language: await shopperLanguage() },
+    {
+      channel: "web",
+      viewerPhone: await getSessionPhone(),
+    },
+  );
   // So the confirmation page can read this one order back even when checkout
   // skipped the code and there is no session. One order, two hours, no
   // identity - see grantOrderView.

@@ -5,6 +5,8 @@ import { listPublishedPosts } from "@/lib/blog";
 import { filledPolicies } from "@/lib/shop-policies";
 import { loadPolicies } from "@/lib/shop-policies-server";
 import { chooseSitemap, sitemapEntries, type SitemapInput, type SitemapMemo } from "@/lib/sitemap-entries";
+import { getStoreLanguages } from "@/lib/theme-i18n-server";
+import { getLocalizedHandles } from "@/lib/localized-handles-server";
 
 // Built on each request, never at build time: `next build` runs without the
 // database secrets, so a prerendered sitemap held no products or collections
@@ -66,7 +68,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     posts = null;
   }
 
-  const fresh = sitemapEntries({ base: baseUrl(), mount: MOUNT, now: new Date(), catalog, policies, posts });
+  // Localized URLs: every page in every published language, with alternates.
+  // Either read failing leaves the sitemap in one language, as before.
+  const languages = await getStoreLanguages().catch(() => undefined);
+  const handles = await getLocalizedHandles().catch(() => null);
+
+  const fresh = sitemapEntries({ base: baseUrl(), mount: MOUNT, now: new Date(), catalog, policies, posts, languages, handles });
   const chosen = chooseSitemap(fresh, catalogRead, memoHolder.__sitemapMemo ?? null, Date.now());
   memoHolder.__sitemapMemo = chosen.memo;
   return chosen.entries;

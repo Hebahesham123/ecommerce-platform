@@ -38,6 +38,7 @@ export const CATALOG_LABEL: Record<CatalogKind, { ar: string; en: string; one: [
   products: { ar: "المنتجات", en: "Products", one: ["منتج", "product"] },
   collections: { ar: "المجموعات", en: "Collections", one: ["مجموعة", "collection"] },
   blog: { ar: "مقالات المدونة", en: "Blog posts", one: ["مقال", "post"] },
+  notifications: { ar: "الإشعارات", en: "Notifications", one: ["إشعار", "notification"] },
 };
 
 const FIELD_STATUS: Record<FieldStatus, { ar: string; en: string; cls: string }> = {
@@ -300,7 +301,7 @@ function ItemList(props: Props & { onOpen: (id: string) => void }) {
             </button>
           )}
         </div>
-        {kind !== "blog" && <AutoOnSave ar={ar} setError={setError} />}
+        {(kind === "products" || kind === "collections") && <AutoOnSave ar={ar} setError={setError} />}
         {progress && <div className="mt-2 text-xs text-ink-muted">{progress}</div>}
         {estimate && (
           <EstimateBox
@@ -714,7 +715,7 @@ function ItemEditor(props: Props & { id: string; onBack: () => void; onDirtyChan
                   ) : f.field === "seo_description" || f.field === "excerpt" || f.source.length > 90 ? (
                     <textarea
                       className="w-full rounded-lg border border-line bg-surface p-2 text-sm"
-                      rows={3}
+                      rows={f.field === "message" ? 10 : 3}
                       dir={dir}
                       value={value}
                       aria-label={fieldLabel(f.field, ar)}

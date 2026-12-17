@@ -9,6 +9,10 @@ import { aiEnabled } from "@/lib/ai";
 import { generateProductCopy } from "@/lib/ai-content";
 import { isArabicText } from "@/lib/content-translations";
 import { CONFIG_ROW as OLD_SWEEP_ROW } from "@/lib/translation-sweep";
+import { forgetLocalizedHandles, isHandleFree } from "@/lib/localized-handles-server";
+import type { HandleType } from "@/lib/localized-urls";
+import { getSettingsSection } from "@/lib/settings-server";
+import { EVENT_LABEL, ORDER_EVENTS, builtInTemplate, cleanTemplate, type OrderEvent } from "@/lib/order-notifications";
 import {
   BLOG_POST,
   CATALOG_AUTO_ROW,
@@ -26,6 +30,8 @@ import {
   fieldStates,
   importLegacy,
   needsImport,
+  notificationFields,
+  saveEntryTranslations,
   productFields,
   projectLegacy,
   storefrontValues,
@@ -121,6 +127,7 @@ async function loadProducts(ids?: string[]): Promise<CatalogEntry[]> {
       handle: str(r.handle),
       label: str(r.title) || str(r.handle),
       fields: productFields({
+        handle: str(r.handle),
         title: str(r.title),
         description: str(r.description),
         seo_title: str(r.seo_title),
@@ -155,7 +162,7 @@ async function loadCollections(ids?: string[]): Promise<CatalogEntry[]> {
     id: str(r.id),
     handle: str(r.handle),
     label: str(r.title) || str(r.handle),
-    fields: collectionFields({ title: str(r.title), description: str(r.description), seo_title: str(r.seo_title), seo_description: str(r.seo_description) }),
+    fields: collectionFields({ handle: str(r.handle), title: str(r.title), description: str(r.description), seo_title: str(r.seo_title), seo_description: str(r.seo_description) }),
     legacy: r.translations ?? null,
   }));
 }
@@ -171,11 +178,55 @@ async function loadPosts(ids?: string[]): Promise<CatalogEntry[]> {
     id: str(r.id),
     handle: str(r.slug),
     label: str(r.title) || str(r.slug),
-    fields: blogFields({ title: str(r.title), excerpt: str(r.excerpt), body: str(r.body), seo_title: str(r.seo_title), seo_description: str(r.seo_description) }),
+    fields: blogFields({ handle: str(r.slug), title: str(r.title), excerpt: str(r.excerpt), body: str(r.body), seo_title: str(r.seo_title), seo_description: str(r.seo_description) }),
   }));
 }
 
+/** Where Settings → Notifications keeps the default language's templates (lib/order-notifications-server). */
+const TEMPLATES_KEY = "notification_templates";
+
+/**
+ * The order notification templates as hub items: one per event, its original
+ * the store's own default-language text (Settings → Notifications) or, when
+ * none is saved, the built-in text in that language (English otherwise).
+ */
+async function loadNotifications(ids?: string[]): Promise<CatalogEntry[]> {
+  const raw = (await getSettingsSection(TEMPLATES_KEY).catch(() => ({}))) as Record<string, unknown>;
+  const def = await catalogSourceLanguage();
+  return ORDER_EVENTS.filter((e) => !ids || ids.includes(e)).map((e) => {
+    const t = cleanTemplate(raw[e]) ?? builtInTemplate(e, def) ?? builtInTemplate(e, "en");
+    return { id: e, handle: e, label: EVENT_LABEL[e][def.startsWith("ar") ? "ar" : "en"], fields: notificationFields(t ?? {}) };
+  });
+}
+
+/**
+ * The built-in text of a language the store didn't write its own for goes in
+ * as a reviewed translation, the first time the hub shows that language: only
+ * where nothing is stored yet and the original is still the built-in default
+ * (so a store's own wording is never "translated" with unrelated text, and
+ * auto-translate leaves the written Arabic alone).
+ */
+async function seedBuiltInNotifications(entries: CatalogEntry[], locale: string, have: Map<string, Map<string, unknown>>): Promise<boolean> {
+  const def = await catalogSourceLanguage();
+  if (locale === def) return false;
+  const repo = supabaseRepo();
+  let wrote = false;
+  for (const e of entries) {
+    const mine = builtInTemplate(e.id as OrderEvent, locale);
+    const orig = builtInTemplate(e.id as OrderEvent, def) ?? builtInTemplate(e.id as OrderEvent, "en");
+    if (!mine || !orig) continue;
+    const values: Record<string, string> = {};
+    for (const f of ["subject", "message"] as const) if (!have.get(e.id)?.has(f) && e.fields[f] === orig[f]) values[f] = mine[f];
+    if (!Object.keys(values).length) continue;
+    const r = await saveEntryTranslations(repo, NOTIFICATION_RES, e, locale, values, "system:built-in", new Date(), (x) => x);
+    if (r.saved.length) wrote = true;
+  }
+  return wrote;
+}
+const NOTIFICATION_RES = "notification";
+
 export async function loadEntries(kind: CatalogKind, ids?: string[]): Promise<CatalogEntry[]> {
+  if (kind === "notifications") return loadNotifications(ids);
   try {
     if (kind === "products") return await loadProducts(ids);
     if (kind === "collections") return await loadCollections(ids);
@@ -191,6 +242,7 @@ export async function loadEntries(kind: CatalogKind, ids?: string[]): Promise<Ca
 }
 
 export async function loadEntry(kind: CatalogKind, id: string): Promise<CatalogEntry | null> {
+  if (kind === "notifications") return (ORDER_EVENTS as readonly string[]).includes(id) ? ((await loadNotifications([id]))[0] ?? null) : null;
   if (!/^[0-9a-f-]{8,64}$/i.test(id)) return null;
   return (await loadEntries(kind, [id]))[0] ?? null;
 }
@@ -304,8 +356,9 @@ export async function projectEntry(kind: CatalogKind, entry: CatalogEntry, repo:
 /** Every item of a type with its fields' states, from three reads (no per-item queries). */
 export async function typeStates(kind: CatalogKind, locale: string): Promise<{ entry: CatalogEntry; states: FieldState[] }[]> {
   const entries = await loadEntries(kind);
-  if (kind !== "blog") await importLegacyFor(kind, entries);
-  const trs = await typeTranslations(RES_TYPE[kind], locale);
+  if (kind === "products" || kind === "collections") await importLegacyFor(kind, entries);
+  let trs = await typeTranslations(RES_TYPE[kind], locale);
+  if (kind === "notifications" && (await seedBuiltInNotifications(entries, locale, trs).catch(() => false))) trs = await typeTranslations(RES_TYPE[kind], locale);
   return entries.map((e) => ({ entry: e, states: fieldStates(e.fields, trs.get(e.id) ?? new Map(), locale) }));
 }
 
@@ -433,8 +486,10 @@ export async function sweepCatalog(): Promise<{ ran: boolean; reason?: string; t
           capLeft: Math.min(SWEEP_FIELDS, cap.left),
           who: "auto:catalog",
           now: new Date(),
+          handleFree: handleFreeFor(type, locale),
         });
         await spendCap(cap.day, cap.usedToday, r.aiStrings);
+        if (r.handles) forgetLocalizedHandles();
         for (const id of r.touched) {
           const e = pick.find((x) => x.id === id);
           if (e) await projectEntry(kind, e, repo).catch((err) => console.error("[catalog-i18n] projection:", (err as Error).message));
@@ -609,4 +664,12 @@ export async function writeProductDescription(id: string, who: string, repo: I18
     await projectEntry("products", entry, repo).catch((e) => console.error("[catalog-i18n] projection:", (e as Error).message));
   }
   return { ...base, status: "ok", aiCalled: true, source: orig, translated };
+}
+
+// ---- translated URL handles -------------------------------------------------------------
+
+/** The uniqueness check auto-translate and the editor use for a translated handle. */
+export function handleFreeFor(type: string, locale: string) {
+  return (entry: Pick<CatalogEntry, "handle" | "fields">, handle: string) =>
+    isHandleFree(type as HandleType, locale, entry.fields.handle ?? entry.handle, handle);
 }

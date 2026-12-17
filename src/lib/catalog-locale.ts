@@ -7,6 +7,7 @@ import {
   type VariantDrop,
 } from "@/lib/storefront-data";
 import { pickText, isArabicText, type Locale, type ProductTranslations } from "@/lib/content-translations";
+import { localizePath, type HandleTable } from "@/lib/localized-urls";
 
 /**
  * The catalogue in one language: product and collection titles, descriptions
@@ -249,4 +250,108 @@ export function latinArabicStrings(catalog: Catalog, limit = 2000): string[] {
     add(t.ar?.description);
   }
   return [...out];
+}
+
+// =============================================================================
+// Localized URLs: the catalogue's addresses in one language
+// =============================================================================
+
+const relinked = new WeakMap<Catalog, Map<string, Catalog>>();
+
+/**
+ * The catalogue with its addresses in one language (localized URLs): every
+ * product, variant and collection url under `to` (the language's mount,
+ * "/shop/ar") with the translated handle where there is one, and the lookups
+ * answering to the translated handles as well as the original ones. Handles
+ * themselves stay the originals (themes key collections['bags'] by them).
+ * Same copies for the same catalogue and key; stock read through to the
+ * cached drops, as localizeCatalog's copies do. Nothing to change → the
+ * catalogue itself.
+ */
+export function relinkCatalog(
+  catalog: Catalog,
+  from: string,
+  to: string,
+  t: { product: HandleTable; collection: HandleTable },
+  key: string,
+): Catalog {
+  if (from === to && !t.product.toLocal.size && !t.collection.toLocal.size) return catalog;
+  let byKey = relinked.get(catalog);
+  const known = byKey?.get(key);
+  if (known) return known;
+
+  const path = (u: unknown): string => {
+    const s = String(u ?? "");
+    return s === from || s.startsWith(`${from}/`) || s.startsWith(`${from}?`) ? s.slice(from.length) || "/" : "";
+  };
+  const relink = (u: unknown): string => {
+    const p = path(u);
+    if (!p) return String(u ?? "");
+    const local = localizePath(p, t);
+    return local === "/" ? `${to}/` : `${to}${local}`;
+  };
+
+  const collectionUrl = new Map<string, string>();
+  for (const c of catalog.collections) collectionUrl.set(c.handle, relink(c.url));
+
+  const done = new Map<ProductDrop, ProductDrop>();
+  const copyProduct = (p: ProductDrop): ProductDrop => {
+    const hit = done.get(p);
+    if (hit) return hit;
+    const url = relink(p.url);
+    const variants = new Map<VariantDrop, VariantDrop>();
+    const variant = (v: VariantDrop): VariantDrop => {
+      let out = variants.get(v);
+      if (!out) {
+        out = { ...v, url: relink((v as Record<string, unknown>).url) } as VariantDrop;
+        for (const k of LIVE_VARIANT_FIELDS) {
+          Object.defineProperty(out, k, { get: () => (v as Record<string, unknown>)[k], enumerable: true, configurable: true });
+        }
+        variants.set(v, out);
+      }
+      return out;
+    };
+    const links = (p.collections as { handle?: string; url?: string }[] | undefined) ?? [];
+    const copy = liveCopy(
+      p,
+      {
+        url,
+        variants: p.variants.map(variant),
+        collections: links.map((l) => (l.handle && collectionUrl.has(l.handle) ? { ...l, url: collectionUrl.get(l.handle) } : l)),
+      },
+      variant,
+    );
+    done.set(p, copy);
+    return copy;
+  };
+
+  const products = catalog.products.map(copyProduct);
+  const collections: CollectionDrop[] = catalog.collections.map((c) => ({
+    ...c,
+    url: collectionUrl.get(c.handle) ?? c.url,
+    products: c.products.map(copyProduct),
+  }));
+  const productByHandle = new Map<string, ProductDrop>();
+  for (const [h, p] of catalog.productByHandle) {
+    const copy = copyProduct(p);
+    productByHandle.set(h, copy);
+    const local = t.product.toLocal.get(h);
+    if (local && !catalog.productByHandle.has(local)) productByHandle.set(local, copy);
+  }
+  const collectionByHandle = new Map<string, CollectionDrop>();
+  for (const c of collections) {
+    collectionByHandle.set(c.handle, c);
+    const local = t.collection.toLocal.get(c.handle);
+    if (local && !catalog.collectionByHandle.has(local)) collectionByHandle.set(local, c);
+  }
+  const variantById = new Map<string, { variant: VariantDrop; product: ProductDrop }>();
+  for (const [id, hit] of catalog.variantById) {
+    const product = copyProduct(hit.product);
+    const i = hit.product.variants.indexOf(hit.variant);
+    variantById.set(id, { variant: i >= 0 ? (product.variants[i] ?? hit.variant) : hit.variant, product });
+  }
+  const out: Catalog = { ...catalog, products, collections, productByHandle, collectionByHandle, variantById };
+  if (!byKey) relinked.set(catalog, (byKey = new Map()));
+  byKey.set(key, out);
+  return out;
 }

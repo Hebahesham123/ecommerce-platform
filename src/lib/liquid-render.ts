@@ -70,8 +70,13 @@ export type RenderInput = {
   /** Cache-busting token appended to theme-asset URLs (e.g. "?v=<token>"), so
    *  those URLs can be cached immutably for a year yet bust on any edit. */
   assetVersion?: string;
-  /** URL prefix the storefront is mounted at, e.g. "/shop" (no trailing slash). */
+  /** URL prefix every link is built under, e.g. "/shop", or "/shop/ar" for a
+   *  language with its own subfolder (localized URLs). No trailing slash. */
   mount: string;
+  /** The storefront's own mount when `mount` is a language subfolder ("/shop"). Default: `mount`. */
+  baseMount?: string;
+  /** A storefront path ("/products/x") with its handles in the page's language. */
+  localizePath?: (path: string) => string;
   catalog: Catalog;
   route: RenderRoute;
   /** CSS files force-linked into <head> — many themes load CSS ways we can't emit. */
@@ -168,7 +173,7 @@ function withVersion(url: string, version: string): string {
   return url + (url.includes("?") ? "&" : "?") + "v=" + version;
 }
 
-function makeUrlResolver(assetBase: string, mount: string, version = "") {
+function makeUrlResolver(assetBase: string, mount: string, version = "", base = mount, localize: (p: string) => string = (p) => p) {
   return (raw: string): string => {
     let u = raw.trim();
     const shopImg = shopImageUrl(u);
@@ -181,7 +186,15 @@ function makeUrlResolver(assetBase: string, mount: string, version = "") {
       if (THEME_ASSET_RE.test(u)) return withVersion(assetBase + u.slice(1), version);
       if (mount && u.startsWith(`${mount}/`)) return u;
       if (u === "/") return mount ? `${mount}/` : u;
-      if (mount && STOREFRONT_RE.test(u)) return mount + u;
+      // The storefront's own mount written out ("/shop/products/x") on a
+      // language subfolder's page: the same page in this language.
+      if (base !== mount && base && (u === base || u.startsWith(`${base}/`))) {
+        const rest = u.slice(base.length) || "/";
+        if (rest === "/") return `${mount}/`;
+        if (STOREFRONT_RE.test(rest) || isBuiltinPagePath(rest)) return mount + localize(rest);
+        return u;
+      }
+      if (mount && STOREFRONT_RE.test(u)) return mount + localize(u);
       // The platform's own pages, which a collection link already got right.
       if (mount && isBuiltinPagePath(u)) return mount + u;
       return fromUri ?? raw;
@@ -196,8 +209,8 @@ const SRCSET_ATTR_RE =
   /\b(srcset|data-srcset|imagesrcset)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
 const CSS_URL_RE = /url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi;
 
-function rewriteUrls(html: string, assetBase: string, mount: string, version = ""): string {
-  const fix = makeUrlResolver(assetBase, mount, version);
+function rewriteUrls(html: string, assetBase: string, mount: string, version = "", base = mount, localize?: (p: string) => string): string {
+  const fix = makeUrlResolver(assetBase, mount, version, base, localize);
   // Protect <script> blocks: theme JS often builds markup like
   // `'<img src="' + img + '"'`, and rewriting that fragment as a real `src`
   // attribute injects the asset base into the JS string and breaks it.
@@ -617,6 +630,8 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const files = withBlankComments(input.files);
   const customization = input.customization ?? EMPTY_CUSTOMIZATION;
   const mount = input.mount.replace(/\/$/, "");
+  const baseMount = (input.baseMount ?? input.mount).replace(/\/$/, "");
+  const localizeLink = input.localizePath ?? ((p: string) => p);
   const assetBase = input.assetBase.endsWith("/") ? input.assetBase : `${input.assetBase}/`;
   const assetVersion = input.assetVersion ?? "";
   const currency = catalog.shop.currency || "EGP";
@@ -767,11 +782,10 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   /** A merchant menu item → Shopify's `link` drop, nested to any depth. */
   function toLink(item: { title: string; url: string; children: any[] }): any {
     const raw = String(item.url ?? "").trim() || "/";
-    const url = /^(https?:)?\/\//i.test(raw)
-      ? raw
-      : `${mount}${raw.startsWith("/") ? raw : `/${raw}`}`;
+    const local = localizeLink(raw.startsWith("/") ? raw : `/${raw}`);
+    const url = /^(https?:)?\/\//i.test(raw) ? raw : `${mount}${local}`;
     const links = (item.children ?? []).map(toLink);
-    const active = raw === currentPath;
+    const active = raw === currentPath || local === currentPath;
     const childActive = links.some((l: any) => l.active || l.child_active);
     const handle = raw.match(/^\/collections\/([^/?#]+)$/)?.[1];
     return {
@@ -975,9 +989,9 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   // The store's published languages (store_locales, 0095; English + Arabic
   // without it), as theme-i18n's languageDrop builds them.
   const storeLanguages = input.languages?.length ? input.languages : FALLBACK_LANGUAGES.map((l) => ({ ...l }));
-  const availableLanguages = publishedLanguages(storeLanguages).map((l) => languageDrop(l.code, storeLanguages, language, mount));
+  const availableLanguages = publishedLanguages(storeLanguages).map((l) => languageDrop(l.code, storeLanguages, language, baseMount));
   const currentLanguage =
-    availableLanguages.find((l) => l.iso_code === language) ?? languageDrop(language, storeLanguages, language, mount);
+    availableLanguages.find((l) => l.iso_code === language) ?? languageDrop(language, storeLanguages, language, baseMount);
 
   const globals: Record<string, unknown> = {
     // A global `link_list` / `collection` setting must reach the theme as the
@@ -1661,7 +1675,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   // values, so overrides stay valid whichever prefix the storefront is on.
   if (input.collectLinks) input.collectLinks(scanLinks(html));
   html = applyLinkOverrides(html, customization.links);
-  html = rewriteUrls(html, assetBase, mount, assetVersion);
+  html = rewriteUrls(html, assetBase, mount, assetVersion, baseMount, input.localizePath);
 
   const cssLinks = cssAssets
     .map((href) => `<link rel="stylesheet" href="${withVersion(href, assetVersion)}" media="all">`)

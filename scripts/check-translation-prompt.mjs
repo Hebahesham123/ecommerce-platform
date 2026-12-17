@@ -471,7 +471,7 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   ok("translate: the handler checks the origin, then the limit, before translating", tr.indexOf("fromOwnPage(") >= 0 && tr.indexOf("fromOwnPage(") < tr.indexOf("translateLimiter.take(") && tr.indexOf("translateLimiter.take(") < tr.indexOf("translator.respond("));
   ok("translate: 403 and 429", /403\)/.test(tr) && /429\)/.test(tr) && /Retry-After/.test(tr));
   ok("translate: only translatable strings are sent, the rest come back as they were", /q\.filter\(translatable\)/.test(fs.readFileSync(path.join(ROOT, "src/lib/storefront-translate.ts"), "utf8")) && /translator\.respond\(q, "ar", await machineMode\(\)\)/.test(tr));
-  ok("translate: the script is injected per page with machineTranslationAllowed(path) (and Settings → Languages can switch it off)", /const machineOn = machineTranslationAllowed\(path\) && mode !== "off";/.test(handler) && /localizationScript\(mount, keepAsIs, machineOn, publishedLanguages\(languages\)\.map\(\(l\) => l\.code\), defaultLanguage\(languages\)\)/.test(handler));
+  ok("translate: the script is injected per page with machineTranslationAllowed(path) (and Settings → Languages can switch it off)", /const machineOn = machineTranslationAllowed\(path\) && mode !== "off";/.test(handler) && /localizationScript\(linkMount, keepAsIs, machineOn, publishedLanguages\(languages\)\.map\(\(l\) => l\.code\), defaultLanguage\(languages\), \{ language, alternates: alts \}\)/.test(handler));
   ok("translate: without translation the script keeps language, RTL and prices, and sends nothing", /var TR=\$\{translate \? "true" : "false"\}/.test(handler) && /function queue\(ts\)\{if\(!TR\|\|/.test(handler));
 
   // Behind Caddy -> Varnish -> web, and under the configured store address (fix/lang-switch).
@@ -492,10 +492,10 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   const handler = fs.readFileSync(path.join(ROOT, "src/lib/storefront-handler.ts"), "utf8");
   const lr = fs.readFileSync(path.join(ROOT, "src/lib/liquid-render.ts"), "utf8");
   ok("language: {% form 'localization' %} posts to /localization", /kind === "localization"\s*\? routes\.localization_url/.test(lr) && /localization_url: `\$\{mount\}\/localization`/.test(lr));
-  ok("language: available_languages lists the store's published languages", /available_languages: availableLanguages,/.test(lr) && /publishedLanguages\(storeLanguages\)\.map\(\(l\) => languageDrop\(l\.code, storeLanguages, language, mount\)\)/.test(lr));
+  ok("language: available_languages lists the store's published languages", /available_languages: availableLanguages,/.test(lr) && /publishedLanguages\(storeLanguages\)\.map\(\(l\) => languageDrop\(l\.code, storeLanguages, language, baseMount\)\)/.test(lr));
   // Each language's fields (iso_code, endonym_name, name, primary, root_url) are built and tested in theme-i18n (check:translate-adapt).
   ok("language: languages come from theme-i18n's languageDrop", /import \{[^}]*languageDrop[^}]*\} from "@\/lib\/theme-i18n"/.test(lr));
-  ok("language: localization.language is the shopper's language", /availableLanguages\.find\(\(l\) => l\.iso_code === language\) \?\? languageDrop\(language, storeLanguages, language, mount\)/.test(lr));
+  ok("language: localization.language is the shopper's language", /availableLanguages\.find\(\(l\) => l\.iso_code === language\) \?\? languageDrop\(language, storeLanguages, language, baseMount\)/.test(lr));
   ok("language: localization.language and request.locale are the shopper's", /language: currentLanguage,/.test(lr) && /locale: currentLanguage,/.test(lr));
   ok("language: theme JS posting to /localization reaches the shop", /policies\|apps\|recommendations\|localization\)/.test(lr) && /blogs\|policies\|localization\)\(\?:/.test(lr));
   const post = handler.slice(handler.indexOf("const localizationAtRoot"), handler.indexOf("const lines = readCart(req);", handler.indexOf("const localizationAtRoot")));

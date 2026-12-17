@@ -8,8 +8,24 @@ import { publicSiteUrl } from "@/lib/meta-config";
 import {
   renderStorefront,
   getStorefrontCatalog,
+  getShownCatalog,
+  type StorefrontLinks,
   type StorefrontResponse,
 } from "@/lib/theme-render-service";
+import { getLocalizedHandles } from "@/lib/localized-handles-server";
+import {
+  EMPTY_HANDLES,
+  alternates as languageAlternates,
+  languageMount,
+  localizedRedirect,
+  originalPath,
+  resolveLanguage,
+  switchLanguagePath,
+  tablesFor,
+  urlIn,
+  type LocalizedHandles,
+  type Tables,
+} from "@/lib/localized-urls";
 import { refreshProductStock, loadVariantGalleries } from "@/lib/storefront-data";
 import {
   CART_COOKIE,
@@ -41,7 +57,7 @@ import { storefrontText } from "@/lib/storefront-text";
 import { latinArabicStrings } from "@/lib/catalog-locale";
 import { localeOf, type Locale } from "@/lib/content-translations";
 import { getStoreLanguages, machineMode } from "@/lib/theme-i18n-server";
-import { RTL_LANGUAGES, baseLanguage, defaultLanguage, pickLanguage, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
+import { RTL_LANGUAGES, baseLanguage, defaultLanguage, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
 import { arabicPriceText, formatMoney } from "@/lib/money-format";
 import {
   TRANSLATE_LIMIT,
@@ -64,7 +80,10 @@ function predictiveSearchHtml(results: ProductDrop[], mount: string, terms: stri
       const img = String((p as Record<string, unknown>).featured_image ?? "");
       const minor = Number((p as Record<string, unknown>).price ?? 0);
       const price = ar ? formatMoney(minor, "EGP", "ar") : `${(minor / 100).toLocaleString()} EGP`;
-      return `<li class="predictive-search__list-item" role="option"><a href="${mount}${escHtml(String(p.url))}" class="predictive-search__item" style="display:flex;align-items:center;gap:10px;padding:8px 12px;text-decoration:none;color:inherit">${img ? `<img src="${escHtml(img)}" alt="" width="44" height="44" style="width:44px;height:44px;object-fit:cover;border-radius:8px;flex:0 0 auto">` : ""}<span style="flex:1;font-size:14px">${escHtml(String(p.title))}</span><span style="font-size:13px;font-weight:600;white-space:nowrap">${price}</span></a></li>`;
+      // The product's url already carries the mount (and the language's subfolder).
+      const url = String(p.url ?? "");
+      const href = url === mount || url.startsWith(`${mount}/`) ? url : `${mount}${url}`;
+      return `<li class="predictive-search__list-item" role="option"><a href="${escHtml(href)}" class="predictive-search__item" style="display:flex;align-items:center;gap:10px;padding:8px 12px;text-decoration:none;color:inherit">${img ? `<img src="${escHtml(img)}" alt="" width="44" height="44" style="width:44px;height:44px;object-fit:cover;border-radius:8px;flex:0 0 auto">` : ""}<span style="flex:1;font-size:14px">${escHtml(String(p.title))}</span><span style="font-size:13px;font-weight:600;white-space:nowrap">${price}</span></a></li>`;
     })
     .join("");
   return `<div class="predictive-search" role="listbox"><ul class="predictive-search__results-list" style="list-style:none;margin:0;padding:6px 0">${items}</ul></div>`;
@@ -86,17 +105,6 @@ function localeCookie(req: Request): string {
   }
 }
 
-/**
- * The shopper's language (Translate & Adapt): the cookie's when it is one of
- * the store's published languages (store_locales, 0095), else the store's
- * default. `locale` is what products, collections and the TSX pages speak,
- * which is still Arabic or English: Arabic for "ar", English for the rest.
- */
-async function shopperLanguage(req: Request): Promise<{ language: string; locale: Locale; languages: LanguageRow[] }> {
-  const languages = await getStoreLanguages();
-  const language = pickLanguage(localeCookie(req), languages);
-  return { language, locale: localeOf(language) === "ar" ? "ar" : "en", languages };
-}
 
 /** The published language a code means: itself, or a published language of
  *  the same base ("pt" for "pt-br"), else null. */
@@ -143,16 +151,30 @@ export const THEME_LANGUAGE_SELECTOR =
  *    `keep` names the stored Arabic strings that have none.
  *  `translate: false` (pages where customer data lives, see translate-guard):
  *  language switching, RTL and prices only; no text is sent anywhere. */
-function localizationScript(mount: string, keep: string[] = [], translate = true, langs: string[] = ["en", "ar"], def = "en"): string {
+function localizationScript(
+  mount: string,
+  keep: string[] = [],
+  translate = true,
+  langs: string[] = ["en", "ar"],
+  def = "en",
+  page?: { language: string; alternates: Record<string, string> | null },
+): string {
   const keepMap = JSON.stringify(Object.fromEntries(keep.map((s) => [s, 1]))).replace(/</g, "\\u003c");
+  // Localized URLs: the page's own language (its subfolder wins over the
+  // cookie) and the same page's address in each language. Switching sets the
+  // cookie and goes to that address, keeping the query string; without one
+  // (the theme preview) it reloads, as before.
+  const pageLang = page ? JSON.stringify(page.language) : "''";
+  const alts = JSON.stringify(page?.alternates ?? {}).replace(/</g, "\\u003c");
   return `<script>(function(){
 var M=${JSON.stringify(mount)};
 var KEEP=${keepMap};
 var SEL=${JSON.stringify(THEME_LANGUAGE_SELECTOR)};
-var LANGS=${JSON.stringify(langs).replace(/</g, "\\u003c")},DEF=${JSON.stringify(def)},RTL=${JSON.stringify(RTL_LANGUAGES)};
+var LANGS=${JSON.stringify(langs).replace(/</g, "\\u003c")},DEF=${JSON.stringify(def)},RTL=${JSON.stringify(RTL_LANGUAGES)},ALT=${alts},PL=${pageLang};
 function ck(n){var m=document.cookie.match('(?:^|; )'+n+'=([^;]*)');return m?decodeURIComponent(m[1]):''}
-function setLoc(l){document.cookie='sf_locale='+l+';path=/;max-age=31536000;samesite=lax';location.reload()}
+function setLoc(l){document.cookie='sf_locale='+l+';path=/;max-age=31536000;samesite=lax';if(ALT[l]){location.href=ALT[l]+location.search+location.hash}else{location.reload()}}
 var L=ck('sf_locale').toLowerCase();if(LANGS.indexOf(L)<0){L=DEF;document.cookie='sf_locale='+L+';path=/;max-age=31536000;samesite=lax'}
+if(PL&&LANGS.indexOf(PL)>=0)L=PL;
 function pub(v){v=String(v||'').toLowerCase();if(LANGS.indexOf(v)>=0)return v;var b=v.split('-')[0];for(var i=0;i<LANGS.length;i++)if(LANGS[i].split('-')[0]===b)return LANGS[i];return ''}
 document.addEventListener('click',function(e){var t=e.target&&e.target.closest&&e.target.closest('[data-value],[data-locale],[data-language],[hreflang]');if(!t||!t.closest(SEL+',[data-locale-selector],[data-language-selector]'))return;var v=(t.getAttribute('data-value')||t.getAttribute('data-locale')||t.getAttribute('data-language')||t.getAttribute('hreflang'));v=pub(v);if(!v)return;e.preventDefault();e.stopPropagation();if(v!==L)setLoc(v)},true);
 function fixedAt(x,y,b){var els=document.elementsFromPoint?document.elementsFromPoint(x,y):[];for(var i=0;i<els.length;i++){var e=els[i];if(e===b||b.contains(e))continue;for(var n=e;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement){var p=getComputedStyle(n).position;if(p==='fixed'||p==='sticky'){var r=n.getBoundingClientRect();if(r.height<window.innerHeight*0.6)return n}}}return null}
@@ -322,10 +344,12 @@ function accountFrameBody(src: string): string {
  *  existing menu item so they inherit its styling. Purely additive + idempotent;
  *  if no menu is found it does nothing (the pages still work by direct link, and
  *  can be added natively from the dashboard's Navigation page). */
-function navLinksScript(mount: string): string {
+function navLinksScript(mount: string, language?: string): string {
+  // The page's language (a language subfolder wins over the cookie).
+  const lang = language ? JSON.stringify(baseLanguage(language)) : "((document.cookie.match(/(?:^|; )sf_locale=([^;]*)/)||[])[1])";
   return `<script>(function(){try{
 var M=${JSON.stringify(mount)};
-var isAr=((document.cookie.match(/(?:^|; )sf_locale=([^;]*)/)||[])[1])==='ar';
+var isAr=${lang}==='ar';
 var LINKS=[['/reviews',isAr?'\\u0627\\u0644\\u062a\\u0642\\u064a\\u064a\\u0645\\u0627\\u062a':'Reviews'],['/requests',isAr?'\\u0627\\u0644\\u0645\\u0633\\u0627\\u0639\\u062f\\u0629':'Requests'],['/account',isAr?'\\u062d\\u0633\\u0627\\u0628\\u064a':'My Account']];
 function fill(li,href,label){var a=li.querySelector('a');if(!a)return false;a.setAttribute('href',href);a.removeAttribute('aria-expanded');a.removeAttribute('aria-current');var sp=a.querySelector('span');if(sp){sp.textContent=label;}else{a.textContent=label;}return true;}
 function addTo(list){
@@ -798,7 +822,55 @@ export type MountConfig = {
    * cache, so a merchant always sees their edits instantly.
    */
   edgeCache?: boolean;
+  /**
+   * Localized URLs (the public storefront): every published language other
+   * than the default is served under <mount>/<code>/ with its translated
+   * handles. Off (the theme preview): <mount>/<code> only switches the
+   * language cookie and comes back, as before.
+   */
+  localizedUrls?: boolean;
 };
+
+/** One request's language and where its pages live (localized URLs). */
+type LangCtx = {
+  language: string;
+  locale: Locale;
+  languages: LanguageRow[];
+  /** The published language subfolder the address starts with, or null. */
+  prefix: string | null;
+  /** Where this language's links go: the mount, or <mount>/<code>. */
+  linkMount: string;
+  handles: LocalizedHandles;
+  tables: Tables;
+  /** For renderStorefront / getShownCatalog; absent when localized URLs are off. */
+  links?: StorefrontLinks;
+};
+
+/**
+ * The language of this request: the subfolder's when the address has one
+ * (it wins over the cookie), else the cookie's, else the store's default -
+ * today's behaviour for every address without a subfolder. Returns the path
+ * with the subfolder taken off.
+ */
+async function requestLanguage(req: Request, rawPath: string, config: MountConfig): Promise<{ ctx: LangCtx; path: string }> {
+  const languages = await getStoreLanguages();
+  const split = resolveLanguage(rawPath, localeCookie(req), languages, Boolean(config.localizedUrls));
+  const language = split.language;
+  const locale: Locale = localeOf(language) === "ar" ? "ar" : "en";
+  if (!config.localizedUrls) {
+    return {
+      ctx: { language, locale, languages, prefix: null, linkMount: config.mount, handles: EMPTY_HANDLES, tables: tablesFor(null, language) },
+      path: rawPath,
+    };
+  }
+  const handles = await getLocalizedHandles();
+  const tables = tablesFor(handles, language);
+  const linkMount = languageMount(config.mount, language, languages);
+  return {
+    ctx: { language, locale, languages, prefix: split.prefix, linkMount, handles, tables, links: { mount: linkMount, tables, version: handles.version } },
+    path: split.path,
+  };
+}
 
 // ---- Cookie helpers ---------------------------------------------------------
 function readCart(req: Request): CartLine[] {
@@ -1050,6 +1122,10 @@ type SeoInput = {
   path: string;
   seo: SeoSettings;
   catalog: any;
+  /** Localized URLs: the page's own address in its language (absolute). Default: origin + mount + path. */
+  canonical?: string;
+  /** The same page in every published language plus "x-default" (absolute): hreflang alternates. */
+  alternates?: Record<string, string>;
 };
 
 /**
@@ -1091,7 +1167,7 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
       collection = catalog?.collectionByHandle?.get(decode(segments[1])) ?? null;
     }
 
-    const canonical = `${origin}${mount}${path === "/" ? "/" : path}`;
+    const canonical = ctx.canonical ?? `${origin}${mount}${path === "/" ? "/" : path}`;
     const storeUrl = `${origin}${mount}`;
 
     // Title: reuse the theme's own <title> when present, else build one.
@@ -1128,6 +1204,9 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
     const tags: string[] = [];
     if (description) tags.push(`<meta name="description" content="${escHtml(description)}">`);
     tags.push(`<link rel="canonical" href="${escHtml(canonical)}">`);
+    for (const [lang, href] of Object.entries(ctx.alternates ?? {})) {
+      tags.push(`<link rel="alternate" hreflang="${escHtml(lang)}" href="${escHtml(href)}">`);
+    }
     tags.push(`<meta property="og:type" content="${ogType}">`);
     tags.push(`<meta property="og:title" content="${escHtml(title)}">`);
     if (description) tags.push(`<meta property="og:description" content="${escHtml(description)}">`);
@@ -1222,6 +1301,13 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
       .join("");
 
     const block = `\n${tags.join("\n")}\n${ld}\n`;
+    // Localized URLs: one canonical and one set of alternates, ours - a
+    // theme's own (built from canonical_url) would name a different address.
+    if (ctx.alternates) {
+      html = html
+        .replace(/<link\b(?=[^>]*\brel=["']?canonical\b)[^>]*>/gi, "")
+        .replace(/<link\b(?=[^>]*\brel=["']?alternate\b)(?=[^>]*\bhreflang=)[^>]*>/gi, "");
+    }
     if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => `${m}${block}`);
     if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}${block}`);
     return block + html;
@@ -1311,20 +1397,26 @@ export async function handleStorefrontGet(
 
 async function storefrontGet(req: Request, config: MountConfig): Promise<Response> {
   const { mount, themeId, shopName } = config;
-  const { path, query } = pathAndQuery(req, mount);
-  // The shopper's language. Products and collections with stored text render
-  // in it; what to display reads `shown()`, while stock and cart arithmetic
-  // keep reading the plain catalogue.
-  const { language, locale, languages } = await shopperLanguage(req);
-  const shown = () => getStorefrontCatalog(mount, locale);
+  const asked = pathAndQuery(req, mount);
+  const { query } = asked;
+  const search = new URL(req.url).search;
+  // The shopper's language (localized URLs): the address's subfolder, else the
+  // cookie, else the default. Products and collections with stored text
+  // render in it, with their addresses in it; what to display reads
+  // `shown()`, while stock and cart arithmetic keep reading the plain catalogue.
+  const { ctx, path } = await requestLanguage(req, asked.path, config);
+  const { language, locale, languages, linkMount, tables } = ctx;
+  const shown = () => getShownCatalog(mount, locale, ctx.links);
+  // The page in its original handles (stock, SEO, the other languages' addresses).
+  const origPath = originalPath(path, tables);
 
   // A theme's language links ({{ language.root_url }} = <mount>/<code>, see
-  // liquid-render's available_languages): set the language and go on to the
-  // rest of the address, which never leaves this shop. Only for the store's
-  // published languages; any other first segment is a page as before.
-  const langPrefix = path.match(/^\/([a-z]{2,3}(?:-[a-z0-9]{2,8})?)(\/.*)?$/i);
+  // liquid-render's available_languages) for the DEFAULT language, or any
+  // language when localized URLs are off (the theme preview): set the language
+  // and go on to the rest of the address, which never leaves this shop.
+  const langPrefix = asked.path.match(/^\/([a-z]{2,3}(?:-[a-z0-9]{2,8})?)(\/.*)?$/i);
   const prefixCode = langPrefix ? publishedLanguages(languages).find((l) => l.code === langPrefix[1].toLowerCase())?.code : undefined;
-  if (langPrefix && prefixCode) {
+  if (langPrefix && prefixCode && (!config.localizedUrls || prefixCode === defaultLanguage(languages))) {
     const rest = langPrefix[2] && langPrefix[2] !== "/" ? langPrefix[2] : "/";
     const inShop = mount && (rest === mount || rest.startsWith(`${mount}/`)) ? rest : `${mount}${rest}`;
     return localeRedirect(prefixCode, `${encodeURI(inShop.replace(/^[\\/]+/, "/"))}${new URL(req.url).search}`);
@@ -1338,14 +1430,24 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // Only reached when the catalog does not know the handle, and the catalog is
   // cached per mount and loaded anyway further down this same request - so a
   // product page that exists pays a map lookup, not a query.
-  const asked = productHandleIn(path);
-  if (asked !== null) {
+  //
+  // Under a language subfolder the same goes for the handle in that language:
+  // an original handle that has a translation, or a translated one that has
+  // changed since (0100), answers 301 to the address in that language - so
+  // /shop/ar/products/<english-handle> shared before keeps working.
+  if (ctx.prefix) {
+    const to = localizedRedirect(path, tables);
+    if (to) return movedPermanently(`${encodeURI(`${linkMount}${to}`)}${search}`);
+  }
+  const wantedHandle = productHandleIn(origPath);
+  if (wantedHandle !== null) {
     const known = await getStorefrontCatalog(mount);
-    if (!known.productByHandle.has(asked)) {
-      const to = await redirectedHandle(asked);
+    if (!known.productByHandle.has(wantedHandle)) {
+      const to = await redirectedHandle(wantedHandle);
       if (to) {
-        const search = new URL(req.url).search;
-        return movedPermanently(`${mount}/products/${encodeURIComponent(to)}${search}`);
+        // In the page's language: its translated handle when it has one.
+        const local = tables.product.toLocal.get(to) ?? to;
+        return movedPermanently(`${linkMount}/products/${encodeURIComponent(local)}${search}`);
       }
     }
   }
@@ -1367,17 +1469,17 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // Sold out or already at the stock ceiling → show the cart, not an empty
     // checkout, so the shopper sees what actually happened.
     const added = next.find((l) => l.id === id)?.quantity ?? 0;
-    if (id && added === 0) return redirect(`${mount}/cart`, cookie);
+    if (id && added === 0) return redirect(`${linkMount}/cart`, cookie);
     const metaCookie = id ? recordAdds(req, catalog, [{ id, quantity: qty }]) : "";
-    const dest = safeReturnTo(String(query.return_to ?? ""), mount);
-    return redirect(dest ?? `${mount}/cart`, [cookie, metaCookie]);
+    const dest = safeReturnTo(String(query.return_to ?? ""), linkMount);
+    return redirect(dest ?? `${linkMount}/cart`, [cookie, metaCookie]);
   }
 
   // --- Shopify AJAX / JSON endpoints ---------------------------------------
   if (path === "/cart.js" || path === "/cart.json") {
     // Personalized (this shopper's cart) — never share-cache.
     const catalog = await shown();
-    return json(cartJson(await buildPricedCart(lines, catalog, mount)));
+    return json(cartJson(await buildPricedCart(lines, catalog, linkMount)));
   }
 
   if (path.startsWith("/products/") && path.endsWith(".js")) {
@@ -1385,7 +1487,8 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // This is what the injected guard calls to cap the quantity picker, so it
     // carries stock and must be as fresh as the page itself — a shared-cached
     // copy would let the picker offer more units than are actually left.
-    await refreshProductStock(mount, handle);
+    // (A translated handle: the stock is the original product's.)
+    await refreshProductStock(mount, tables.product.toOrig.get(handle) ?? handle);
     const catalog = await shown();
     const product = catalog.productByHandle.get(handle);
     if (!product) return json({ error: "not_found" }, 404);
@@ -1401,7 +1504,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // AI-rank the matches when a key is set; a slow/failed call (or no key)
     // transparently falls back to the keyword order inside aiRankSearch.
     const results = (await aiRankSearch(catalog, terms)).slice(0, 8);
-    return html(predictiveSearchHtml(results, mount, terms, locale), 200, undefined, shared);
+    return html(predictiveSearchHtml(results, linkMount, terms, locale), 200, undefined, shared);
   }
   // Product recommendations (Shopify's API): power "you may also like" and the
   // bundle widget with real, random products so no collection is required.
@@ -1448,7 +1551,10 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   if (path === "/checkout" || path === "/cart/checkout") {
     // /store/checkout reads the same sf_cart cookie server-side, so we can hand
     // straight over — no interstitial page copying the cart into localStorage.
-    if (!lines.length) return redirect(`${mount}/cart`);
+    if (!lines.length) return redirect(`${linkMount}/cart`);
+    // From a language subfolder, the checkout (a page of its own, which reads
+    // the cookie) opens in that language: the cookie follows the address.
+    if (ctx.prefix && localeCookie(req) !== language) return localeRedirect(language, "/store/checkout");
     return redirect("/store/checkout");
   }
 
@@ -1487,7 +1593,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // print a two-minute-old count. One indexed query puts this product's stock
   // right before the theme and the injected stock guard read it.
   if (stockSensitive) {
-    const stockHandle = productHandleOf(path);
+    const stockHandle = productHandleOf(origPath);
     if (stockHandle) await refreshProductStock(mount, stockHandle);
   }
 
@@ -1502,7 +1608,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     const title = (locale === "ar" && WIDGET_PAGES_AR[path]) || WIDGET_PAGES[path];
     customPage = {
       title,
-      body: widgetPageBody(widgetSrc(originOf(req), path, mount), title),
+      body: widgetPageBody(widgetSrc(originOf(req), path, linkMount), title),
     };
   }
 
@@ -1518,12 +1624,16 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     customPage,
     locale,
     language,
+    links: ctx.links,
   });
   // Inject the language toggle + Arabic translation, plus a stock guard that
   // caps every quantity stepper to live stock, on every page.
-  const stockGuard = await stockGuardScript(mount, path, renderLines, language);
+  const stockGuard = await stockGuardScript(mount, origPath, renderLines, language);
   // Product pages only: swap the gallery when the shopper picks a variant.
-  const variantGallery = await variantGalleryScript(mount, path);
+  const variantGallery = await variantGalleryScript(mount, origPath);
+  // The same page in every published language (localized URLs): the language
+  // switcher goes there, and the SEO head lists them as hreflang alternates.
+  const alts = config.localizedUrls ? languageAlternates(origPath, mount, languages, ctx.handles) : null;
   // Catalogue pages are rendered cart-LESS so they can be shared-cached; re-sync
   // the cart badge from /cart.js so a returning shopper still sees their real
   // item count. Only on the public storefront (the admin preview isn't cached).
@@ -1568,7 +1678,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     for (const t of res.translated ?? []) if (/[A-Za-z]/.test(t)) keepAsIs.push(t.trim());
   }
   const machineOn = machineTranslationAllowed(path) && mode !== "off";
-  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount, keepAsIs, machineOn, publishedLanguages(languages).map((l) => l.code), defaultLanguage(languages))}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
+  const inject = `${mountPathScript(linkMount)}${stockGuard}${variantGallery}${localizationScript(linkMount, keepAsIs, machineOn, publishedLanguages(languages).map((l) => l.code), defaultLanguage(languages), { language, alternates: alts })}${cartSync}${accountLinkScript(linkMount)}${alsoLikeScript(linkMount)}${navLinksScript(linkMount, language)}${nudge}${counter}`;
   const withLoc = res.html.includes("</body>")
     ? res.html.replace(/<\/body>/i, `${inject}</body>`)
     : res.html + inject;
@@ -1591,12 +1701,17 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     try {
       const seo = await readSeoSettings();
       const seoCatalog = await shown();
+      const origin = originOf(req);
       finalHtml = injectSeoHead(clean, {
-        origin: originOf(req),
-        mount,
+        origin,
+        mount: linkMount,
         path,
         seo,
         catalog: seoCatalog,
+        // Localized URLs: the page's own address in its language (a cookie-
+        // Arabic visit to a plain address names the /ar/ one), and the others.
+        canonical: alts ? `${origin}${urlIn(language, origPath, mount, languages, ctx.handles)}` : undefined,
+        alternates: alts ? Object.fromEntries(Object.entries(alts).map(([k, v]) => [k, `${origin}${v}`])) : undefined,
       });
     } catch {
       finalHtml = clean;
@@ -1643,7 +1758,10 @@ export async function handleStorefrontPost(
 
 async function storefrontPost(req: Request, config: MountConfig): Promise<Response> {
   const { mount } = config;
-  const { path } = pathAndQuery(req, mount);
+  // Under a language subfolder too (/shop/ar/cart/add): the same endpoints,
+  // and the redirects back stay in that language.
+  const { ctx, path } = await requestLanguage(req, pathAndQuery(req, mount).path, config);
+  const { linkMount } = ctx;
 
   // On-the-fly translation proxy for the injected Arabic translator. Only
   // for this store's own pages, rate-limited per IP, and text that may be a
@@ -1709,7 +1827,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
   if (path === "/localization" || localizationAtRoot) {
     const fd = await req.formData().catch(() => null);
     const code = String(fd?.get("locale_code") ?? fd?.get("locale") ?? "").toLowerCase();
-    const languages = await getStoreLanguages();
+    const languages = ctx.languages;
     const loc = publishedCode(code, languages) ?? defaultLanguage(languages);
     const wanted = String(fd?.get("return_to") ?? req.headers.get("referer") ?? `${mount}/`);
     // Only back to a page of this site (security 2.3): an absolute or "//host" address would
@@ -1718,7 +1836,17 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     let back = `${mount}/`;
     try {
       const u = new URL(wanted, req.url);
-      if (u.host === new URL(req.url).host) back = `${u.pathname}${u.search}${u.hash}`;
+      if (u.host === new URL(req.url).host) {
+        let pathname = u.pathname;
+        try {
+          pathname = decodeURIComponent(pathname);
+        } catch {
+          /* as sent */
+        }
+        // Localized URLs: the same page's address in the chosen language.
+        const moved = config.localizedUrls ? switchLanguagePath(pathname, loc, mount, languages, ctx.handles) : pathname;
+        back = `${encodeURI(moved)}${u.search}${u.hash}`;
+      }
     } catch {
       /* keep the shop home */
     }
@@ -1762,7 +1890,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
   // (stored translations of titles and option values), so the drawer never
   // shows text the page itself shows translated - and never sends it to the
   // in-browser translator. Stock and pricing read the plain catalogue.
-  const shownFor = async () => getStorefrontCatalog(mount, (await shopperLanguage(req)).locale);
+  const shownFor = async () => getShownCatalog(mount, ctx.locale, ctx.links);
 
   if (base === "/cart/add") {
     // Shopify takes either a single {id, quantity} or a multi-line
@@ -1835,7 +1963,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       // shopper is most impatient about.
       return redirect("/store/checkout", [cookie, metaCookie]);
     }
-    return redirect(`${mount}/cart`, [cookie, metaCookie]);
+    return redirect(`${linkMount}/cart`, [cookie, metaCookie]);
   }
 
   if (base === "/cart/change") {
@@ -1850,7 +1978,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       return json(cartJson(await buildPricedCart(next, await shownFor(), mount)), 200, cookie);
     }
     next = await clampLinesToStockDirect(next);
-    return redirect(`${mount}/cart`, cartCookie(next));
+    return redirect(`${linkMount}/cart`, cartCookie(next));
   }
 
   if (base === "/cart/clear") {
@@ -1859,7 +1987,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       const catalog = await catalogFor();
       return json(cartJson(await buildPricedCart([], await shownFor(), mount)), 200, cookie);
     }
-    return redirect(`${mount}/cart`, cookie);
+    return redirect(`${linkMount}/cart`, cookie);
   }
 
   // /cart/update and the cart page's own form (updates[] + checkout/update button)
@@ -1887,9 +2015,9 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     // The cart page's Checkout button — same shortcut as "Buy it now", rather
     // than bouncing through {mount}/checkout.
     if (body.checkout !== undefined) return redirect("/store/checkout", cookie);
-    return redirect(`${mount}/cart`, cookie);
+    return redirect(`${linkMount}/cart`, cookie);
   }
 
   // Any other posted form (newsletter, contact, …) — acknowledge and go back.
-  return redirect(`${mount}${path === "/" ? "/" : path}`);
+  return redirect(`${linkMount}${path === "/" ? "/" : path}`);
 }

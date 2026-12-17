@@ -16,7 +16,7 @@ function ymd(d: Date) {
 
 export default function OrderClient({ params }: { params: Promise<{ number: string }> }) {
   const { number } = use(params);
-  const { lang } = useI18n();
+  const { lang, setLang } = useI18n();
   const ar = lang === "ar";
 
   const [order, setOrder] = useState<OrderRow | null>(null);
@@ -35,10 +35,14 @@ export default function OrderClient({ params }: { params: Promise<{ number: stri
       if (res.ok) {
         setOrder(res.data);
         reportPurchase(res.data);
+        // The page is shown in the language the order was placed in (0101);
+        // an order from before it has none and keeps the page's language.
+        const own = String(res.data.language ?? "").toLowerCase().split("-")[0];
+        if (own === "ar" || own === "en") setLang(own);
       }
       setLoading(false);
     })();
-  }, [number]);
+  }, [number, setLang]);
 
   useEffect(() => {
     const base = new Date();

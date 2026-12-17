@@ -9,6 +9,7 @@ import { writeSweepRow } from "@/lib/translation-sweep-server";
 import { estimateCost, translateTexts, validLanguageCode } from "@/lib/theme-i18n";
 import {
   CATALOG_AUTO_ROW,
+  HANDLE_FIELD,
   DESCRIBE_BATCH,
   DESCRIBE_COST,
   RES_TYPE,
@@ -43,8 +44,11 @@ import {
   summaries,
   typeStates,
   writeProductDescription,
+  handleFreeFor,
   type DescribeResult,
 } from "@/lib/catalog-i18n-server";
+import { forgetLocalizedHandles, keepOldHandle } from "@/lib/localized-handles-server";
+import type { HandleType } from "@/lib/localized-urls";
 import { aiEnabled } from "@/lib/ai";
 
 /**
@@ -75,8 +79,8 @@ export async function getCatalogProgress(locale: string): Promise<R<CatalogProgr
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
-    const out: CatalogProgress = { products: null, collections: null, blog: null };
-    for (const k of ["products", "collections", "blog"] as const) out[k] = kindProgress(await summaries(k, locale));
+    const out: CatalogProgress = { products: null, collections: null, blog: null, notifications: null };
+    for (const k of ["products", "collections", "blog", "notifications"] as const) out[k] = kindProgress(await summaries(k, locale));
     return { ok: true, data: out };
   } catch (e) {
     return { ok: false, error: errorOf(e) };
@@ -126,7 +130,7 @@ export async function getCatalogItem(kind: CatalogKind, id: string, locale: stri
     if (!entry) return { ok: false, error: "not_found" };
     const type = RES_TYPE[kind];
     const repo = supabaseRepo();
-    if (kind !== "blog") await importLegacyFor(kind, [entry], repo);
+    if (kind === "products" || kind === "collections") await importLegacyFor(kind, [entry], repo);
     await syncEntry(repo, type, entry, new Date());
     const states = await entryStates(repo, type, entry, locale);
     return {
@@ -160,8 +164,16 @@ export async function saveCatalogItem(
     const clean: Record<string, string> = {};
     for (const [k, v] of Object.entries(values && typeof values === "object" ? values : {}).slice(0, 500)) clean[String(k)] = String(v ?? "");
     const repo = supabaseRepo();
-    const r = await saveEntryTranslations(repo, RES_TYPE[kind], entry, locale, clean, who, new Date(), cleanRich);
-    if (r.saved.length) {
+    const type = RES_TYPE[kind];
+    const free = handleFreeFor(type, locale);
+    const r = await saveEntryTranslations(repo, type, entry, locale, clean, who, new Date(), cleanRich, { handleFree: (h) => free(entry, h) });
+    const handleChanged = r.saved.includes(HANDLE_FIELD) || r.cleared.includes(HANDLE_FIELD);
+    if (handleChanged) {
+      // The address it replaced answers 301 from now on (0100); the storefront re-reads the handles.
+      if (r.movedHandle) await keepOldHandle(type as HandleType, locale, r.movedHandle, entry.id, r.saved.includes(HANDLE_FIELD) ? clean[HANDLE_FIELD].trim() : null);
+      forgetLocalizedHandles();
+    }
+    if (r.saved.length || r.cleared.length) {
       await projectEntry(kind, entry, repo);
       await writeAudit({
         action: "translations.catalog_save",
@@ -314,8 +326,10 @@ export async function runCatalogAuto(kind: CatalogKind, locale: string, scope: C
       who,
       now,
       only,
+      handleFree: handleFreeFor(RES_TYPE[kind], locale),
     });
     await spendCap(cap.day, cap.usedToday, r.aiStrings);
+    if (r.handles) forgetLocalizedHandles();
     for (const id of r.touched) {
       const e = entries.find((x) => x.id === id);
       if (e) await projectEntry(kind, e, repo);

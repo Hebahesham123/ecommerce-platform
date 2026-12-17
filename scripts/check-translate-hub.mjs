@@ -143,7 +143,7 @@ console.log("\n1. Fields\n");
   eq("blog post: title, excerpt, body, SEO", Object.keys(C.blogFields({ title: "T", excerpt: "E", body: "<p>B</p>", seo_title: "S", seo_description: "D" })), ["title", "excerpt", "body", "seo_title", "seo_description"]);
   ok("description and body are rich text, the rest plain", C.isRich("description") && C.isRich("body") && !C.isRich("title") && !C.isRich("seo_description"));
   eq("labels", [C.fieldLabel("option2.name", false), C.fieldLabel(C.optionValueField("Red"), false), C.fieldLabel("seo_title", true)], ["Option 2 name", "Option value", "عنوان محركات البحث"]);
-  ok("URL handles are not translated yet (a later phase): no handle field", !("handle" in f) && C.HANDLE_FIELD === "handle");
+  ok("URL handle: a field of its own when the item has one (phase 2), optional, never sent to the AI", "handle" in C.productFields({ handle: "rose-bag", title: "Rose Bag" }) && C.OPTIONAL_FIELDS.has(C.HANDLE_FIELD) && !C.mayAutoTranslate({ field: "handle", status: "missing", source: "rose-bag" }));
 }
 
 // =============================================================================
@@ -442,7 +442,7 @@ console.log("\n8. The storefront prefers stored translations over /shop/translat
   ok("the cart drawer's JSON is in the shopper's language after add / change / clear", (src.match(/buildPricedCart\((?:next|\[\]), await shownFor\(\), mount\)/g) ?? []).length === 4);
   ok("a failed machine translation is still null, never English (3c2c22d)", /translator\.respond\(/.test(src) && /X-Translate-Failed/.test(src));
   const blog = read("src/lib/blog.ts");
-  ok("blog posts read their stored translation for the shopper's language", /export async function localizedPosts/.test(blog) && /localizedPosts\(\[found\], lang\)/.test(read("src/app/store/blog/[slug]/page.tsx")));
+  ok("blog posts read their stored translation for the shopper's language", /export async function localizedPosts/.test(blog) && /localizedPosts\(\[found\], (?:lang|ctx\.language)\)/.test(read("src/app/store/blog/blog-views.tsx")));
 }
 
 // =============================================================================

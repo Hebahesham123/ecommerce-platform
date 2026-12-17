@@ -3,6 +3,7 @@ import { placeOrderCore, type CartLine, type OrderPayload } from "@/lib/orders";
 import { priceCart, type CartRequestLine } from "@/lib/cart-pricing";
 import { bodyOf, channelOf, fail, fromResult, int, ok, str, viewerOf } from "@/lib/api/http";
 import { normalizePhone } from "@/lib/phone";
+import { requestLang } from "@/lib/api/catalog";
 import { redeemGiftCardForOrder } from "@/lib/gift-card-redeem";
 
 export const runtime = "nodejs";
@@ -87,6 +88,9 @@ export async function POST(request: Request) {
     giftWrap: body.giftWrap === true,
     giftMessage: str(body.giftMessage, 500) || null,
     paymentMethod: str(body.paymentMethod, 40) || null,
+    // The app's language: body.language (a store language code), else ?lang /
+    // Accept-Language. placeOrderCore keeps it to a published language.
+    language: str(body.language, 16) || requestLang(request),
     items,
   };
 

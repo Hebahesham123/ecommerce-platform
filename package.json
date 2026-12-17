@@ -41,6 +41,8 @@
     "check:translate-hub": "node scripts/check-translate-hub.mjs",
     "check:policies": "node scripts/check-policies.mjs",
     "check:sitemap": "node scripts/check-sitemap.mjs",
+    "check:localized-urls": "node scripts/check-localized-urls.mjs",
+    "check:order-language": "node scripts/check-order-language.mjs",
     "check:storefront-i18n": "node scripts/check-storefront-i18n.mjs",
     "check:store-settings": "node scripts/check-store-settings.mjs",
     "check:theme-files": "node scripts/check-theme-files-private.mjs",
