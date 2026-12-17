@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { listPublishedPosts } from "@/lib/blog";
+import { listPublishedPosts, localizedPosts } from "@/lib/blog";
 import { readSeoSettings } from "@/lib/seo-settings";
 
 // Always fresh: a post published in the admin should appear here on the next
@@ -34,7 +34,8 @@ function fmtDate(iso: string | null, ar: boolean): string {
 }
 
 export default async function StoreBlogPage() {
-  const [posts, lang] = await Promise.all([listPublishedPosts(), locale()]);
+  const [all, lang] = await Promise.all([listPublishedPosts(), locale()]);
+  const posts = await localizedPosts(all, lang);
   const ar = lang === "ar";
 
   return (

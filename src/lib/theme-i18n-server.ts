@@ -140,6 +140,12 @@ export function supabaseRepo(): I18nRepo {
         if (error) fail(error);
       }
     },
+    async deleteTranslations(sourceIds, locale) {
+      for (let i = 0; i < sourceIds.length; i += 200) {
+        const { error } = await sb.from("content_translations").delete().eq("locale", locale).in("source_id", sourceIds.slice(i, i + 200));
+        if (error) fail(error);
+      }
+    },
     async memoryGet(locale, hashes) {
       const out: MemoryRow[] = [];
       for (let i = 0; i < hashes.length; i += 200) {

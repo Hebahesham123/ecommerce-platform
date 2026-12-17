@@ -5,6 +5,7 @@ import { readAiConfig } from "@/lib/ai";
 import { writeAudit } from "@/lib/audit";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getPublishedThemeId, loadThemeFiles } from "@/lib/theme-render-service";
+import { listThemeChoices, resolveThemeId, type ThemeChoice } from "@/lib/theme-pick";
 import {
   MENU_ITEM,
   MigrationMissing,
@@ -27,6 +28,7 @@ import {
   THEME_CAP_ROW,
   THEME_CAP_STATUS_ROW,
   approveTranslations,
+  defaultLanguage,
   SHOP_POLICY,
   aiMaySend,
   autoTranslateTheme,
@@ -63,10 +65,11 @@ const errorOf = (e: unknown): string =>
 /** Strings auto-translated per request; the screen asks again for the next ones. */
 const PER_REQUEST = 80;
 
-type ThemeInfo = { id: string; name: string; lineage: string | null; suggested: string; sourceLanguage: string };
+type ThemeInfo = { id: string; name: string; lineage: string | null; suggested: string; sourceLanguage: string; published: boolean };
 
-async function currentTheme(): Promise<ThemeInfo | null> {
-  const id = await getPublishedThemeId();
+/** The theme being translated: `themeId` (the theme picker), else the published one. */
+async function currentTheme(themeId?: string | null): Promise<ThemeInfo | null> {
+  const id = await resolveThemeId(themeId);
   if (!id) return null;
   const sb = getServerSupabase();
   const { data, error } = await sb.from("themes").select("id, name, lineage").eq("id", id).maybeSingle();
@@ -81,6 +84,7 @@ async function currentTheme(): Promise<ThemeInfo | null> {
   const files = await loadThemeFiles(id);
   return {
     id,
+    published: id === (await getPublishedThemeId()),
     name: String(row.name ?? ""),
     lineage: (row.lineage as string | null) ?? null,
     suggested: files ? themeLineage(files, String(row.name ?? "")) : slugLineage(String(row.name ?? "theme")),
@@ -88,8 +92,8 @@ async function currentTheme(): Promise<ThemeInfo | null> {
   };
 }
 
-async function requireLineage(): Promise<{ theme: ThemeInfo; lineage: string }> {
-  const theme = await currentTheme();
+async function requireLineage(themeId?: string | null): Promise<{ theme: ThemeInfo; lineage: string }> {
+  const theme = await currentTheme(themeId);
   if (!theme) throw new Error("no_theme");
   if (!theme.lineage) throw new Error("not_scanned");
   return { theme, lineage: theme.lineage };
@@ -102,11 +106,11 @@ export type Kind = "keys" | "settings" | "menus" | "shop" | "policies";
 const KINDS: Kind[] = ["keys", "settings", "menus", "shop", "policies"];
 const kindOf = (k: unknown): Kind => (KINDS.includes(k as Kind) ? (k as Kind) : "keys");
 
-async function resFor(kind: Kind): Promise<Res> {
+async function resFor(kind: Kind, themeId?: string | null): Promise<Res> {
   if (kind === "menus") return { type: MENU_ITEM, id: "" };
   if (kind === "shop") return { type: SHOP_TEXT, id: "" };
   if (kind === "policies") return { type: SHOP_POLICY, id: "" };
-  const { lineage } = await requireLineage();
+  const { lineage } = await requireLineage(themeId);
   return { type: kind === "settings" ? THEME_SETTING : THEME_KEY, id: lineage };
 }
 
@@ -133,6 +137,8 @@ export type TranslateOverview = {
   languagesFromTable: boolean;
   languages: LanguageRow[];
   theme: ThemeInfo | null;
+  /** Every theme of the store (the theme picker), the published one first. */
+  themes: ThemeChoice[];
   /** The language the policies are written in (the store's default). */
   policyLanguage: string;
   lineages: string[];
@@ -141,12 +147,13 @@ export type TranslateOverview = {
   cap: { daily_cap: number; usedToday: number; max: number };
 };
 
-export async function getTranslateOverview(): Promise<R<TranslateOverview>> {
+export async function getTranslateOverview(themeId?: string | null): Promise<R<TranslateOverview>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { rows: languages, fromTable } = await readStoreLanguages();
-    const theme = await currentTheme();
+    const theme = await currentTheme(themeId);
+    const themes = await listThemeChoices();
     const sb = getServerSupabase();
     let migration = true;
     let lineages: string[] = [];
@@ -160,8 +167,11 @@ export async function getTranslateOverview(): Promise<R<TranslateOverview>> {
     const repo = supabaseRepo();
     const targets: TargetLanguage[] = [];
     const policySource = await policySourceLanguage();
+    // Nothing is translated into the language it is written in: the theme's
+    // own (with a theme), else the store's default (the catalogue's language).
+    const sourceOf = theme?.sourceLanguage ?? defaultLanguage(languages);
     for (const l of languages) {
-      if (theme && l.code === theme.sourceLanguage) continue;
+      if (l.code === sourceOf) continue;
       const n = languageName(l.code);
       const kinds: TargetLanguage["kinds"] = { keys: null, settings: null, menus: null, shop: null, policies: null };
       if (migration) {
@@ -184,6 +194,7 @@ export async function getTranslateOverview(): Promise<R<TranslateOverview>> {
         languagesFromTable: fromTable,
         languages,
         theme,
+        themes,
         policyLanguage: policySource,
         lineages,
         targets,
@@ -207,12 +218,13 @@ export async function listThemeStrings(
   offset: number,
   limit: number,
   kind: Kind = "keys",
+  themeId?: string | null,
 ): Promise<R<StringPage>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
-    const all = await themeStrings(supabaseRepo(), await resFor(kindOf(kind)), locale);
+    const all = await themeStrings(supabaseRepo(), await resFor(kindOf(kind), themeId), locale);
     const hits = filterStrings(all, filter, String(search ?? "").slice(0, 200));
     const from = Math.max(0, Math.floor(offset) || 0);
     const n = Math.min(200, Math.max(1, Math.floor(limit) || 50));
@@ -224,12 +236,12 @@ export async function listThemeStrings(
 
 // ---- one string by hand ---------------------------------------------------------------
 
-export async function saveThemeString(locale: string, sourceId: string, value: string, kind: Kind = "keys"): Promise<R<{ status: string }>> {
+export async function saveThemeString(locale: string, sourceId: string, value: string, kind: Kind = "keys", themeId?: string | null): Promise<R<{ status: string }>> {
   const who = await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
-    const res = await resFor(kindOf(kind));
+    const res = await resFor(kindOf(kind), themeId);
     const lineage = res.id;
     const { data, error } = await getServerSupabase()
       .from("translation_sources")
@@ -258,12 +270,12 @@ export async function saveThemeString(locale: string, sourceId: string, value: s
   }
 }
 
-export async function approveThemeStrings(locale: string, ids: string[], kind: Kind = "keys"): Promise<R<{ approved: number }>> {
+export async function approveThemeStrings(locale: string, ids: string[], kind: Kind = "keys", themeId?: string | null): Promise<R<{ approved: number }>> {
   const who = await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
-    const res = await resFor(kindOf(kind));
+    const res = await resFor(kindOf(kind), themeId);
     const lineage = res.id;
     const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 5000);
     const approved = await approveTranslations(supabaseRepo(), res, locale, list, who);
@@ -309,12 +321,12 @@ export type AutoEstimate = {
   aiEnabled: boolean;
 };
 
-export async function estimateThemeAuto(locale: string, pick: AutoPick, kind: Kind = "keys"): Promise<R<AutoEstimate>> {
+export async function estimateThemeAuto(locale: string, pick: AutoPick, kind: Kind = "keys", themeId?: string | null): Promise<R<AutoEstimate>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
-    const res = await resFor(kindOf(kind));
+    const res = await resFor(kindOf(kind), themeId);
     const repo = supabaseRepo();
     const chosen = chosenFor(await themeStrings(repo, res, locale), pickOf(pick));
     const texts = chosen.map((i) => i.source);
@@ -357,12 +369,12 @@ export type AutoRun = Awaited<ReturnType<typeof autoTranslateTheme>> & { remaini
  * again until nothing is left), memory first, within today's cap. Rejected
  * AI answers are reported and nothing is written for them.
  */
-export async function runThemeAuto(locale: string, pick: AutoPick, kind: Kind = "keys"): Promise<R<AutoRun>> {
+export async function runThemeAuto(locale: string, pick: AutoPick, kind: Kind = "keys", themeId?: string | null): Promise<R<AutoRun>> {
   const who = await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
-    const res = await resFor(kindOf(kind));
+    const res = await resFor(kindOf(kind), themeId);
     const lineage = res.id;
     const now = new Date();
     const cap = await capState(now);
@@ -423,11 +435,11 @@ export async function saveThemeCap(cap: number): Promise<R<{ daily_cap: number }
 
 // ---- the theme ------------------------------------------------------------------------
 
-export async function rescanCurrentTheme(): Promise<R<Awaited<ReturnType<typeof rescanTheme>>>> {
+export async function rescanCurrentTheme(themeId?: string | null): Promise<R<Awaited<ReturnType<typeof rescanTheme>>>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
-    const id = await getPublishedThemeId();
+    const id = await resolveThemeId(themeId);
     if (!id) return { ok: false, error: "no_theme" };
     const r = await rescanTheme(id);
     await writeAudit({
@@ -442,15 +454,16 @@ export async function rescanCurrentTheme(): Promise<R<Awaited<ReturnType<typeof 
   }
 }
 
-/** "This theme is a new version of …": move the live theme to another lineage
- *  (an existing one keeps its translations) and scan it there. */
-export async function setThemeLineage(lineage: string): Promise<R<Awaited<ReturnType<typeof rescanTheme>>>> {
+/** "This theme is a new version of …": move the chosen theme (default: the
+ *  live one) to another lineage (an existing one keeps its translations) and
+ *  scan it there. */
+export async function setThemeLineage(lineage: string, themeId?: string | null): Promise<R<Awaited<ReturnType<typeof rescanTheme>>>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!String(lineage ?? "").trim()) return { ok: false, error: "bad_lineage" };
   const clean = slugLineage(String(lineage));
   try {
-    const id = await getPublishedThemeId();
+    const id = await resolveThemeId(themeId);
     if (!id) return { ok: false, error: "no_theme" };
     const sb = getServerSupabase();
     const { data: row, error: readErr } = await sb.from("themes").select("lineage").eq("id", id).maybeSingle();
@@ -462,7 +475,7 @@ export async function setThemeLineage(lineage: string): Promise<R<Awaited<Return
     await writeAudit({
       action: "translations.theme_lineage",
       subject: clean,
-      summary: `Live theme set as a version of "${clean}"`,
+      summary: `Theme set as a version of "${clean}"`,
       before: { lineage: (row?.lineage as string | null) ?? null },
       after: { lineage: clean },
       meta: { theme_id: id },

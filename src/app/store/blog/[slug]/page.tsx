@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
-import { getPublishedPost } from "@/lib/blog";
+import { getPublishedPost, localizedPosts } from "@/lib/blog";
 import { readSeoSettings } from "@/lib/seo-settings";
 import { jsonForScript, safeBlogHtml } from "@/lib/safe-html";
 
@@ -15,8 +15,9 @@ async function locale(): Promise<"ar" | "en"> {
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const post = await getPublishedPost(slug);
-  if (!post) return { title: "Not found" };
+  const found = await getPublishedPost(slug);
+  if (!found) return { title: "Not found" };
+  const [post] = await localizedPosts([found], await locale());
   const seo = await readSeoSettings();
   const site = seo.siteName || "BeautyBar";
   const title = post.seoTitle || post.title;
@@ -46,7 +47,8 @@ function fmtDate(iso: string | null, ar: boolean): string {
 
 export default async function BlogArticlePage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const [post, lang] = await Promise.all([getPublishedPost(slug), locale()]);
+  const [found, lang] = await Promise.all([getPublishedPost(slug), locale()]);
+  const post = found ? (await localizedPosts([found], lang))[0] : null;
   if (!post) notFound();
   const ar = lang === "ar";
 
