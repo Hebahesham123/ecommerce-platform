@@ -13,6 +13,7 @@ import {
   mayViewOrder,
 } from "@/lib/store-session";
 import { clientIp, hit, LIMITS, reset } from "@/lib/rate-limit";
+import { generateOtp, hashOtp, looksLikeOtp, OTP_TTL_MS, sameOtpHash } from "@/lib/otp-code";
 import { normalizeChannel, type Channel } from "@/lib/channel";
 import { withDeliveryNote } from "@/lib/offers";
 import {
@@ -165,13 +166,16 @@ export async function isPhoneVerified(phone: string): Promise<boolean> {
   }
 }
 
+// The delivery-only workflow. The old /webhook/send-otp generated and stored
+// codes in the retired Supabase; it must not be the default any more.
 const OTP_WEBHOOK_URL =
-  process.env.OTP_WEBHOOK_URL || "https://n8n.srv1155688.hstgr.cloud/webhook/send-otp";
+  process.env.OTP_WEBHOOK_URL || "https://n8n.srv1155688.hstgr.cloud/webhook/send-otp-server";
 
 /**
- * Generate a code, store it, and deliver it via the n8n OTP webhook.
- * `sent` reflects whether the webhook accepted the request; if it fails we fall
- * back to returning the code (`devCode`) so testing still works.
+ * Generate a code on the server, store its hash in otp_codes, and ask n8n to
+ * deliver it. n8n only sends the message: it never sees the database.
+ * `sent` reflects whether n8n accepted the delivery. The code is never
+ * returned or logged, on success or failure.
  */
 export async function sendOtp(
   phone: string,
@@ -201,15 +205,32 @@ export async function sendOtp(
       (await hit("otp-send:global", LIMITS.otpSendGlobal.max, LIMITS.otpSendGlobal.windowSeconds));
     if (!allowed) return { ok: false, error: "too_many_requests" };
 
-    // n8n owns OTP generation + delivery + storage (in otp_codes). We only
-    // trigger it; verifyOtp then checks the code n8n stored. `channel` tells
-    // n8n which route to deliver on (WhatsApp or SMS) per the customer's pick.
+    // The webhook only delivers. Without its secret anyone could make our
+    // WhatsApp number message any phone, so no secret = no sending at all.
+    const secret = process.env.OTP_WEBHOOK_SECRET;
+    if (!secret) return { ok: false, error: "otp_not_configured" };
+
+    // The server makes the code and keeps only its hash; verifyOtp checks the
+    // same table, so the two can never look in different databases again.
+    const code = generateOtp();
+    const { error: storeError } = await supabase.from("otp_codes").upsert(
+      {
+        phone: ph,
+        code: hashOtp(ph, code),
+        expires_at: new Date(Date.now() + OTP_TTL_MS).toISOString(),
+        created_at: new Date().toISOString(),
+      },
+      { onConflict: "phone" },
+    );
+    if (storeError) return { ok: false, error: "otp_store_failed" };
+
     let sent = false;
     try {
       const r = await fetch(OTP_WEBHOOK_URL, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ phone: ph, mobile: ph, channel: ch }),
+        headers: { "content-type": "application/json", "x-otp-secret": secret },
+        body: JSON.stringify({ phone: ph, code, channel: ch }),
+        signal: AbortSignal.timeout(15_000),
       });
       sent = r.ok;
     } catch {
@@ -246,7 +267,9 @@ export async function verifyOtp(
 
     const { data } = await supabase.from("otp_codes").select("*").eq("phone", ph).maybeSingle();
     if (!data) return { ok: false, error: "no_code" };
-    if (String(data.code) !== code.trim()) return { ok: false, error: "wrong_code" };
+    // otp_codes holds a hash of phone + code, never the code (see otp-code.ts).
+    if (!looksLikeOtp(code) || !sameOtpHash(String(data.code), hashOtp(ph, code)))
+      return { ok: false, error: "wrong_code" };
     if (new Date(String(data.expires_at)).getTime() < Date.now())
       return { ok: false, error: "expired" };
     await supabase
