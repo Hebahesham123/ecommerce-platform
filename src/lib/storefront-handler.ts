@@ -36,6 +36,7 @@ import { analyticsScript } from "@/lib/analytics-script";
 import { readSeoSettings, type SeoSettings } from "@/lib/seo-settings";
 import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
+import { createTranslator } from "@/lib/storefront-translate";
 import { storefrontText } from "@/lib/storefront-text";
 import { latinArabicStrings } from "@/lib/catalog-locale";
 import { localeOf, type Locale } from "@/lib/content-translations";
@@ -48,7 +49,6 @@ import {
   createRateLimiter,
   fromOwnPage,
   machineTranslationAllowed,
-  translatable,
 } from "@/lib/translate-guard";
 
 const escHtml = (s: string) =>
@@ -72,37 +72,9 @@ function predictiveSearchHtml(results: ProductDrop[], mount: string, terms: stri
 
 // ---- On-the-fly Arabic translation (theme-agnostic) -------------------------
 const translateLimiter = createRateLimiter(TRANSLATE_LIMIT.max, TRANSLATE_LIMIT.windowMs);
-const TR_CACHE = new Map<string, string>();
-async function translateOne(text: string, tl: string): Promise<string> {
-  const key = `${tl}||${text}`;
-  const hit = TR_CACHE.get(key);
-  if (hit !== undefined) return hit;
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
-    const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
-    if (!r.ok) return text;
-    const data = (await r.json()) as unknown;
-    const seg = Array.isArray(data) ? (data[0] as unknown) : null;
-    const out = Array.isArray(seg) ? seg.map((s) => (Array.isArray(s) ? String(s[0] ?? "") : "")).join("") : "";
-    const result = out || text;
-    if (TR_CACHE.size < 8000) TR_CACHE.set(key, result);
-    return result;
-  } catch {
-    return text;
-  }
-}
-async function translateBatch(texts: string[], tl: string): Promise<string[]> {
-  const out: string[] = new Array(texts.length);
-  let idx = 0;
-  const worker = async () => {
-    while (idx < texts.length) {
-      const i = idx++;
-      out[i] = await translateOne(texts[i], tl);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(6, texts.length || 1) }, () => worker()));
-  return out;
-}
+// Google's free endpoint, through lib/storefront-translate: a failed string
+// comes back null (never its English), failures are logged once a minute.
+const translator = createTranslator({ fetch: (url, init) => fetch(url, init) });
 
 /** The sf_locale cookie as sent ("" when unset). */
 function localeCookie(req: Request): string {
@@ -195,7 +167,7 @@ function skip(n){var p=n.parentNode,t=p&&p.nodeName;return t==='SCRIPT'||t==='ST
 function priceNode(n){var s=n.nodeValue;if(!s||skip(n)||!/[0-9\\u0660-\\u0669]/.test(s))return;var t=PF(s);if(t!==s)n.nodeValue=t}
 function prices(root){if(!root)return;if(root.nodeType===3){priceNode(root);return}if(root.nodeType!==1)return;var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n;while(n=w.nextNode())priceNode(n)}
 var TR=${translate ? "true" : "false"};
-var CK='sf_tr_ar',cache={};if(TR){try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}}
+var CK='sf_tr_ar2',cache={};try{sessionStorage.removeItem('sf_tr_ar')}catch(e){}if(TR){try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}}
 var AR=/[\\u0600-\\u06FF]/,LAT=/[A-Za-z]/,PR=/([0-9][0-9,.]*\\s?\\u062c\\.\\u0645)/;
 function parts(s){return String(s||'').split(PR)}
 function wants(s){var p=parts(s),k=[];for(var i=0;i<p.length;i+=2){var x=p[i].trim();if(x&&LAT.test(x)&&!AR.test(x)&&!KEEP[x])k.push(x)}return k}
@@ -203,9 +175,9 @@ function target(get,set){return{g:get,s:set}}
 function collect(root){var a=[];if(!root)return a;if(root.nodeType===3){if(!skip(root)&&wants(root.nodeValue).length)a.push(target(function(){return root.nodeValue},function(v){root.nodeValue=v}));return a}if(root.nodeType!==1)return a;var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n;while(n=w.nextNode()){if(skip(n)||!wants(n.nodeValue).length)continue;(function(n){a.push(target(function(){return n.nodeValue},function(v){n.nodeValue=v}))})(n)}var els=root.querySelectorAll?root.querySelectorAll('input[type=submit][value],input[type=button][value],[placeholder]'):[];[].forEach.call(els,function(el){var at=el.hasAttribute('placeholder')?'placeholder':'value';if(wants(el.getAttribute(at)).length)a.push(target(function(){return el.getAttribute(at)},function(v){el.setAttribute(at,v)}))});return a}
 function apply(ts){ts.forEach(function(t){var p=parts(t.g()),ch=false;for(var i=0;i<p.length;i+=2){var k=p[i].trim(),v=k&&cache[k];if(v&&v!==k){p[i]=p[i].replace(k,v);ch=true}}if(ch)t.s(p.join(''))})}
 function save(){try{sessionStorage.setItem(CK,JSON.stringify(cache))}catch(e){}}
-var waiting=[],timer=0,busy=false,pauseUntil=0,fails=0;
+var waiting=[],timer=0,busy=false,pauseUntil=0,fails=0,rounds=0;
 function queue(ts){if(!TR||!ts.length)return;waiting=waiting.concat(ts);if(!timer)timer=setTimeout(flush,Math.max(300,pauseUntil-Date.now()))}
-function flush(){timer=0;if(busy){timer=setTimeout(flush,400);return}var ts=waiting;waiting=[];apply(ts);var need=[],seen={};ts.forEach(function(t){wants(t.g()).forEach(function(k){if(!cache[k]&&!seen[k]){seen[k]=1;need.push(k)}})});if(!need.length)return;busy=true;var i=0;(function nx(){if(i>=need.length){busy=false;fails=0;save();apply(ts);return}var c=need.slice(i,i+40);fetch(M+'/translate',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({q:c})}).then(function(r){if(!r.ok)throw r.status;return r.json()}).then(function(j){var t=(j&&j.t)||[];c.forEach(function(s,x){if(typeof t[x]==='string'&&t[x])cache[s]=t[x]});i+=40;nx()}).catch(function(st){busy=false;save();apply(ts);if(++fails>3)return;pauseUntil=Date.now()+(st===429?61000:15000);waiting=ts.concat(waiting);if(!timer)timer=setTimeout(flush,pauseUntil-Date.now())})})()}
+function flush(){timer=0;if(busy){timer=setTimeout(flush,400);return}var ts=waiting;waiting=[];apply(ts);var need=[],seen={};ts.forEach(function(t){wants(t.g()).forEach(function(k){if(!cache[k]&&!seen[k]){seen[k]=1;need.push(k)}})});if(!need.length)return;busy=true;var i=0,retry=false;(function nx(){if(i>=need.length){busy=false;fails=0;save();apply(ts);if(retry&&++rounds<=5){pauseUntil=Date.now()+60000;waiting=ts.concat(waiting);if(!timer)timer=setTimeout(flush,60000)}return}var c=need.slice(i,i+40);fetch(M+'/translate',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({q:c})}).then(function(r){if(!r.ok)throw r.status;return r.json()}).then(function(j){var t=(j&&j.t)||[];if(j&&j.failed>0)retry=true;c.forEach(function(s,x){if(typeof t[x]==='string'&&t[x])cache[s]=t[x]});i+=40;nx()}).catch(function(st){busy=false;save();apply(ts);if(++fails>3)return;pauseUntil=Date.now()+(st===429?61000:15000);waiting=ts.concat(waiting);if(!timer)timer=setTimeout(flush,pauseUntil-Date.now())})})()}
 function start(){prices(document.body);queue(collect(document.body));var mo=new MutationObserver(function(ms){var ns=[];ms.forEach(function(m){if(m.type==='characterData'){prices(m.target);ns=ns.concat(collect(m.target));return}[].forEach.call(m.addedNodes,function(x){prices(x);ns=ns.concat(collect(x))})});queue(ns)});mo.observe(document.body,{childList:true,subtree:true,characterData:true})}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();</script>`;
@@ -1692,11 +1664,12 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     try { payload = (await req.json()) as { q?: unknown }; } catch {}
     const q = Array.isArray(payload.q) ? payload.q.filter((s): s is string => typeof s === "string").slice(0, 60) : [];
     // Machine translation switched off in Settings → Languages: nothing is sent.
-    if ((await machineMode()) === "off") return json({ t: q });
-    const send = q.filter(translatable);
-    const done = await translateBatch(send, "ar");
-    const got = new Map(send.map((s, i) => [s, done[i]]));
-    return json({ t: q.map((s) => got.get(s) ?? s) });
+    // A string Google did not translate is null (the page keeps it, doesn't
+    // store it, and asks again in a minute); X-Translate-Failed counts them.
+    const result = await translator.respond(q, "ar", await machineMode());
+    const res = json(result);
+    res.headers.set("X-Translate-Failed", String(result.failed));
+    return res;
   }
   // Where the hesitation tracker reports. Fire-and-forget: it is analytics
   // riding on a shopper's page and must never delay or interrupt them.

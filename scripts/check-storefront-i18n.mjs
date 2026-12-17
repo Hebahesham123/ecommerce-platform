@@ -221,6 +221,78 @@ console.log("\n7. Find untranslatable text: no HTML fragments, nested comments s
   ok("skipRanges covers the whole outer comment", sk.some(([s, e]) => s === 0 && src.slice(s, e).endsWith("{% endcomment %}") && src.slice(s, e).includes("Still commented")));
 }
 
+// ---- 8. a named argument other than count ----------------------------------------------------
+console.log("\n8. `t` with a named argument (cv_qty): the stored translation is served\n");
+{
+  const KEY = "sections.product-main.only_left_in_stock_order";
+  const files = {
+    "layout/theme.liquid": LAYOUT,
+    "templates/product.liquid": `{% assign cv_qty = 1 %}<div id="pdp-stock-alert">{{ '${KEY}' | t: cv_qty: cv_qty }}</div>[{{ '${KEY}' | t: cv_qty: 3, count: 3 }}]`,
+    "locales/en.default.json": JSON.stringify({ sections: { "product-main": { only_left_in_stock_order: "Only {{ cv_qty }} left in stock — order soon!" } } }),
+  };
+  const route = { type: "index", path: "/" };
+  const tpl = (f) => ({ ...f, "templates/index.liquid": f["templates/product.liquid"] });
+  const stored = { [KEY]: "متبقي {{ cv_qty }} فقط في المخزون!" };
+  const ar = body(await render(tpl(files), route, "ar", { themeTranslations: stored }));
+  ok("ar + stored translation: «متبقي 1 فقط في المخزون!» (named argument filled)", ar.includes('<div id="pdp-stock-alert">متبقي 1 فقط في المخزون!</div>'), ar);
+  ok("…also with count beside it (a plain stored string wins over plural forms)", ar.includes("[متبقي 3 فقط في المخزون!]"), ar);
+  const en = body(await render(tpl(files), route, "en"));
+  ok("en: the theme's English with the number", en.includes("Only 1 left in stock — order soon!"), en);
+  const arNone = body(await render(tpl(files), route, "ar"));
+  ok("ar without a stored translation or ar.json: the default file (no raw key, no {{ cv_qty }} left)", arNone.includes("Only 1 left in stock — order soon!") && !arNone.includes("{{ cv_qty }}"), arNone);
+  const arMissing = body(await render(tpl(files), route, "ar", { themeTranslations: { [KEY]: "متبقي فقط" } }));
+  ok("a stored translation without the placeholder is still served as stored (the save-time check owns that)", arMissing.includes("متبقي فقط"), arMissing);
+}
+
+// ---- 9. the in-browser translator: failures are null, never English ----------------------------
+console.log("\n9. POST /shop/translate: a failed string is null, never its English\n");
+{
+  const TR = jiti(path.join(ROOT, "src/lib/storefront-translate.ts"));
+  const google = (map) => async (url) => {
+    const q = decodeURIComponent(url.match(/[?&]q=([^&]*)/)[1]);
+    google.calls.push(q);
+    const r = map(q);
+    if (r instanceof Error) throw r;
+    if (typeof r === "number") return { ok: false, status: r, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => r };
+  };
+  google.calls = [];
+  const ans = (t) => [[[t, "src", null, null, 3]], null, "en"];
+  let down = true, clock = 0;
+  const logs = [];
+  const t1 = TR.createTranslator({ fetch: google((q) => (down ? 429 : ans(`AR:${q}`))), log: (m) => logs.push(m), now: () => clock });
+  const q = ["Leather Crossbody Bag", "Silk Scarf", "Call 01001234567", "Leather Crossbody Bag"];
+  const r1 = await t1.respond(q, "ar", "fallback");
+  eq("Google 429: the two titles are null, personal data comes back as itself, duplicates sent once", [r1.t, r1.failed, google.calls.length], [[null, null, "Call 01001234567", null], 3, 2]);
+  ok("…the server log says why, once", logs.length === 1 && /HTTP 429/.test(logs[0]), logs.join(" | "));
+  clock += 10_000;
+  await t1.respond(["Wool Coat"], "ar", "fallback");
+  ok("…and at most once a minute", logs.length === 1);
+  eq("failures are not remembered", t1.cacheSize(), 0);
+  down = false;
+  clock += 60_000;
+  const r2 = await t1.respond(q, "ar", "fallback");
+  eq("once Google answers again: Arabic, nothing failed", [r2.t, r2.failed], [["AR:Leather Crossbody Bag", "AR:Silk Scarf", "Call 01001234567", "AR:Leather Crossbody Bag"], 0]);
+  const before = google.calls.length;
+  await t1.respond(["Silk Scarf"], "ar", "fallback");
+  ok("a translation is remembered (no second request)", google.calls.length === before);
+  const t2 = TR.createTranslator({ fetch: google(() => new Error("fetch failed")), log: () => {} });
+  eq("network error: null", (await t2.respond(["Gold Ring"], "ar", "on")).t, [null]);
+  const t3 = TR.createTranslator({ fetch: google(() => ({ unexpected: true })), log: () => {} });
+  eq("an answer with no translation: null", (await t3.respond(["Gold Ring"], "ar", "on")).t, [null]);
+  google.calls.length = 0;
+  const off = await TR.createTranslator({ fetch: google(() => ans("x")), log: () => {} }).respond(["Gold Ring"], "ar", "off");
+  ok("mode off: returned as it is, nothing sent", JSON.stringify(off) === JSON.stringify({ t: ["Gold Ring"], failed: 0 }) && google.calls.length === 0);
+
+  const h = read("src/lib/storefront-handler.ts");
+  const tr = h.slice(h.indexOf('if (path === "/translate")'), h.indexOf('if (path === "/nudge/event")'));
+  ok("the endpoint answers translator.respond(...) with an X-Translate-Failed header", /translator\.respond\(q, "ar", await machineMode\(\)\)/.test(tr) && /X-Translate-Failed/.test(tr));
+  ok("no other Google call left in the handler", (h.match(/translate\.googleapis\.com/g) || []).length === 0);
+  ok("browser: only a string is stored (null is skipped)", /if\(typeof t\[x\]==='string'&&t\[x\]\)cache\[s\]=t\[x\]/.test(h));
+  ok("browser: failed strings are asked again after 60 s, at most 5 rounds", /if\(j&&j\.failed>0\)retry=true/.test(h) && /if\(retry&&\+\+rounds<=5\)\{pauseUntil=Date\.now\(\)\+60000;waiting=ts\.concat\(waiting\);if\(!timer\)timer=setTimeout\(flush,60000\)\}/.test(h));
+  ok("browser: new session key sf_tr_ar2, the old one (with stored English) is dropped", /var CK='sf_tr_ar2'/.test(h) && /sessionStorage\.removeItem\('sf_tr_ar'\)/.test(h));
+}
+
 fs.rmSync(SD, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

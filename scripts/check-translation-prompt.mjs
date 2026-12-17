@@ -468,9 +468,9 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
 
   const handler = fs.readFileSync(path.join(ROOT, "src/lib/storefront-handler.ts"), "utf8");
   const tr = handler.slice(handler.indexOf('if (path === "/translate")'), handler.indexOf('if (path === "/nudge/event")'));
-  ok("translate: the handler checks the origin, then the limit, before translating", tr.indexOf("fromOwnPage(") >= 0 && tr.indexOf("fromOwnPage(") < tr.indexOf("translateLimiter.take(") && tr.indexOf("translateLimiter.take(") < tr.indexOf("translateBatch("));
+  ok("translate: the handler checks the origin, then the limit, before translating", tr.indexOf("fromOwnPage(") >= 0 && tr.indexOf("fromOwnPage(") < tr.indexOf("translateLimiter.take(") && tr.indexOf("translateLimiter.take(") < tr.indexOf("translator.respond("));
   ok("translate: 403 and 429", /403\)/.test(tr) && /429\)/.test(tr) && /Retry-After/.test(tr));
-  ok("translate: only translatable strings are sent, the rest come back as they were", /q\.filter\(translatable\)/.test(tr) && /got\.get\(s\) \?\? s/.test(tr));
+  ok("translate: only translatable strings are sent, the rest come back as they were", /q\.filter\(translatable\)/.test(fs.readFileSync(path.join(ROOT, "src/lib/storefront-translate.ts"), "utf8")) && /translator\.respond\(q, "ar", await machineMode\(\)\)/.test(tr));
   ok("translate: the script is injected per page with machineTranslationAllowed(path) (and Settings → Languages can switch it off)", /const machineOn = machineTranslationAllowed\(path\) && mode !== "off";/.test(handler) && /localizationScript\(mount, keepAsIs, machineOn, publishedLanguages\(languages\)\.map\(\(l\) => l\.code\), defaultLanguage\(languages\)\)/.test(handler));
   ok("translate: without translation the script keeps language, RTL and prices, and sends nothing", /var TR=\$\{translate \? "true" : "false"\}/.test(handler) && /function queue\(ts\)\{if\(!TR\|\|/.test(handler));
 
