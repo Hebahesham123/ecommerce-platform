@@ -7,13 +7,17 @@ import { fieldLabel, type CatalogKind, type FieldStatus, type ItemFilter, type I
 import {
   approveCatalogFields,
   estimateCatalogAuto,
+  estimateDescriptions,
   getCatalogAutoSetting,
   getCatalogItem,
   listCatalogItems,
   runCatalogAuto,
   saveCatalogAutoSetting,
   saveCatalogItem,
+  writeCatalogDescription,
   type CatalogEstimate,
+  type DescribeEstimate,
+  type DescribeOutcome,
   type CatalogItem,
   type CatalogPage,
   type CatalogScope,
@@ -164,6 +168,57 @@ function ItemList(props: Props & { onOpen: (id: string) => void }) {
   const label = CATALOG_LABEL[kind];
   const prog = page?.progress;
 
+  // Write descriptions: the next DESCRIBE_BATCH products with none, one per request.
+  const [describe, setDescribe] = useState<DescribeEstimate | null>(null);
+  const describeSkip = useRef<Set<string>>(new Set());
+  const askDescribe = async () => {
+    setBusy(true);
+    setError(null);
+    const r = await estimateDescriptions([...describeSkip.current]);
+    setBusy(false);
+    if (!r.ok) return setError(r.error);
+    setDescribe(r.data);
+  };
+  const runDescribe = async () => {
+    if (!describe) return;
+    const ids = describe.next;
+    setDescribe(null);
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    stop.current = false;
+    let written = 0;
+    let skipped = 0;
+    try {
+      for (let i = 0; i < ids.length && !stop.current; i++) {
+        setProgress(ar ? `كتابة الأوصاف: ${i + 1} من ${ids.length}…` : `Writing descriptions: ${i + 1} of ${ids.length}…`);
+        const r = await writeCatalogDescription(ids[i].id, locale);
+        if (!r.ok) {
+          setError(r.error);
+          break;
+        }
+        if (r.data.status === "ok") written++;
+        else {
+          skipped++;
+          describeSkip.current.add(ids[i].id);
+        }
+        if (r.data.status === "failed" && r.data.reason === "ai_off") {
+          setError("ai_off");
+          break;
+        }
+        if (r.data.capLeft < 2 && i < ids.length - 1) {
+          setError("cap_reached");
+          break;
+        }
+      }
+    } finally {
+      setProgress(ar ? `انتهى: كُتب ${written} وصف، وتُخطي ${skipped}.` : `Done: ${written} description(s) written, ${skipped} skipped.`);
+      setBusy(false);
+      onChanged();
+      await load();
+    }
+  };
+
   const askAll = async () => {
     setBusy(true);
     setError(null);
@@ -229,6 +284,16 @@ function ItemList(props: Props & { onOpen: (id: string) => void }) {
           <button className="btn-primary h-8 px-3 text-xs" disabled={busy || !prog?.sendable} onClick={askAll}>
             {ar ? "ترجمة آلية لكل غير المترجم" : "Auto-translate all untranslated"}
           </button>
+          {kind === "products" && (
+            <button
+              className="btn-outline h-8 px-3 text-xs"
+              disabled={busy}
+              onClick={askDescribe}
+              title={ar ? "كتابة وصف بالذكاء الاصطناعي بلغتين للمنتجات التي بلا وصف فقط" : "AI-written description in both languages, only for products with none"}
+            >
+              {ar ? "كتابة الأوصاف (الـ 10 التالية)" : "Write descriptions (next 10)"}
+            </button>
+          )}
           {busy && progress && (
             <button className="btn-outline h-8 px-3 text-xs text-red-700" onClick={() => (stop.current = true)}>
               {ar ? "إيقاف" : "Stop"}
@@ -246,6 +311,7 @@ function ItemList(props: Props & { onOpen: (id: string) => void }) {
             onCancel={() => setEstimate(null)}
           />
         )}
+        {describe && <DescribeBox ar={ar} e={describe} busy={busy} onRun={runDescribe} onCancel={() => setDescribe(null)} />}
         {rejected.length > 0 && <RejectedBox ar={ar} rows={rejected} reasonText={reasonText} />}
       </Card>
 
@@ -342,6 +408,46 @@ function EstimateBox({ ar, e, busy, onRun, onCancel }: { ar: boolean; e: Catalog
       </ul>
       <div className="mt-2 flex gap-2">
         <button className="btn-primary h-8 px-3 text-xs" disabled={busy || !e.fields} onClick={onRun}>
+          {ar ? "تشغيل" : "Run"}
+        </button>
+        <button className="btn-ghost h-8 px-3 text-xs" onClick={onCancel}>
+          {ar ? "إلغاء" : "Cancel"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DescribeBox({ ar, e, busy, onRun, onCancel }: { ar: boolean; e: DescribeEstimate; busy: boolean; onRun: () => void; onCancel: () => void }) {
+  const over = e.cost > e.capLeft;
+  return (
+    <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm">
+      <div className="font-semibold">{ar ? "قبل كتابة الأوصاف" : "Before writing descriptions"}</div>
+      <ul className="mt-1 list-disc ps-5 text-xs">
+        <li>
+          {ar
+            ? `${e.next.length} منتج في هذه الدفعة، من ${e.total} منتج بلا وصف`
+            : `${e.next.length} product(s) in this run, of ${e.total} with no description`}
+        </li>
+        {e.next.length > 0 && (
+          <li dir="auto" className="text-ink-muted">
+            {e.next.map((x) => x.label).join(" · ")}
+          </li>
+        )}
+        <li>
+          {ar
+            ? "وصف بلغة المنتج يُحفظ في المنتج نفسه، ووصف باللغة الأخرى يُحفظ ترجمةً آلية قابلة للاعتماد. يُوصف فقط ما هو مكتوب عن المنتج."
+            : "A description in the product's own language is saved on the product, and one in the other language as a machine translation you can approve. Only what is written about the product is described."}
+        </li>
+        <li className={over ? "text-amber-800" : ""}>
+          {ar ? `من الحد اليومي: ${e.cost} (المتبقي اليوم: ${e.capLeft})` : `From the daily cap: ${e.cost} (left today: ${e.capLeft})`}
+          {over && (ar ? " - يتوقف التشغيل عند الوصول إلى الحد." : " - the run stops at the cap.")}
+        </li>
+        <li>{ar ? "الأوصاف الموجودة لا تُستبدل أبداً." : "Existing descriptions are never replaced."}</li>
+        {!e.aiEnabled && <li className="text-amber-800">{ar ? "الذكاء الاصطناعي غير مفعّل." : "AI is off."}</li>}
+      </ul>
+      <div className="mt-2 flex gap-2">
+        <button className="btn-primary h-8 px-3 text-xs" disabled={busy || !e.next.length || !e.aiEnabled || e.capLeft < 2} onClick={onRun}>
           {ar ? "تشغيل" : "Run"}
         </button>
         <button className="btn-ghost h-8 px-3 text-xs" onClick={onCancel}>
@@ -481,6 +587,21 @@ function ItemEditor(props: Props & { id: string; onBack: () => void; onDirtyChan
     setDrafts(keep);
     onChanged();
   };
+  const describeOne = async () => {
+    if (!item || dirty) return;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    const r = await writeCatalogDescription(item.id, locale);
+    setBusy(false);
+    if (!r.ok) return setError(r.error);
+    const d: DescribeOutcome = r.data;
+    if (d.status !== "ok") return setError(d.reason === "ai_off" ? "ai_off" : `describe_${d.reason ?? "failed"}`);
+    const n = (d.translated?.fields.length ?? 0) + (d.alsoTranslated?.fields ?? 0);
+    setNote(ar ? `كُتب الوصف وحُفظ في المنتج، وحُفظت ${n} ترجمة آلية.` : `Description written and saved on the product; ${n} machine translation(s) saved.`);
+    await load();
+    onChanged();
+  };
   const approve = async (fields: string[]) => {
     if (!item) return;
     setBusy(true);
@@ -495,6 +616,7 @@ function ItemEditor(props: Props & { id: string; onBack: () => void; onDirtyChan
   const srcDir = dirOf(sourceLanguage);
   const autoable = item?.fields.filter((f) => f.auto && !(f.field in drafts)).length ?? 0;
   const machine = item?.fields.filter((f) => f.status === "machine").map((f) => f.field) ?? [];
+  const noDescription = kind === "products" && !!item && !item.fields.some((f) => f.field === "description");
 
   return (
     <div className="space-y-4">
@@ -512,6 +634,16 @@ function ItemEditor(props: Props & { id: string; onBack: () => void; onDirtyChan
             </div>
           </div>
           {dirty && <span className="text-xs text-amber-800">{ar ? "تعديلات غير محفوظة" : "Unsaved changes"}</span>}
+          {noDescription && (
+            <button
+              className="btn-outline h-8 px-3 text-xs"
+              disabled={busy || dirty}
+              onClick={describeOne}
+              title={ar ? "وصف بالذكاء الاصطناعي بلغة المنتج يُحفظ في المنتج، وباللغة الأخرى ترجمةً آلية" : "AI description: in the product's language on the product, in the other language as a machine translation"}
+            >
+              {ar ? "كتابة الوصف" : "Write description"}
+            </button>
+          )}
           <button className="btn-outline h-8 px-3 text-xs" disabled={busy || !autoable} onClick={askAuto} title={ar ? "يملأ الحقول الفارغة والقديمة غير المراجَعة فقط" : "Fills only empty and outdated fields that nobody reviewed or edited"}>
             {ar ? `ترجمة آلية (${autoable})` : `Auto-translate (${autoable})`}
           </button>

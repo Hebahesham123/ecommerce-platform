@@ -16,6 +16,7 @@
 //      into 0096, without losing anything, and the projection back
 //   8. the storefront prefers stored translations over /shop/translate
 //   9. wiring: requireAdmin, the cap, the tick, the old page, Arabic UI text
+//  10. AI-written descriptions in the hub, and the old auto-translate setting
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -473,6 +474,84 @@ console.log("\n9. Wiring\n");
   const oldAr = arabic(old);
   const gendered = [...panel, ...pageAr, ...oldAr].filter((t) => t.split(/[.،:؟!\n]|\s[-–—]\s/).some((part) => RULES.isArabicGenderedImperative(part.trim().split(/\s+/)[0] ?? "")));
   ok(`the hub's Arabic is gender-neutral (${panel.length + pageAr.length} strings)`, panel.length > 20 && !gendered.length, gendered.join(" | "));
+}
+
+// =============================================================================
+console.log("\n10. AI-written descriptions, and the old auto-translate setting\n");
+{
+  // --- the other language is saved as MACHINE translations -----------------------------
+  const repo = memRepo();
+  const e = entry("p1", { title: "Rose Bag", description: "Soft leather bag.", seo_title: "Rose", seo_description: "Buy" });
+  // A translation someone already has for the title.
+  await C.saveEntryTranslations(repo, P, e, "ar", { title: "حقيبة روز" }, "person", NOW);
+  const saved = await C.saveMachineTranslations(
+    repo, P, e, "ar",
+    { title: "حقيبة الورد", description: "حقيبة جلدية ناعمة.", seo_title: "روز", seo_description: "", nope: "x" },
+    "admin", NOW,
+  );
+  eq("fills only fields with no translation (the title someone has is kept)", saved.sort(), ["description", "seo_title"]);
+  const st = await stateOf(repo, P, e);
+  eq("…saved as machine translations, shown as translated", [st.description.status, st.seo_title.status, st.title.value], ["machine", "machine", "حقيبة روز"]);
+  eq("…the AI may still refresh them while nobody touched them", [C.aiMayRewrite?.(st.description) ?? (!st.description.edited && !st.description.reviewed)], [true]);
+  await C.approveEntryFields(repo, P, e, "ar", ["description"], "admin");
+  const st2 = await stateOf(repo, P, e);
+  eq("…they can be approved (reviewed)", st2.description.status, "reviewed");
+  // Hand-edited machine translation, then the original changes: kept.
+  const s = repo.sources.find((x) => x.field === "seo_title");
+  repo.trs.set(`${s.id}|ar`, { ...repo.trs.get(`${s.id}|ar`), value: "روز (يدوي)" });
+  const e2 = entry("p1", { title: "Rose Bag", description: "Soft leather bag, new.", seo_title: "Rose 2", seo_description: "Buy" });
+  const ai = fakeAi(arHtml);
+  const r = await C.autoTranslateEntries(repo, ai, P, [e2], "ar", { from: "en", capLeft: 100, who: "t", now: NOW });
+  const st3 = await stateOf(repo, P, e2);
+  eq("…later, the reviewed and the hand-edited ones are kept, not rewritten", [st3.description.value, st3.seo_title.value, r.kept.map((k) => k.field).sort()], [
+    "حقيبة جلدية ناعمة.", "روز (يدوي)", ["description", "seo_title"],
+  ]);
+  const long = await C.saveMachineTranslations(memRepo(), P, entry("p2", { title: "X" }), "ar", { title: "ع".repeat(C.fieldLimit("title") + 1) }, "a", NOW);
+  eq("an answer over the field's length limit is not saved", long, []);
+
+  ok("needsDescription: only a product with no description", C.needsDescription({ fields: { title: "A" } }) && !C.needsDescription({ fields: { title: "A", description: "B" } }));
+  eq("one written description costs 2 from the daily cap; batches of 10", [C.DESCRIBE_COST, C.DESCRIBE_BATCH], [2, 10]);
+
+  // --- the server function: the old tool's prompt and rules, unchanged ------------------
+  const srv = read("src/lib/catalog-i18n-server.ts");
+  const fn = srv.slice(srv.indexOf("export async function writeProductDescription"));
+  ok("uses the existing description prompt (generateProductCopy, both languages, no image fallback)", /generateProductCopy\(\{[^]*?lang: "both",[^]*?imageFallback: false,/.test(fn));
+  ok("that prompt carries \"describe only what is written\"", /Describe only what is written/.test(read("src/lib/ai-copy-rules.ts")) && /copyRulesFor\(input\.lang\)/.test(read("src/lib/ai-content.ts")));
+  ok("only for a product with no description in its row or any variant, checked again before writing", (fn.match(/described\(/g) ?? []).length >= 2 && /has_description/.test(fn) && /described_meanwhile/.test(fn));
+  ok("skips when a variant differs from the product (as the old tool)", /variants_differ/.test(fn) && /same\(p\.title, v\.product_name\)/.test(fn));
+  ok("the original's language is saved on the product itself, never over an existing one", /from\("products"\)\s*\.update\(\{\s*description: copy\[orig\]\.description/.test(fn) && /\.or\("description\.is\.null,description\.eq\."\)/.test(fn));
+  ok("…SEO title and description only where empty", /blank\(now\.p\.seo_title\) \? copy\[orig\]\.seoTitle/.test(fn) && /blank\(now\.p\.seo_description\) \? copy\[orig\]\.seoDescription/.test(fn));
+  ok("the other language goes through the hub as machine translations, then to the storefront column", /saveMachineTranslations\(\s*repo,\s*PRODUCT,\s*entry,\s*other,/.test(fn) && /projectEntry\("products", entry/.test(fn));
+  ok("needs AI to be on", /aiEnabled\(\)/.test(fn));
+
+  // --- the actions: admin, cap, audit --------------------------------------------------
+  const acts = read("src/app/(admin)/online-store/translate/catalog-actions.ts");
+  const one = acts.slice(acts.indexOf("export async function writeCatalogDescription"), acts.indexOf("export type DescribeEstimate"));
+  ok("writing a description: admin only, refused when the cap has no room, counted when the AI was asked, audited", /await requireAdmin\(\)/.test(one) && /cap\.left < DESCRIBE_COST\) return \{ ok: false, error: "cap_reached" \}/.test(one) && /spendCap\(/.test(one) && /r\.aiCalled \? DESCRIBE_COST : 0/.test(one) && /writeAudit\(/.test(one));
+  ok("…a third language (not the two the AI writes) is translated on from the new description, within the cap", /autoTranslateEntries\([^]*?only: \{ \[entry\.id\]: DESCRIBE_FIELDS \}/.test(one) && /cap\.left - spent/.test(one));
+  const est = acts.slice(acts.indexOf("export async function estimateDescriptions"));
+  ok("the bulk estimate: the next 10 with no description, their cost and the cap left", /await requireAdmin\(\)/.test(est) && /filter\(needsDescription\)/.test(est) && /slice\(0, DESCRIBE_BATCH\)/.test(est) && /capLeft: cap\.left/.test(est));
+
+  // --- the screens ---------------------------------------------------------------------
+  const panelSrc = read("src/app/(admin)/online-store/translate/catalog-panel.tsx");
+  ok("the product editor has «كتابة الوصف», only for a product with no description", /noDescription && \(/.test(panelSrc) && /"كتابة الوصف"/.test(panelSrc) && /kind === "products" && !!item && !item\.fields\.some\(\(f\) => f\.field === "description"\)/.test(panelSrc));
+  ok("the Products list has «كتابة الأوصاف (الـ 10 التالية)»", /"كتابة الأوصاف \(الـ 10 التالية\)"/.test(panelSrc) && /kind === "products" && \(/.test(panelSrc));
+  ok("…it shows the estimate first; the run starts only from the estimate", /onClick=\{askDescribe\}/.test(panelSrc) && /<DescribeBox[^>]*onRun=\{runDescribe\}/.test(panelSrc) && (panelSrc.match(/runDescribe/g) ?? []).length === 2);
+  ok("…it stops at the cap and when AI is off", /r\.data\.capLeft < 2/.test(panelSrc) && /setError\("cap_reached"\)/.test(panelSrc) && /reason === "ai_off"/.test(panelSrc));
+  const arabic = (s) => [...s.matchAll(/"([^"\n]*[؀-ۿ][^"\n]*)"|`([^`\n]*[؀-ۿ][^`\n]*)`/g)].map((m) => m[1] ?? m[2]);
+  const dbox = arabic(panelSrc.slice(panelSrc.indexOf("function DescribeBox"), panelSrc.indexOf("function RejectedBox")));
+  ok(`the description tool's Arabic is gender-neutral (${dbox.length} strings)`, dbox.length >= 5 && !dbox.some((t) => t.split(/[.،:؟!\n]|\s[-–—]\s/).some((part) => RULES.isArabicGenderedImperative(part.trim().split(/\s+/)[0] ?? ""))));
+
+  // --- the old setting (translation_sweep) ----------------------------------------------
+  const at = new Date("2026-12-20T09:00:00Z");
+  const carried = C.carryOverAuto(null, { enabled: true, daily_cap: 50 }, at);
+  eq("old ON, new never saved: the new one starts ON from now", carried, { enabled: true, since: at.toISOString(), carried_from: "translation_sweep" });
+  ok("…and reads as ON", C.cleanCatalogAuto(carried).enabled === true);
+  eq("old OFF or missing: nothing carried", [C.carryOverAuto(null, { enabled: false }, at), C.carryOverAuto(undefined, null, at), C.carryOverAuto(null, "junk", at)], [null, null, null]);
+  eq("the new one already saved (ON or OFF): never changed again", [C.carryOverAuto({ enabled: false, since: null }, { enabled: true }, at), C.carryOverAuto({ enabled: true, since: at.toISOString() }, { enabled: true }, at)], [null, null]);
+  const carry = srv.slice(srv.indexOf("async function carryOverOldSweep"), srv.indexOf("// ---- AI-written descriptions"));
+  ok("the carry-over runs where the setting is read (the tick and the screen), registers today's catalogue first, then writes once, audited", /export async function readCatalogAuto\(\) \{\n\s*await carryOverOldSweep\(\)/.test(srv) && carry.indexOf("baselineCatalog()") > 0 && carry.indexOf("baselineCatalog()") < carry.indexOf("writeSweepRow(CATALOG_AUTO_ROW") && /admin_audit/.test(carry));
+  ok("…a read error never carries anything (the new key is read without catch)", /const now = await readSweepRow\(CATALOG_AUTO_ROW\);/.test(carry) && /\.catch\(\(e\) => console\.error/.test(srv.slice(srv.indexOf("export async function readCatalogAuto"))));
 }
 
 fs.rmSync(SD, { recursive: true, force: true });

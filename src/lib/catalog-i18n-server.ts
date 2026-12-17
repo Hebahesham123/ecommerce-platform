@@ -5,6 +5,10 @@ import { productRowWriteIsSafe } from "@/lib/translation-backfill";
 import { readSweepRow, writeSweepRow } from "@/lib/translation-sweep-server";
 import { MigrationMissing, isMissingTable, readStoreLanguages, supabaseRepo, themeAi } from "@/lib/theme-i18n-server";
 import { safeBlogHtml } from "@/lib/safe-html";
+import { aiEnabled } from "@/lib/ai";
+import { generateProductCopy } from "@/lib/ai-content";
+import { isArabicText } from "@/lib/content-translations";
+import { CONFIG_ROW as OLD_SWEEP_ROW } from "@/lib/translation-sweep";
 import {
   BLOG_POST,
   CATALOG_AUTO_ROW,
@@ -14,8 +18,10 @@ import {
   autoTranslateEntries,
   blogFields,
   changedSince,
+  carryOverAuto,
   cleanCatalogAuto,
   collectionFields,
+  saveMachineTranslations,
   diffSources,
   fieldStates,
   importLegacy,
@@ -336,7 +342,30 @@ export const cleanRich = (text: string): string => (/<[a-z!/]/i.test(text) ? saf
 // ---- the setting and its sweep ------------------------------------------------------------
 
 export async function readCatalogAuto() {
+  await carryOverOldSweep().catch((e) => console.error("[catalog-i18n] carry-over:", (e as Error).message));
   return cleanCatalogAuto(await readSweepRow(CATALOG_AUTO_ROW).catch(() => null));
+}
+
+/**
+ * Once: the old product sweep's "auto-translate" ON becomes the new setting ON
+ * (carryOverAuto), with today's catalogue registered first so only what is
+ * added or edited from now on counts as new. Never when the new setting was
+ * ever saved (ON or OFF), never on a read error.
+ */
+async function carryOverOldSweep() {
+  const now = await readSweepRow(CATALOG_AUTO_ROW);
+  if (now !== null && now !== undefined) return;
+  const next = carryOverAuto(now, await readSweepRow(OLD_SWEEP_ROW), new Date());
+  if (!next) return;
+  await baselineCatalog();
+  await writeSweepRow(CATALOG_AUTO_ROW, { ...next, since: new Date().toISOString() });
+  const { error } = await getServerSupabase().from("admin_audit").insert({
+    actor: "system",
+    action: "translations.catalog_auto_setting",
+    summary: "Auto-translate new and edited products and collections: on (carried over from the old product auto-translate setting)",
+    after_data: next,
+  });
+  if (error) console.error("[catalog-i18n] audit row not written:", error.message);
 }
 
 /** Bring a type's sources in line with the live catalogue. Returns its sources after. */
@@ -451,4 +480,133 @@ export async function postTranslations(postIds: string[], locale: string): Promi
     // No 0096, or a hiccup: the posts show in their own language.
   }
   return out;
+}
+
+// ---- AI-written descriptions ---------------------------------------------------------
+
+const SYNC_COLS = "title,description,vendor,product_type,status,tags";
+const same = (a: unknown, b: unknown) => (a == null || b == null ? a == null && b == null : JSON.stringify(a) === JSON.stringify(b));
+const blank = (v: unknown) => !String(v ?? "").trim();
+
+async function storeName(): Promise<string> {
+  try {
+    const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
+    const all = (data?.data ?? {}) as Record<string, unknown>;
+    const general = (all.general ?? {}) as Record<string, unknown>;
+    return String(general.store_name ?? all.store_name ?? "");
+  } catch {
+    return "";
+  }
+}
+
+export type DescribeResult = {
+  id: string;
+  name: string;
+  status: "ok" | "skipped" | "failed";
+  reason?: string;
+  /** The AI was asked (counts against the daily cap). */
+  aiCalled: boolean;
+  /** The original's language (written to the product) and the translated fields saved. */
+  source?: "ar" | "en";
+  translated?: { locale: string; fields: string[] };
+};
+
+/**
+ * The old "Write descriptions" tool (Products → Translations), unchanged in
+ * what it writes: generateProductCopy in both languages, the same prompt and
+ * rules ("describe only what is written"). Only for a product with no
+ * description in its row or any variant, checked again just before writing.
+ *  - the original's language (Arabic when its name is, else English) goes on
+ *    the product: its description, and its SEO title / description where empty;
+ *  - the other language goes through the hub as MACHINE translations of the
+ *    fields that have none yet (title, description, SEO), then the column the
+ *    storefront reads is projected.
+ */
+export async function writeProductDescription(id: string, who: string, repo: I18nRepo = supabaseRepo()): Promise<DescribeResult> {
+  const sb = getServerSupabase();
+  const load = async () => {
+    const [{ data: p, error: pe }, { data: vs, error: ve }] = await Promise.all([
+      sb.from("products").select(`id,handle,${SYNC_COLS},seo_title,seo_description`).eq("id", id).maybeSingle(),
+      sb
+        .from("inventory_items")
+        .select("id,product_name,description,vendor,product_type,status,tags,category,price,compare_at_price,image_url,variant_title")
+        .eq("product_id", id),
+    ]);
+    if (pe) throw new Error(pe.message);
+    if (ve) throw new Error(ve.message);
+    return { p: p as Row | null, vs: (vs ?? []) as Row[] };
+  };
+  const { p, vs } = await load();
+  if (!p) return { id, name: "", status: "skipped", reason: "not_found", aiCalled: false };
+  const title = str(p.title).trim();
+  const base = { id, name: title || str(p.handle) };
+  const described = (row: Row | null, rows: Row[]) => !blank(row?.description) || rows.some((v) => !blank(v.description));
+  if (described(p, vs)) return { ...base, status: "skipped", reason: "has_description", aiCalled: false };
+  // Setting the description copies the product row onto its variants (0073):
+  // only where they already agree on everything else.
+  const agree = vs.every(
+    (v) => same(p.title, v.product_name) && same(p.vendor, v.vendor) && same(p.product_type, v.product_type) && same(p.status, v.status) && same(p.tags, v.tags),
+  );
+  if (!agree) return { ...base, status: "skipped", reason: "variants_differ", aiCalled: false };
+  if (!(await aiEnabled())) return { ...base, status: "failed", reason: "ai_off", aiCalled: false };
+
+  const orig: "ar" | "en" = isArabicText(title) ? "ar" : "en";
+  const other: "ar" | "en" = orig === "ar" ? "en" : "ar";
+  const first = vs[0] ?? {};
+  const prices = vs.map((v) => Number(v.price)).filter((n) => Number.isFinite(n) && n > 0);
+  const compare = vs.map((v) => Number(v.compare_at_price)).filter((n) => Number.isFinite(n) && n > 0);
+  const variantNames = [...new Set(vs.map((v) => str(v.variant_title).trim()).filter((t) => t && t !== "Default Title"))];
+  const images = [...new Set(vs.map((v) => str(v.image_url)).filter((u) => /^https:\/\//.test(u)))].slice(0, 2);
+  const copy = await generateProductCopy({
+    name: title,
+    vendor: (p.vendor as string | null) ?? null,
+    productType: (p.product_type as string | null) ?? null,
+    category: (first.category as string | null) ?? null,
+    tags: Array.isArray(p.tags) ? (p.tags as unknown[]).map(String) : [],
+    price: prices.length ? Math.min(...prices) : null,
+    compareAt: compare.length ? Math.max(...compare) : null,
+    options: variantNames.length ? [`Variants: ${variantNames.slice(0, 20).join(", ")}`] : [],
+    images,
+    lang: "both",
+    storeName: await storeName(),
+    timeoutMs: 45_000,
+    imageFallback: false,
+  });
+  if (!copy || !copy[orig].description) return { ...base, status: "failed", reason: "no_answer", aiCalled: true };
+
+  // Again, just before writing: a description typed meanwhile wins.
+  const now = await load();
+  if (!now.p || described(now.p, now.vs)) return { ...base, status: "skipped", reason: "described_meanwhile", aiCalled: true };
+  const { data: done, error } = await sb
+    .from("products")
+    .update({
+      description: copy[orig].description,
+      seo_title: blank(now.p.seo_title) ? copy[orig].seoTitle : now.p.seo_title,
+      seo_description: blank(now.p.seo_description) ? copy[orig].seoDescription : now.p.seo_description,
+    })
+    .eq("id", id)
+    .or("description.is.null,description.eq.")
+    .select("id");
+  if (error) return { ...base, status: "failed", reason: error.message, aiCalled: true };
+  if (!done?.length) return { ...base, status: "skipped", reason: "described_meanwhile", aiCalled: true };
+  invalidateCatalog();
+
+  // The other language: machine translations in the hub, then the column.
+  const entry = await loadEntry("products", id);
+  let translated: DescribeResult["translated"];
+  if (entry) {
+    const mine = copy[other];
+    const fields = await saveMachineTranslations(
+      repo,
+      PRODUCT,
+      entry,
+      other,
+      { title: mine.title, description: mine.description, seo_title: mine.seoTitle, seo_description: mine.seoDescription },
+      who,
+      new Date(),
+    );
+    translated = { locale: other, fields };
+    await projectEntry("products", entry, repo).catch((e) => console.error("[catalog-i18n] projection:", (e as Error).message));
+  }
+  return { ...base, status: "ok", aiCalled: true, source: orig, translated };
 }

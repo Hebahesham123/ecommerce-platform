@@ -731,3 +731,61 @@ export function cleanCatalogAuto(raw: unknown): CatalogAutoConfig {
   const since = typeof o.since === "string" && Number.isFinite(Date.parse(o.since)) ? o.since : null;
   return { enabled: o.enabled === true && Boolean(since), since };
 }
+
+// =============================================================================
+// AI-written descriptions (the old "Write descriptions" tool, in the hub)
+// =============================================================================
+
+/** What one written description costs against the daily cap: one text per language. */
+export const DESCRIBE_COST = 2;
+/** Products per bulk "write descriptions" run. */
+export const DESCRIBE_BATCH = 10;
+
+/** A product the tool may write for: no description of its own (the tool never replaces one). */
+export const needsDescription = (e: Pick<CatalogEntry, "fields">): boolean => !e.fields.description;
+
+/**
+ * The AI's text in the other language, saved as MACHINE translations: shown as
+ * translated, approvable, and protected by the reviewed / hand-edited rule like
+ * any other machine translation. Only fields with no translation yet are
+ * filled (as the old tool did: an existing translation is never replaced).
+ */
+export async function saveMachineTranslations(
+  repo: I18nRepo,
+  type: string,
+  entry: CatalogEntry,
+  locale: string,
+  values: Record<string, string>,
+  who: string,
+  now: Date,
+): Promise<string[]> {
+  await syncEntry(repo, type, entry, now);
+  const { sourceByField, trByField } = await entryRows(repo, type, entry.id, locale);
+  const rows: TranslationRow[] = [];
+  for (const [field, raw] of Object.entries(values)) {
+    const v = String(raw ?? "").trim();
+    const s = sourceByField.get(field);
+    if (!v || !s || trByField.has(field) || v.length > fieldLimit(field)) continue;
+    rows.push({ source_id: s.id, locale, value: v, source_hash: s.source_hash, ai_hash: sourceHashOf(v), status: "machine", updated_by: who });
+  }
+  if (rows.length) await repo.saveTranslations(rows);
+  return rows.map((r) => [...sourceByField].find(([, s]) => s.id === r.source_id)![0]);
+}
+
+// =============================================================================
+// The old product sweep's setting
+// =============================================================================
+
+/**
+ * The old "auto-translate products" setting (store_settings key
+ * "translation_sweep", lib/translation-sweep) carried over once: if the new
+ * setting has never been saved and the old one is ON, the new one starts ON
+ * from now (only products and collections added or edited from then on).
+ * Anything else, null: nothing to carry, or the merchant already decided.
+ */
+export function carryOverAuto(newRaw: unknown, oldRaw: unknown, now: Date): (CatalogAutoConfig & { carried_from: string }) | null {
+  if (newRaw !== null && newRaw !== undefined) return null;
+  const old = (oldRaw && typeof oldRaw === "object" ? oldRaw : {}) as Record<string, unknown>;
+  if (old.enabled !== true) return null;
+  return { enabled: true, since: now.toISOString(), carried_from: "translation_sweep" };
+}

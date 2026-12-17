@@ -9,6 +9,8 @@ import { writeSweepRow } from "@/lib/translation-sweep-server";
 import { estimateCost, translateTexts, validLanguageCode } from "@/lib/theme-i18n";
 import {
   CATALOG_AUTO_ROW,
+  DESCRIBE_BATCH,
+  DESCRIBE_COST,
   RES_TYPE,
   approveEntryFields,
   autoTranslateEntries,
@@ -17,6 +19,7 @@ import {
   isCatalogKind,
   kindProgress,
   mayAutoTranslate,
+  needsDescription,
   richSource,
   saveEntryTranslations,
   syncEntry,
@@ -32,13 +35,17 @@ import {
   catalogSourceLanguage,
   cleanRich,
   importLegacyFor,
+  loadEntries,
   loadEntry,
   projectEntry,
   readCatalogAuto,
   spendCap,
   summaries,
   typeStates,
+  writeProductDescription,
+  type DescribeResult,
 } from "@/lib/catalog-i18n-server";
+import { aiEnabled } from "@/lib/ai";
 
 /**
  * Translate & Adapt: products, collections and blog posts (lib/catalog-i18n).
@@ -381,6 +388,100 @@ export async function saveCatalogAutoSetting(enabled: boolean): Promise<R<{ enab
       after: next,
     });
     return { ok: true, data: next };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+// ---- AI-written descriptions (the old Products → Translations tool) -----------------------
+
+/** Description fields the hub may translate on from the written ones, into a third language. */
+const DESCRIBE_FIELDS = ["description", "seo_title", "seo_description"];
+
+export type DescribeOutcome = DescribeResult & {
+  /** The hub's language, when it is neither of the two the AI wrote: translated on from the new description. */
+  alsoTranslated?: { locale: string; fields: number };
+  capLeft: number;
+};
+
+/**
+ * One product: writeProductDescription (the old tool's prompt and rules), then,
+ * when the screen's language is a third one, the new description translated
+ * into it with the hub's translator. Within the shared daily cap.
+ */
+export async function writeCatalogDescription(id: string, locale: string): Promise<R<DescribeOutcome>> {
+  const who = await requireAdmin();
+  const bad = guard("products", locale);
+  if (bad) return { ok: false, error: bad };
+  if (!/^[0-9a-f-]{36}$/i.test(String(id))) return { ok: false, error: "bad_id" };
+  try {
+    const now = new Date();
+    const cap = await capState(now);
+    if (cap.left < DESCRIBE_COST) return { ok: false, error: "cap_reached" };
+    const repo = supabaseRepo();
+    const r = await writeProductDescription(String(id), who, repo);
+    let spent = r.aiCalled ? DESCRIBE_COST : 0;
+    let alsoTranslated: DescribeOutcome["alsoTranslated"];
+    if (r.status === "ok" && r.source !== locale && r.translated?.locale !== locale) {
+      const entry = await loadEntry("products", String(id));
+      const ai = await themeAi();
+      if (entry && ai && cap.left - spent > 0) {
+        const t = await autoTranslateEntries(repo, ai, RES_TYPE.products, [entry], locale, {
+          from: await catalogSourceLanguage(),
+          capLeft: Math.min(DESCRIBE_FIELDS.length, cap.left - spent),
+          who,
+          now,
+          only: { [entry.id]: DESCRIBE_FIELDS },
+        });
+        spent += t.aiStrings;
+        alsoTranslated = { locale, fields: t.translated };
+        if (t.touched.length) await projectEntry("products", entry, repo);
+      }
+    }
+    await spendCap(cap.day, cap.usedToday, spent);
+    if (r.status === "ok")
+      await writeAudit({
+        action: "translations.catalog_describe",
+        subject: String(id),
+        summary: `Description written by AI for "${r.name}" (${r.source}); ${r.translated?.fields.length ?? 0} field(s) saved as machine translations in ${r.translated?.locale ?? "-"}`,
+        meta: { id, source: r.source, translated: r.translated, alsoTranslated },
+      });
+    return { ok: true, data: { ...r, alsoTranslated, capLeft: Math.max(0, cap.left - spent) } };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+export type DescribeEstimate = {
+  /** The next products the bulk run would write for (at most DESCRIBE_BATCH). */
+  next: { id: string; label: string }[];
+  /** Every product with no description. */
+  total: number;
+  /** Daily-cap strings the next run uses (DESCRIBE_COST each). */
+  cost: number;
+  capLeft: number;
+  aiEnabled: boolean;
+};
+
+/** Before the bulk run: which products come next, what it uses, the cap left today. */
+export async function estimateDescriptions(exclude: string[] = []): Promise<R<DescribeEstimate>> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const skip = new Set(exclude.map(String));
+    const all = (await loadEntries("products")).filter(needsDescription);
+    const next = all.filter((e) => !skip.has(e.id)).slice(0, DESCRIBE_BATCH);
+    const cap = await capState();
+    return {
+      ok: true,
+      data: {
+        next: next.map((e) => ({ id: e.id, label: e.label })),
+        total: all.length,
+        cost: next.length * DESCRIBE_COST,
+        capLeft: cap.left,
+        aiEnabled: await aiEnabled(),
+      },
+    };
   } catch (e) {
     return { ok: false, error: errorOf(e) };
   }
