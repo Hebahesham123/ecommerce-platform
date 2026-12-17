@@ -6,8 +6,9 @@ import { useI18n } from "@/lib/i18n";
 import { SettingsShell } from "@/components/settings-shell";
 import { RichTextEditor } from "@/components/rich-text-editor";
 import { Badge, Card } from "@/components/ui";
-import { POLICIES, POLICY_KEYS, isEmptyPolicy, type Policies, type PolicyKey } from "@/lib/shop-policies";
+import { EMPTY_POLICY_DETAILS, POLICIES, POLICY_KEYS, countPlaceholders, isEmptyPolicy, type Policies, type PolicyDetails, type PolicyKey } from "@/lib/shop-policies";
 import { getPoliciesView, policyTemplateAction, savePoliciesAction } from "./actions";
+import { PolicyDetailsForm } from "./policy-details-form";
 
 const LANG_NAME: Record<string, [string, string]> = { ar: ["العربية", "Arabic"], en: ["الإنجليزية", "English"] };
 
@@ -22,6 +23,7 @@ export default function PoliciesPage() {
   const [saved, setSaved] = useState<Policies | null>(null);
   const [draft, setDraft] = useState<Policies | null>(null);
   const [language, setLanguage] = useState("en");
+  const [details, setDetails] = useState<PolicyDetails>(EMPTY_POLICY_DETAILS);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,6 +34,7 @@ export default function PoliciesPage() {
     setSaved(r.data.policies);
     setDraft(r.data.policies);
     setLanguage(r.data.language);
+    setDetails(r.data.details);
   }, []);
   useEffect(() => {
     load();
@@ -48,7 +51,16 @@ export default function PoliciesPage() {
     const r = await policyTemplateAction(k);
     if (!r.ok) return setError(r.error);
     set(k, r.data);
-    setNotice(ar ? "تمت تعبئة القالب. يلزم مراجعته واستكمال ما بين [الأقواس] ثم الحفظ." : "Template added. Review it, fill in the [brackets], then save.");
+    const left = countPlaceholders(r.data);
+    setNotice(
+      left
+        ? ar
+          ? `تمت تعبئة القالب من إعدادات المتجر. بقي ${left} من [الحقول المميّزة] يلزم استكمالها (أو إضافتها في «تفاصيل السياسات») ثم الحفظ.`
+          : `Template filled from the store's settings. ${left} highlighted [placeholder${left === 1 ? "" : "s"}] left to fill in (or add them under Policy details), then save.`
+        : ar
+          ? "تمت تعبئة القالب من إعدادات المتجر. يلزم مراجعته ثم الحفظ."
+          : "Template filled from the store's settings. Review it, then save.",
+    );
   };
 
   const save = async () => {
@@ -89,12 +101,14 @@ export default function PoliciesPage() {
         </div>
         {error && <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
         {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
+        {draft && <PolicyDetailsForm ar={ar} initial={details} onSaved={setDetails} />}
         {!draft ? (
           !error && <div className="text-sm text-ink-muted">{ar ? "جارٍ التحميل…" : "Loading…"}</div>
         ) : (
           POLICIES.map((d) => {
             const empty = isEmptyPolicy(draft[d.key]);
             const live = saved && !isEmptyPolicy(saved[d.key]);
+            const left = countPlaceholders(draft[d.key]);
             return (
               <Card key={d.key} className="p-4">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -103,6 +117,11 @@ export default function PoliciesPage() {
                     <Badge className={live ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-ink-muted"}>
                       {live ? (ar ? "منشورة" : "Published") : ar ? "فارغة" : "Empty"}
                     </Badge>
+                    {left > 0 && (
+                      <Badge className="bg-amber-100 text-amber-900" data-testid={`placeholders-${d.key}`}>
+                        {ar ? `${left} للاستكمال` : `${left} to fill in`}
+                      </Badge>
+                    )}
                   </div>
                   <div className="flex gap-2">
                     {live && (
