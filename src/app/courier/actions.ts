@@ -10,6 +10,7 @@ import {
   verifyPin,
 } from "@/lib/courier-session";
 import { logCourierAction } from "@/lib/courier-log";
+import { courierReportMessage } from "@/lib/order-timeline";
 import { COLLECTED_STATUSES, type Courier, type Shipment, type ShipmentItem, type ShipmentPayment, type ReportStatus, type ShipmentStatus } from "@/lib/courier";
 
 export type ActionResult<T = void> = { ok: true; data: T } | { ok: false; error: string };
@@ -272,6 +273,47 @@ export async function submitMyReport(
     const rel = ship.couriers as unknown;
     const relRow = (Array.isArray(rel) ? rel[0] : rel) as Row | null;
     const courierName = relRow ? s(relRow.name) : "";
+    // The order's own history. The courier log records what the courier did;
+    // this records what happened to the order, which is what anyone opening
+    // the order a month later is actually asking. A re-report adds a line
+    // rather than replacing one — "failed at six, delivered at eight" is two
+    // facts and the order they came in matters.
+    //
+    // Best-effort, like the courier's split payments above: the report itself
+    // is kept on the shipment and must not fail because the timeline did.
+    try {
+      const { data: ord } = await supabase
+        .from("store_orders")
+        .select("id")
+        .eq("order_number", s(ship.order_number))
+        .maybeSingle();
+      if (ord?.id) {
+        await supabase.from("order_events").insert({
+          order_id: s(ord.id),
+          actor: "staff",
+          type: "courier_report",
+          message: courierReportMessage({
+            courier: courierName,
+            status: input.status,
+            cash,
+            method,
+            note: input.note,
+          }),
+          meta: {
+            shipment_id: shipmentId,
+            status: input.status,
+            cash,
+            method,
+            note: input.note?.trim() || null,
+            courier: courierName || null,
+            images: images.length,
+          },
+        });
+      }
+    } catch {
+      /* the timeline is a log; the report is already on the shipment */
+    }
+
     await logCourierAction({
       actor: courierName || "courier",
       action: "courier_report",
