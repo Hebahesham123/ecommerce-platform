@@ -322,6 +322,12 @@ const dict = {
   group_online_store: { ar: "المتجر الإلكتروني", en: "Online Store" },
   nav_online_store: { ar: "المتجر الإلكتروني", en: "Online Store" },
   nav_pages: { ar: "الصفحات", en: "Pages" },
+  nav_store_pages: { ar: "الصفحات والسياسات", en: "Pages & policies" },
+  store_pages_title: { ar: "الصفحات والسياسات", en: "Pages & policies" },
+  store_pages_subtitle: {
+    ar: "صفحة من نحن وسياسات المتجر. القوالب تربط بها عبر العنوان، فالعنوان هو المهم.",
+    en: "About, Contact and your policies. Themes link to these by address, so the address is what matters.",
+  },
   nav_blog: { ar: "المدونة", en: "Blog" },
   nav_themes: { ar: "القوالب", en: "Themes" },
   nav_translate_adapt: { ar: "الترجمة والتكييف", en: "Translate & Adapt" },
