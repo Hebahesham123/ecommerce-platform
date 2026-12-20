@@ -52,12 +52,20 @@ const sameSite = (h: string): string =>
 export function fromOwnPage(headers: HeaderBag, requestUrl: string, siteUrl?: string | null): boolean {
   const raw = hostOf(headers.get("origin")) ?? hostOf(headers.get("referer"));
   if (!raw) return false;
-  const from = sameSite(raw);
+  return isOwnHost(raw, headers, requestUrl, siteUrl);
+}
+
+/** Is this host one of the names the store is reached by (the forwarded host
+ *  the proxy reports, the Host header, the request URL, the configured store
+ *  address)? Behind the proxy the request URL alone is the internal address,
+ *  so a page's own absolute URL would not match it. */
+export function isOwnHost(host: string, headers: HeaderBag, requestUrl: string, siteUrl?: string | null): boolean {
+  if (!host) return false;
   const own = new Set<string>();
   for (const h of [headers.get("x-forwarded-host"), headers.get("host"), hostOf(requestUrl), hostOf(siteUrl ?? null)]) {
     for (const part of String(h ?? "").split(",")) if (part.trim()) own.add(sameSite(part));
   }
-  return own.has(from);
+  return own.has(sameSite(host));
 }
 
 /** The caller's address, as the proxy in front reports it. */
