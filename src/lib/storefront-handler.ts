@@ -64,6 +64,7 @@ import {
   callerIp,
   createRateLimiter,
   fromOwnPage,
+  isOwnHost,
   machineTranslationAllowed,
 } from "@/lib/translate-guard";
 
@@ -1890,11 +1891,13 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     const wanted = String(fd?.get("return_to") ?? req.headers.get("referer") ?? `${mount}/`);
     // Only back to a page of this site (security 2.3): an absolute or "//host" address would
     // make this an open redirect to any website. Compared by host, because behind the proxy
-    // the request itself may say http while the page said https.
+    // the request itself may say http while the page said https, and against every name the
+    // store is reached by: a theme menu sends no return_to, so the page comes as the
+    // browser's Referer (the public address), while the request URL is the proxy's internal one.
     let back = `${mount}/`;
     try {
       const u = new URL(wanted, req.url);
-      if (u.host === new URL(req.url).host) {
+      if (u.host === new URL(req.url).host || isOwnHost(u.host, req.headers, req.url, process.env.NEXT_PUBLIC_SITE_URL)) {
         let pathname = u.pathname;
         try {
           pathname = decodeURIComponent(pathname);

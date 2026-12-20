@@ -447,6 +447,14 @@ console.log("\n11. The theme's language menu (shop.published_locales), its fallb
   ok("menu → English: /shop/products/rose-bag?utm=x, cookie set", m2.status === 303 && m2.location === "/shop/products/rose-bag?utm=x" && /sf_locale=en/.test(m2.cookie), JSON.stringify(m2));
   const m3 = await viaMenu(`/shop/ar/collections/${AR_BAGS}?sort_by=price`, "en");
   ok("…a collection too", m3.location === "/shop/collections/bags?sort_by=price", JSON.stringify(m3));
+  // Behind the proxy: the app sees its internal address, the browser's Referer has the public one.
+  const proxied = async (referer, extra = {}) => {
+    const res = await H.handleStorefrontPost(new Request("http://127.0.0.1:3000/shop/localization", { method: "POST", body: new URLSearchParams({ form_type: "localization", locale_code: "ar" }), headers: { "content-type": "application/x-www-form-urlencoded", host: "127.0.0.1:3000", referer, ...extra } }), CONFIG);
+    return decodeURI(res.headers.get("location") ?? "");
+  };
+  eq("behind the proxy (x-forwarded-host): the menu still lands on the same page in Arabic, query kept", await proxied("https://store.example/shop/products/rose-bag?utm=x", { "x-forwarded-host": "store.example" }), `/shop/ar/products/${AR_BAG}?utm=x`);
+  eq("…without x-forwarded-host, the configured store address is recognised (www. too)", await proxied("https://www.store.example/shop/products/rose-bag?utm=x"), `/shop/ar/products/${AR_BAG}?utm=x`);
+  eq("…a Referer from another site still goes to the shop home (as before), never there", await proxied("https://evil.example/shop/products/rose-bag", { "x-forwarded-host": "store.example" }), "/shop/");
 
   // A small DOM (tag, .class, [attr], [attr="v"]) to run the page script's selector check on real markup shapes.
   const parseSel = (s) => s.split(",").map((x) => x.trim()).map((x) => {
