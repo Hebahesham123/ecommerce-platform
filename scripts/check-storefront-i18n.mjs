@@ -293,6 +293,26 @@ console.log("\n9. POST /shop/translate: a failed string is null, never its Engli
   ok("browser: new session key sf_tr_ar2, the old one (with stored English) is dropped", /var CK='sf_tr_ar2'/.test(h) && /sessionStorage\.removeItem\('sf_tr_ar'\)/.test(h));
 }
 
+console.log("\n10. The theme's language menu in every language: names, label, never machine-translated\n");
+{
+  const files = {
+    "layout/theme.liquid": LAYOUT,
+    "templates/index.liquid":
+      "{%- form 'localization' -%}<button type=button class=lbl>{{ request.locale.iso_code | upcase | truncate: 2, '' }}</button>" +
+      "<ul>{%- for locale in shop.published_locales -%}<li><button type=submit name=locale_code value=\"{{ locale.iso_code }}\"{% if locale.iso_code == request.locale.iso_code %} aria-current=true{% endif %}>{{ locale.endonym_name }}</button></li>{%- endfor -%}</ul>{%- endform -%}" +
+      "[N:{{ shop.published_locales.size }}|{% for l in shop.published_locales %}{% if l.primary %}{{ l.iso_code }}{% endif %}{% endfor %}]",
+  };
+  const en = await render(files, { type: "index" }, "en");
+  const ar = await render(files, { type: "index" }, "ar");
+  const items = (html) => [...html.matchAll(/name=locale_code value="([^"]*)"( aria-current=true)?>([^<]*)</g)].map((m) => `${m[1]}${m[2] ? "*" : ""}=${m[3]}`);
+  eq("English page: each language under its own name, the shown one marked", items(en), ["en*=English", "ar=العربية"]);
+  eq("Arabic page: the same names (a language is always listed in itself), Arabic marked", items(ar), ["en=English", "ar*=العربية"]);
+  eq("the label: EN / AR", [(en.match(/class=lbl>([^<]*)</) || [])[1], (ar.match(/class=lbl>([^<]*)</) || [])[1]], ["EN", "AR"]);
+  eq("shop.published_locales.size and the primary one", [(en.match(/\[N:([^\]]*)\]/) || [])[1], (ar.match(/\[N:([^\]]*)\]/) || [])[1]], ["2|en", "2|en"]);
+  const h = read("src/lib/storefront-handler.ts").replace(/\r\n/g, "\n");
+  ok("the in-browser translator skips text inside the theme's language selector (its EN / AR label and names stay as written)", /function skip\(n\)\{var p=n\.parentNode,t=p&&p\.nodeName;return t==='SCRIPT'\|\|t==='STYLE'\|\|t==='NOSCRIPT'\|\|t==='TEXTAREA'\|\|!!\(p&&p\.closest&&p\.closest\(SEL\)\)\}/.test(h));
+}
+
 fs.rmSync(SD, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

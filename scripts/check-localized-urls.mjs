@@ -16,6 +16,8 @@
 //   8. sitemap alternates
 //   9. an untranslated page under the prefix: default-language text, not a 404
 //  10. the migration, robots.txt, the blog
+//  11. the theme's language menu (shop.published_locales, request.locale),
+//      the toggle's fallback behind an empty selector, links built in the browser
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -387,6 +389,105 @@ console.log("\n10. The migration, robots.txt, the blog\n");
   const views = read("src/app/store/blog/blog-views.tsx");
   ok("the Arabic blog: the original slug under /store/ar/blog 301s to the Arabic one; an unpublished or default code is a 404", /permanentRedirect\(/.test(views) && /notFound\(\)/.test(views));
   ok("the blog pages exist under /store/[lang]/blog", fs.existsSync(path.join(ROOT, "src/app/store/[lang]/blog/page.tsx")) && fs.existsSync(path.join(ROOT, "src/app/store/[lang]/blog/[slug]/page.tsx")));
+}
+
+// =============================================================================
+console.log("\n11. The theme's language menu (shop.published_locales), its fallback, and links built in the browser\n");
+{
+  LH.forgetLocalizedHandles();
+  const h = await LH.readLocalizedHandles();
+  // A Shopify-style header: the menu loops over shop.published_locales inside {% form 'localization' %}.
+  const files = {
+    "layout/theme.liquid": "<html><head><title>{{ page_title }}</title></head><body>{{ content_for_layout }}</body></html>",
+    "templates/index.liquid": [
+      "{%- form 'localization', class: 'lang-form' -%}<button type=\"button\" id=\"lang-btn\"><span id=label>{{ request.locale.iso_code | upcase | truncate: 2, '' }}</span></button>",
+      "<div id=menu>{%- for locale in shop.published_locales -%}<button type=\"submit\" name=\"locale_code\" value=\"{{ locale.iso_code }}\" lang=\"{{ locale.iso_code }}\">{{ locale.endonym_name }}</button>{%- endfor -%}</div>{%- endform -%}",
+      "[PL:{% for l in shop.published_locales %}{{ l.iso_code }}|{{ l.name }}|{{ l.endonym_name }}|{{ l.primary }}|{{ l.root_url }};{% endfor %}]",
+      "[AV:{% for l in localization.available_languages %}{{ l.iso_code }}|{{ l.root_url }};{% endfor %}]",
+      "[RL:{{ request.locale.iso_code }}|{{ request.locale.name }}|{{ request.locale.endonym_name }}|{{ request.locale.primary }}|{{ request.locale.root_url }}]",
+      "[LL:{{ localization.language.iso_code }}|{{ localization.language.root_url }}]",
+    ].join("\n"),
+  };
+  const pick = (html, tag) => (html.match(new RegExp(`\\[${tag}:([^\\]]*)\\]`)) ?? [])[1];
+  const page = (language, languages, mount) => L.renderThemePage({ files, assetBase: "/a/", mount, baseMount: "/shop", localizePath: (p) => U.localizePath(p, U.tablesFor(h, language)), catalog: globalThis.__LU.catalog, route: { type: "index", path: "/", query: {}, page: 1 }, language, locale: language, languages });
+  const TWO = LANGS.filter((l) => l.published);
+  const THREE = [...TWO, { code: "fr", is_default: false, published: true, position: 2 }];
+
+  const en2 = await page("en", TWO, "/shop");
+  const ar2 = await page("ar", TWO, "/shop/ar");
+  eq("2 languages, English page: one shop_locale per published language", pick(en2, "PL"), "en|English|English|true|/shop;ar|Arabic|العربية|false|/shop/ar;");
+  eq("2 languages, Arabic page: Arabic's root_url is /shop/ar, the default's sets the cookie and goes home (/shop/en → /shop)", pick(ar2, "PL"), "en|English|English|true|/shop/en;ar|Arabic|العربية|false|/shop/ar;");
+  eq("…localization.available_languages is the same list", [pick(en2, "AV"), pick(ar2, "AV")], ["en|/shop;ar|/shop/ar;", "en|/shop/en;ar|/shop/ar;"]);
+  eq("request.locale: iso_code, name, endonym_name, primary, root_url", [pick(en2, "RL"), pick(ar2, "RL")], ["en|English|English|true|/shop", "ar|Arabic|العربية|false|/shop/ar"]);
+  eq("…and localization.language is the same language", [pick(en2, "LL"), pick(ar2, "LL")], ["en|/shop", "ar|/shop/ar"]);
+  const en3 = await page("en", THREE, "/shop");
+  const fr3 = await page("fr", THREE, "/shop/fr");
+  eq("3 languages: three shop_locales, each with its own folder", pick(en3, "PL"), "en|English|English|true|/shop;ar|Arabic|العربية|false|/shop/ar;fr|French|Français|false|/shop/fr;");
+  eq("…seen from French", pick(fr3, "PL"), "en|English|English|true|/shop/en;ar|Arabic|العربية|false|/shop/ar;fr|French|Français|false|/shop/fr;");
+  const unpublished = await page("en", LANGS, "/shop");
+  ok("an unpublished language is not listed", !/fr\|/.test(pick(unpublished, "PL")), pick(unpublished, "PL"));
+  const label = (html) => (html.match(/<span id=label>([^<]*)<\/span>/) || [])[1];
+  eq("header label {{ request.locale.iso_code | upcase | truncate: 2, '' }}: EN, AR, FR (2 characters, as Shopify)", [label(en2), label(ar2), label(fr3)], ["EN", "AR", "FR"]);
+  const ptbr = await page("pt-br", [{ code: "en", is_default: true, published: true, position: 0 }, { code: "pt-br", is_default: false, published: true, position: 1 }], "/shop/pt-br");
+  eq("…a regional code keeps 2 characters too (PT)", label(ptbr), "PT");
+  const buttons = (html) => [...html.matchAll(/name="locale_code" value="([^"]*)"[^>]*>([^<]*)</g)].map((m) => `${m[1]}=${m[2]}`);
+  eq("the menu renders a button per language (it was empty)", buttons(ar2), ["en=English", "ar=العربية"]);
+  ok("…inside the localization form, posting to the page language's /localization", /<form method="post" action="\/shop\/ar\/localization"[^>]*class="shopify-form shopify-form--localization/.test(ar2), ar2.slice(0, 400));
+
+  // The menu's POST, as a browser sends it: no return_to, the page in Referer, its query string kept.
+  const viaMenu = async (from, code) => {
+    // The form's action: the page language's mount + /localization.
+    const action = /^\/shop\/(ar|fr)(\/|\?|$)/.test(from) ? `/shop/${from.split("/")[2].split("?")[0]}/localization` : "/shop/localization";
+    const res = await H.handleStorefrontPost(new Request(`https://store.example${action}`, { method: "POST", body: new URLSearchParams({ form_type: "localization", locale_code: code }), headers: { "content-type": "application/x-www-form-urlencoded", referer: `https://store.example${encodeURI(from)}` } }), CONFIG);
+    return { status: res.status, location: decodeURI(res.headers.get("location") ?? ""), cookie: res.headers.get("set-cookie") ?? "" };
+  };
+  const m1 = await viaMenu("/shop/products/rose-bag?utm=x&variant=1", "ar");
+  ok("menu → Arabic: the same product under /shop/ar with its Arabic handle, query kept, cookie set", m1.status === 303 && m1.location === `/shop/ar/products/${AR_BAG}?utm=x&variant=1` && /sf_locale=ar/.test(m1.cookie), JSON.stringify(m1));
+  const m2 = await viaMenu(`/shop/ar/products/${AR_BAG}?utm=x`, "en");
+  ok("menu → English: /shop/products/rose-bag?utm=x, cookie set", m2.status === 303 && m2.location === "/shop/products/rose-bag?utm=x" && /sf_locale=en/.test(m2.cookie), JSON.stringify(m2));
+  const m3 = await viaMenu(`/shop/ar/collections/${AR_BAGS}?sort_by=price`, "en");
+  ok("…a collection too", m3.location === "/shop/collections/bags?sort_by=price", JSON.stringify(m3));
+
+  // A small DOM (tag, .class, [attr], [attr="v"]) to run the page script's selector check on real markup shapes.
+  const parseSel = (s) => s.split(",").map((x) => x.trim()).map((x) => {
+    const tag = (x.match(/^[a-z-]+/i) || [""])[0].toLowerCase();
+    const cls = [...x.matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
+    const attrs = [...x.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].map((m) => [m[1], m[2]]);
+    return { tag, cls, attrs };
+  });
+  const matchOne = (el, s) => (!s.tag || el.tag === s.tag) && s.cls.every((c) => (el.attrs.class || "").split(/\s+/).includes(c)) && s.attrs.every(([k, v]) => k in el.attrs && (v === undefined || el.attrs[k] === v));
+  const mk = (tag, attrs = {}, kids = []) => {
+    const el = { tag, attrs, kids, parent: null };
+    for (const k of kids) k.parent = el;
+    el.matches = (sel) => parseSel(sel).some((s) => matchOne(el, s));
+    el.closest = (sel) => { for (let n = el; n; n = n.parent) if (n.matches(sel)) return n; return null; };
+    el.querySelectorAll = (sel) => { const out = []; const walk = (n) => { for (const k of n.kids) { if (k.matches(sel)) out.push(k); walk(k); } }; walk(el); return out; };
+    return el;
+  };
+  const usable = (...kids) => H.themeSelectorUsable(mk("html", {}, [mk("body", {}, kids)]), H.THEME_LANGUAGE_SELECTOR, H.THEME_LANGUAGE_OPTIONS);
+  const shopifyForm = (items) => mk("form", { class: "shopify-form shopify-form--localization" }, [mk("input", { type: "hidden", name: "form_type" }), mk("button", { type: "button", id: "lang-btn" }), mk("div", { id: "menu" }, items)]);
+  ok("fallback: a localization form whose menu is empty does not hide #sf-lang-toggle", usable(shopifyForm([])) === false);
+  ok("…the same form with locale_code buttons does", usable(shopifyForm([mk("button", { type: "submit", name: "locale_code", value: "en" }), mk("button", { type: "submit", name: "locale_code", value: "ar" })])) === true);
+  ok("Dawn-style <localization-form>: only the hidden locale_code field → empty; with a[data-value] items → usable", usable(mk("localization-form", {}, [mk("form", {}, [mk("input", { type: "hidden", name: "locale_code", value: "en" }), mk("ul", {}, [])])])) === false && usable(mk("localization-form", {}, [mk("form", {}, [mk("input", { type: "hidden", name: "locale_code", value: "en" }), mk("ul", {}, [mk("a", { href: "#", "data-value": "ar" })])])])) === true);
+  ok("a <select name=locale_code>: no options → empty; with options → usable", usable(mk("select", { name: "locale_code" }, [])) === false && usable(mk("select", { name: "locale_code" }, [mk("option", { value: "ar" })])) === true);
+  ok("a [data-locale-selector] list of links → usable; no selector at all → not", usable(mk("div", { "data-locale-selector": "" }, [mk("a", { href: "/shop/ar" })])) === true && usable(mk("div", {}, [])) === false);
+  const r = await get("/shop/ar/products/" + AR_BAG);
+  ok("the page script hides its toggle only behind a usable selector, and the menu's text is never machine-translated", /if\(USABLE\(document,SEL,OPTS\)\)\{if\(b\)b\.remove\(\);return\}/.test(r.body) && /var USABLE=\(function themeSelectorUsable/.test(r.body) && /p\.closest\(SEL\)/.test(r.body), r.body.slice(-3000));
+
+  // Links built in the browser (a recently-viewed list kept in localStorage as the shopper saw it).
+  const PUB = ["en", "ar"];
+  const O = "https://store.example";
+  eq("on /shop/ar: /shop/products/x → /shop/ar/products/x (the handler then 301s to the Arabic handle)", H.prefixedLink("/shop/products/rose-bag", "/shop", "ar", PUB, O), "/shop/ar/products/rose-bag");
+  eq("…/shop, /shop?q, /shop#top, /shop/collections/bags?page=2", ["/shop", "/shop?q=1", "/shop#top", "/shop/collections/bags?page=2"].map((x) => H.prefixedLink(x, "/shop", "ar", PUB, O)), ["/shop/ar", "/shop/ar?q=1", "/shop/ar#top", "/shop/ar/collections/bags?page=2"]);
+  eq("…a same-site absolute link too", H.prefixedLink(`${O}/shop/products/rose-bag`, "/shop", "ar", PUB, O), `${O}/shop/ar/products/rose-bag`);
+  eq("left alone: already under /shop/ar, the way back /shop/en, other sites, other paths, #, /shopping", ["/shop/ar/products/x", "/shop/en", "/shop/EN/products/x", "https://other.example/shop/products/x", "/store/blog", "#", "/shopping", "mailto:a@b.c"].map((x) => H.prefixedLink(x, "/shop", "ar", PUB, O)), ["/shop/ar/products/x", "/shop/en", "/shop/EN/products/x", "https://other.example/shop/products/x", "/store/blog", "#", "/shopping", "mailto:a@b.c"]);
+  eq("3 languages: on /shop/fr, a /shop/ar link stays Arabic (a language's folder), a plain one gets /shop/fr", [H.prefixedLink("/shop/ar/products/x", "/shop", "fr", ["en", "ar", "fr"], O), H.prefixedLink("/shop/cart", "/shop", "fr", ["en", "ar", "fr"], O)], ["/shop/ar/products/x", "/shop/fr/cart"]);
+  eq("no language (a default-language page): nothing changes", H.prefixedLink("/shop/products/x", "/shop", "", PUB, O), "/shop/products/x");
+  ok("the page script: base /shop, runs only under /shop/<code>/ for a non-default language, on load and on DOM changes (debounced)",
+    /var M="\/shop\/ar",B="\/shop"/.test(r.body) && /var PFX=B&&PL&&PL!==DEF&&LANGS\.indexOf\(PL\)>=0&&\(location\.pathname\+'\/'\)\.indexOf\(B\+'\/'\+PL\+'\/'\)===0/.test(r.body) &&
+    /function relinkSoon\(\)\{if\(!rlT\)rlT=setTimeout\(function\(\)\{rlT=0;relink\(\)\},150\)\}/.test(r.body) && /new MutationObserver\(relinkSoon\)\.observe\(document\.body,\{childList:true,subtree:true,attributes:true,attributeFilter:\['href'\]\}\)/.test(r.body), r.body.slice(-2500));
+  const en = await get("/shop/products/rose-bag");
+  ok("…on the English page PL is the default, so PFX is false and no link is touched", /PL="en"/.test(en.body) && /DEF="en"/.test(en.body));
 }
 
 function memRepo() {

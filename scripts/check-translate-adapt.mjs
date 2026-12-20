@@ -102,7 +102,7 @@ console.log("\n1. Store languages\n");
   for (const c of ["en", "fr", "tr"]) ok(`${c} is left-to-right`, !I.isRtl(c));
   const drop = I.languageDrop("ar", rows, "en", "/shop");
   eq("languageDrop: Shopify's fields", [drop.iso_code, drop.endonym_name, drop.name, drop.primary, drop.root_url], ["ar", "العربية", "Arabic", false, "/shop/ar"]);
-  eq("the current language links to the shop itself", I.languageDrop("en", rows, "en", "/shop").root_url, "/shop/");
+  eq("the current language links to the shop itself (no trailing slash: /shop/ is a 308)", I.languageDrop("en", rows, "en", "/shop").root_url, "/shop");
 }
 
 console.log("\n2. Extracting the theme's keys, and its lineage\n");
