@@ -7,7 +7,7 @@ import { SettingsShell } from "@/components/settings-shell";
 import { SettingsForm } from "@/components/settings-form";
 import { Badge, Card } from "@/components/ui";
 import { PLACEHOLDERS, isRtlLanguage, type OrderEvent, type Template } from "@/lib/order-notifications";
-import { getNotificationsView, previewNotification, resetNotificationTemplate, saveNotificationTemplate, type NotificationsView } from "./actions";
+import { getNotificationsView, previewNotification, resetNotificationTemplate, saveNotificationTemplate, sendTestNotification, type NotificationsView } from "./actions";
 
 const LANG_NAME: Record<string, [string, string]> = { ar: ["العربية", "Arabic"], en: ["الإنجليزية", "English"], fr: ["الفرنسية", "French"], de: ["الألمانية", "German"], es: ["الإسبانية", "Spanish"], tr: ["التركية", "Turkish"] };
 const langName = (code: string, ar: boolean) => LANG_NAME[code.split("-")[0]]?.[ar ? 0 : 1] ?? code;
@@ -20,6 +20,23 @@ function errorText(e: string, ar: boolean): string {
     return ar ? "يلزم أن تحتوي الترجمة على المتغيرات {{ … }} نفسها الموجودة في نص اللغة الافتراضية." : "A translation needs the same {{ placeholders }} as the default language's text.";
   if (e === "rejected_length") return ar ? "النص أطول من المسموح." : "The text is too long.";
   if (e === "not_configured") return ar ? "قاعدة البيانات غير متصلة." : "The database isn't connected.";
+  // Send test email
+  if (e === "bad_address") return ar ? "عنوان البريد غير صالح. يلزم عنوان واحد بالشكل name@example.com." : "That isn't a valid email address. One address, like name@example.com.";
+  if (e === "rate_limited") return ar ? "تم الوصول إلى الحد الأقصى: 10 رسائل تجربة في الساعة. يمكن المحاولة بعد قليل." : "Limit reached: 10 test emails an hour. Try again a little later.";
+  if (e === "order_not_found") return ar ? "لا يوجد طلب بهذا الرقم." : "There's no order with that number.";
+  if (e.startsWith("smtp_not_configured")) {
+    const miss = (e.split(":")[1] ?? "user,pass").split(",");
+    const what = ar
+      ? miss.map((m) => (m === "user" ? "اسم مستخدم البريد" : "كلمة مرور البريد")).join(" و")
+      : miss.map((m) => (m === "user" ? "the mailbox user name" : "the mailbox password")).join(" and ");
+    return ar
+      ? `لم يكتمل إعداد بريد الإرسال (SMTP): ينقص ${what}. يُضبط من «التسويق ← البريد ← المُرسِل»، أو من متغيرات الخادم SMTP_USER و SMTP_PASS.`
+      : `The sending mailbox (SMTP) isn't set up: ${what} ${miss.length > 1 ? "are" : "is"} missing. Set it in Marketing → Email → Sender, or with the server's SMTP_USER and SMTP_PASS.`;
+  }
+  if (e === "smtp_auth") return ar ? "رفض خادم البريد بيانات الدخول (اسم المستخدم أو كلمة المرور). تُراجع البيانات في «التسويق ← البريد ← المُرسِل»." : "The mail server refused the login (user name or password). Check them in Marketing → Email → Sender.";
+  if (e === "smtp_connection") return ar ? "تعذّر الاتصال بخادم البريد. يلزم التحقق من عنوان الخادم والمنفذ في «التسويق ← البريد ← المُرسِل»." : "Couldn't reach the mail server. Check the server address and port in Marketing → Email → Sender.";
+  if (e.startsWith("smtp_recipient:")) return ar ? `رفض خادم البريد العنوان المكتوب: ${e.slice(15)}` : `The mail server refused the address: ${e.slice(15)}`;
+  if (e.startsWith("smtp_error:")) return ar ? `لم تُرسل الرسالة. رد خادم البريد: ${e.slice(11)}` : `Not sent. The mail server said: ${e.slice(11)}`;
   return e;
 }
 
@@ -39,6 +56,8 @@ export default function NotificationsSettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [testTo, setTestTo] = useState("");
+  const [testOrder, setTestOrder] = useState("");
 
   const load = useCallback(async (l?: string) => {
     const r = await getNotificationsView(l);
@@ -95,6 +114,18 @@ export default function NotificationsSettingsPage() {
       const r = await previewNotification(event, language, draft);
       if (!r.ok) return setError(errorText(r.error, ar));
       setPreview({ subject: r.data.subject, html: r.data.html });
+    });
+
+  const sendTest = () =>
+    run(async () => {
+      if (!language || !draft) return;
+      const r = await sendTestNotification(event, language, testTo, draft, testOrder.trim() || null);
+      if (!r.ok) return setError(errorText(r.error, ar));
+      setNotice(
+        ar
+          ? `أُرسلت رسالة التجربة إلى ${r.data.to}${r.data.source === "order" ? " ببيانات الطلب المكتوب" : " ببيانات طلب تجريبي"}.`
+          : `Test email sent to ${r.data.to}${r.data.source === "order" ? " with that order's data" : " with a sample order"}.`,
+      );
     });
 
   const originBadge = (o: string) =>
@@ -204,6 +235,41 @@ export default function NotificationsSettingsPage() {
                     <button className="btn-ghost h-9 px-3 text-sm" disabled={busy} onClick={reset}>
                       {ar ? "استعادة النص الافتراضي" : "Reset to built-in text"}
                     </button>
+                  </div>
+                  <div className="rounded-lg border border-line p-3" data-testid="notification-test">
+                    <div className="flex flex-wrap items-end gap-2">
+                      <label className="block min-w-[220px] flex-1 text-xs font-medium text-ink-muted">
+                        {ar ? "البريد الذي تُرسل إليه التجربة" : "Send the test to"}
+                        <input
+                          type="email"
+                          dir="ltr"
+                          className="mt-1 h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm"
+                          placeholder="name@example.com"
+                          value={testTo}
+                          data-testid="notification-test-to"
+                          onChange={(e) => setTestTo(e.target.value)}
+                        />
+                      </label>
+                      <label className="block w-40 text-xs font-medium text-ink-muted">
+                        {ar ? "رقم طلب (اختياري)" : "Order number (optional)"}
+                        <input
+                          dir="ltr"
+                          className="mt-1 h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm"
+                          placeholder="1042"
+                          value={testOrder}
+                          data-testid="notification-test-order"
+                          onChange={(e) => setTestOrder(e.target.value)}
+                        />
+                      </label>
+                      <button className="btn-outline h-9 px-3 text-sm" disabled={busy || !testTo.trim()} onClick={sendTest} data-testid="notification-test-btn">
+                        {ar ? "إرسال رسالة تجربة" : "Send test email"}
+                      </button>
+                    </div>
+                    <p className="mt-2 text-[11px] text-ink-muted">
+                      {ar
+                        ? "تُرسل الرسالة المعروضة الآن، بما فيها التعديلات غير المحفوظة، إلى هذا العنوان فقط ولا تصل إلى أي عميل. تُستخدم بيانات طلب تجريبي، أو بيانات الطلب المكتوب رقمه دون أي تعديل عليه. يبدأ الموضوع بـ«[تجربة]»، والإرسال يعمل حتى مع إيقاف الإرسال التلقائي."
+                        : "Sends the message shown, unsaved edits included, to this address only, never to a customer. It uses a sample order, or the order whose number is typed (nothing about it changes). The subject starts with \"[Test]\"; it works even with automatic sending off."}
+                    </p>
                   </div>
                   {preview && (
                     <div className="rounded-lg border border-line" data-testid="notification-preview">

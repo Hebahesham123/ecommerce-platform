@@ -377,3 +377,22 @@ export function invoiceBlockHtml(order: Record<string, unknown>, items: Record<s
   const addr = [order.address, order.city, order.governorate].map(str).filter(Boolean).join(rtl ? "، " : ", ");
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;margin-top:8px"><tr><th style="padding:0 0 6px;color:#888;border-bottom:2px solid #111;text-align:${start}">${L.item}</th><th style="padding:0 0 6px;color:#888;border-bottom:2px solid #111;text-align:center">${L.qty}</th><th style="padding:0 0 6px;color:#888;border-bottom:2px solid #111;text-align:${end}">${L.amount}</th></tr>${rows}</table><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;margin-top:12px">${line(L.subtotal, m(num(order.subtotal)))}${discount > 0 ? line(`${L.discount}${order.discount_code ? ` (${esc(str(order.discount_code))})` : ""}`, `-${m(discount)}`) : ""}${line(L.shipping, shipping > 0 ? m(shipping) : L.free)}${line(L.total, m(total), true)}${paid > 0 ? line(L.paid, m(paid)) : ""}${line(L.balance, m(Math.max(0, total - paid)), true)}</table>${addr ? `<div style="margin-top:16px;padding-top:12px;border-top:1px solid #eee;color:#666;font-size:13px"><div style="color:#888;font-size:12px;margin-bottom:2px">${L.shipTo}</div>${esc(str(order.customer_name))}<br>${esc(addr)}</div>` : ""}`;
 }
+
+// ---- Test email (Settings → Notifications) --------------------------------------------
+
+/** A test email's subject: «[تجربة]» before an Arabic subject, "[Test]" before any other. */
+export function testSubject(subject: string, language: string): string {
+  const prefix = String(language || "").toLowerCase().split("-")[0] === "ar" ? "[تجربة]" : "[Test]";
+  return `${prefix} ${String(subject ?? "").trim()}`.trim();
+}
+
+/** Where a test email may go: one plain address (name@domain.tld), nothing else. Null when it is not one. */
+export function cleanTestAddress(raw: unknown): string | null {
+  const a = String(raw ?? "").trim();
+  if (!a || a.length > 254) return null;
+  // One address: no spaces, commas, semicolons, angle brackets or line breaks (no second recipient, no header).
+  if (!/^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+\.[^\s@,;:<>()[\]"\\.]{2,}$/.test(a)) return null;
+  const [local, domain] = a.split("@");
+  if (local.length > 64 || domain.startsWith(".") || domain.includes("..") || local.startsWith(".") || local.endsWith(".") || local.includes("..")) return null;
+  return a;
+}

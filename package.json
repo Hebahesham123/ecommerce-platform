@@ -43,6 +43,7 @@
     "check:sitemap": "node scripts/check-sitemap.mjs",
     "check:localized-urls": "node scripts/check-localized-urls.mjs",
     "check:order-language": "node scripts/check-order-language.mjs",
+    "check:notification-test": "node scripts/check-notification-test.mjs",
     "check:storefront-i18n": "node scripts/check-storefront-i18n.mjs",
     "check:store-settings": "node scripts/check-store-settings.mjs",
     "check:theme-files": "node scripts/check-theme-files-private.mjs",

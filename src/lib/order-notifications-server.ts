@@ -15,9 +15,11 @@ import {
   cleanTemplate,
   dateIn,
   fillTemplate,
+  invoiceBlockHtml,
   moneyIn,
   notificationEmailHtml,
   pickTemplate,
+  testSubject,
   type OrderEvent,
   type Placeholder,
   type Template,
@@ -218,15 +220,61 @@ const SAMPLE: Row = {
   cancel_reason: "",
 };
 
+/** The sample order's values in a language (the preview and the test email share them). */
+function sampleValues(language: string, store: StoreInfo): Partial<Record<Placeholder, string>> {
+  return valuesFor({ ...SAMPLE, customer_name: language.startsWith("ar") ? "نور" : "Nour" }, language, store, {
+    tracking_number: "EG123456789",
+    refund_amount: 350,
+    return_reference: "R-1042-1",
+    cancel_reason: language.startsWith("ar") ? "طلب العميل" : "Customer request",
+  });
+}
+
 /** Preview an event's message in a language, from the saved templates or the ones being edited. */
 export async function previewMessage(event: OrderEvent, language: string, draft?: Template | null) {
   const store = await storeInfo();
   const picked = draft ? { template: draft, language } : await templateFor(event, language);
-  const values = valuesFor({ ...SAMPLE, customer_name: picked.language.startsWith("ar") ? "نور" : "Nour" }, picked.language, store, {
-    tracking_number: "EG123456789",
-    refund_amount: 350,
-    return_reference: "R-1042-1",
-    cancel_reason: picked.language.startsWith("ar") ? "طلب العميل" : "Customer request",
-  });
-  return { ...renderMessage(picked.template, picked.language, values, store.name), language: picked.language };
+  return { ...renderMessage(picked.template, picked.language, sampleValues(picked.language, store), store.name), language: picked.language };
+}
+
+/**
+ * A test email (Settings → Notifications → Send test email): the template and
+ * language shown (the text being edited when given), rendered exactly as a
+ * real message (renderMessage, the store's name, money and dates in that
+ * language), with the preview's sample order, or a real order's data when an
+ * order number is given (read only: nothing is written). The subject starts
+ * with «[تجربة]» / "[Test]". Who it goes to is the caller's business: never
+ * the order's customer.
+ */
+export async function buildTestMessage(
+  event: OrderEvent,
+  language: string,
+  draft: Template | null,
+  orderNumber?: string | null,
+): Promise<{ ok: true; subject: string; html: string; text: string; language: string; source: "sample" | "order" } | { ok: false; error: string }> {
+  const store = await storeInfo();
+  const picked = draft ? { template: draft, language } : await templateFor(event, language);
+  const num = s(orderNumber).trim().replace(/^#/, "");
+  let values: Partial<Record<Placeholder, string>>;
+  let extraHtml = "";
+  if (num) {
+    if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+    const sb = getServerSupabase();
+    const { data, error } = await sb.from("store_orders").select(event === "invoice" ? "*, store_order_items(*)" : "*").eq("order_number", num).maybeSingle();
+    if (error) return { ok: false, error: error.message };
+    if (!data) return { ok: false, error: "order_not_found" };
+    const o = data as unknown as Row;
+    // The latest tracking number, as the shipping message would have it.
+    let tracking = "";
+    try {
+      const { data: f } = await sb.from("order_fulfillments").select("tracking, sequence").eq("order_number", num).order("sequence", { ascending: false }).limit(1);
+      tracking = s((Array.isArray(f) ? f[0] : null)?.tracking);
+    } catch {
+      /* no fulfillments table: no tracking line */
+    }
+    values = valuesFor(o, picked.language, store, { tracking_number: tracking });
+    if (event === "invoice") extraHtml = invoiceBlockHtml(o, (Array.isArray(o.store_order_items) ? o.store_order_items : []) as Row[], picked.language, store.currency);
+  } else values = sampleValues(picked.language, store);
+  const m = renderMessage(picked.template, picked.language, values, store.name, extraHtml);
+  return { ok: true, ...m, subject: testSubject(m.subject, picked.language), language: picked.language, source: num ? "order" : "sample" };
 }

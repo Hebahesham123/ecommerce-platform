@@ -10,8 +10,10 @@ import { getStoreLanguages, supabaseRepo } from "@/lib/theme-i18n-server";
 import { defaultLanguage, validLanguageCode } from "@/lib/theme-i18n";
 import { RES_TYPE, saveEntryTranslations } from "@/lib/catalog-i18n";
 import { loadEntry, typeTranslations } from "@/lib/catalog-i18n-server";
-import { TEMPLATES_KEY, defaultLanguageTemplates, previewMessage, translatedTemplates } from "@/lib/order-notifications-server";
-import { EVENT_LABEL, EVENT_TOGGLE, ORDER_EVENTS, PLACEHOLDERS, builtInTemplate, cleanTemplate, type OrderEvent, type Template } from "@/lib/order-notifications";
+import { TEMPLATES_KEY, buildTestMessage, defaultLanguageTemplates, previewMessage, translatedTemplates } from "@/lib/order-notifications-server";
+import { EVENT_LABEL, EVENT_TOGGLE, ORDER_EVENTS, PLACEHOLDERS, builtInTemplate, cleanTemplate, cleanTestAddress, type OrderEvent, type Template } from "@/lib/order-notifications";
+import { sendMail, smtpMissing } from "@/lib/mailer";
+import { createRateLimiter } from "@/lib/translate-guard";
 
 /**
  * Settings → Notifications: the customer messages about an order, per
@@ -176,6 +178,88 @@ export async function previewNotification(event: string, language: string, draft
     const m = await previewMessage(event, language, draft ? cleanInput(draft) : null);
     return { ok: true, data: { subject: m.subject, html: m.html, language: m.language } };
   } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+// ---- Send test email ------------------------------------------------------------------
+
+/** At most 10 test emails an hour per admin (this server's memory; a restart starts a new hour). */
+const TEST_EMAILS_PER_HOUR = 10;
+const testLimiter = createRateLimiter(TEST_EMAILS_PER_HOUR, 60 * 60 * 1000);
+
+/** A provider's failure as something the screen can explain (never a password or user name). */
+function providerError(res: { error?: string; code?: string }): string {
+  const c = String(res.code ?? "");
+  if (c === "NOT_CONFIGURED") return "smtp_not_configured:user,pass";
+  if (c === "EAUTH") return "smtp_auth";
+  if (["ECONNECTION", "ETIMEDOUT", "ESOCKET", "EDNS", "ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH"].includes(c)) return "smtp_connection";
+  if (c === "EENVELOPE") return `smtp_recipient:${String(res.error ?? "").slice(0, 200)}`;
+  return `smtp_error:${String(res.error ?? "").slice(0, 200)}`;
+}
+
+/**
+ * Send the template shown (the text being edited, saved or not) in the
+ * language shown, to the address typed and only there: never to a customer.
+ * Same renderer and same mailbox as a real message (lib/mailer); the subject
+ * starts with «[تجربة]» / "[Test]". Works whatever the automatic-sending
+ * switches say, and changes no setting, no order and no order timeline. An
+ * order number swaps the sample order for that order's real data (read only).
+ * Each attempt is one audit row: template, language, address, result (no body).
+ */
+export async function sendTestNotification(
+  event: string,
+  language: string,
+  to: string,
+  draft?: { subject: string; message: string } | null,
+  orderNumber?: string | null,
+): Promise<R<{ to: string; subject: string; source: "sample" | "order" }>> {
+  const who = await requireAdmin();
+  if (!isEvent(event)) return { ok: false, error: "bad_event" };
+  if (!validLanguageCode(language)) return { ok: false, error: "bad_language" };
+  const address = cleanTestAddress(to);
+  if (!address) return { ok: false, error: "bad_address" };
+  let template: Template | null = null;
+  if (draft) {
+    template = cleanInput(draft);
+    if (!template) return { ok: false, error: "empty" };
+    const unknown = unknownPlaceholders(template);
+    if (unknown.length) return { ok: false, error: `unknown_placeholder:${unknown.join(",")}` };
+  }
+  const num = String(orderNumber ?? "").trim().replace(/^#/, "").slice(0, 40);
+  const audit = (result: string, source?: string) =>
+    writeAudit({
+      action: "settings.notification_test_send",
+      subject: `${event}:${language}`,
+      summary: `Test email "${EVENT_LABEL[event].en}" (${language}) to ${address}: ${result}`,
+      meta: { event, language, to: address, result, source: source ?? (num ? "order" : "sample"), ...(num ? { order_number: num } : {}) },
+    }).catch(() => undefined);
+
+  if (!testLimiter.take(who)) {
+    await audit("rate_limited");
+    return { ok: false, error: "rate_limited" };
+  }
+  try {
+    const missing = await smtpMissing();
+    if (missing.length) {
+      await audit("smtp_not_configured");
+      return { ok: false, error: `smtp_not_configured:${missing.join(",")}` };
+    }
+    const built = await buildTestMessage(event, language, template, num || null);
+    if (!built.ok) {
+      await audit(built.error);
+      return { ok: false, error: built.error };
+    }
+    const res = await sendMail({ to: address, subject: built.subject, html: built.html, text: built.text });
+    if (!res.ok) {
+      const why = providerError(res);
+      await audit(why.split(":")[0], built.source);
+      return { ok: false, error: why };
+    }
+    await audit("sent", built.source);
+    return { ok: true, data: { to: address, subject: built.subject, source: built.source } };
+  } catch (e) {
+    await audit("error");
     return { ok: false, error: (e as Error).message };
   }
 }
