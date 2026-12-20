@@ -16,7 +16,8 @@ import {
 } from "@/lib/storefront-data";
 import { aiRankSearch } from "@/lib/ai-search";
 import { buildPricedCart, type CartLine } from "@/lib/storefront-cart";
-import { localizeCatalog, localizedDescription } from "@/lib/catalog-locale";
+import { localizeCatalog, localizedDescription, relinkCatalog } from "@/lib/catalog-locale";
+import { localizePath, type HandleTable } from "@/lib/localized-urls";
 import type { Locale } from "@/lib/content-translations";
 import { getDomainVerificationCode, getPixelSnippet, invalidatePixelSnippet } from "@/lib/meta-pixel";
 import { pixelEventScript } from "@/lib/meta";
@@ -479,7 +480,31 @@ export type StorefrontRequest = {
    * same as `locale`.
    */
   language?: string;
+  /**
+   * Localized URLs: where this language's pages live ("/shop/ar"; the mount
+   * itself for the default language) and its translated handles. Every link
+   * the page renders is built under it. Absent: the mount, original handles.
+   */
+  links?: StorefrontLinks;
 };
+
+/** Localized URLs for one request (storefront-handler builds it). */
+export type StorefrontLinks = {
+  mount: string;
+  tables: { product: HandleTable; collection: HandleTable };
+  /** Changes when the translated handles do (the relinked catalogue's cache key). */
+  version: number;
+};
+
+/**
+ * The catalogue as one shopper sees it: text in their language (0088 /
+ * Translate & Adapt) and, with `links`, every address in their language.
+ */
+export async function getShownCatalog(mount: string, locale: Locale, links?: StorefrontLinks) {
+  const base = mount.replace(/\/$/, "");
+  const catalog = localizeCatalog(await getCatalog(base), locale);
+  return links ? relinkCatalog(catalog, base, links.mount, links.tables, `${locale}|${links.mount}|${links.version}`) : catalog;
+}
 
 export type StorefrontResponse = {
   html: string;
@@ -545,8 +570,10 @@ export async function renderStorefront(
   // ---- Liquid themes: render against live catalog data ---------------------
   const mount = req.mount.replace(/\/$/, "");
   const locale: Locale = req.locale ?? "en";
+  // Localized URLs: links in this language's subfolder, with its handles.
+  const linkMount = req.links?.mount ?? mount;
+  const catalog = await getShownCatalog(mount, locale, req.links);
   const original = await getCatalog(mount);
-  const catalog = localizeCatalog(original, locale);
 
   const segments = req.path.split("/").filter(Boolean);
   const page = Math.max(1, parseInt(req.query.page ?? "1", 10) || 1);
@@ -567,10 +594,12 @@ export async function renderStorefront(
     // ones belonging to this product.
     // Read by the original drop: an old row without a product_id is found by
     // its name, and that is the original name, not the translation.
-    const detail = await loadProductDetail(original.productByHandle.get(handle) ?? product);
+    // (A translated handle in the address: the drop's own handle is the original.)
+    const own = String(product.handle ?? handle);
+    const detail = await loadProductDetail(original.productByHandle.get(own) ?? product);
     // The stored translation for this language when there is one; the
     // variants' own description otherwise.
-    const description = localizedDescription(catalog, handle, locale, detail.description);
+    const description = localizedDescription(catalog, own, locale, detail.description);
     const images = detail.images.length ? detail.images : (product.images as unknown[]);
 
     // A variant owns its own pictures now, so the one the shopper picked
@@ -641,7 +670,7 @@ export async function renderStorefront(
   // The store's policies in the shopper's language (Settings > Policies,
   // translated in Translate & Adapt): the /policies/<handle> pages and the
   // theme's shop.policies.
-  const policies = await localizedPolicies(req.language ?? locale, mount).catch(() => [] as PolicyDrop[]);
+  const policies = await localizedPolicies(req.language ?? locale, linkMount).catch(() => [] as PolicyDrop[]);
 
   if (req.customPage) {
     route = {
@@ -687,7 +716,7 @@ export async function renderStorefront(
     route = notFound();
   }
 
-  route.cart = await buildPricedCart(req.cartLines, catalog, mount);
+  route.cart = await buildPricedCart(req.cartLines, catalog, linkMount);
 
   try {
     // Unsaved edits win over what is in storage, so the preview shows the
@@ -727,7 +756,9 @@ export async function renderStorefront(
       files,
       assetBase: bundle.assetBase,
       assetVersion: bundle.version,
-      mount,
+      mount: linkMount,
+      baseMount: mount,
+      localizePath: req.links ? (p: string) => localizePath(p, req.links!.tables) : undefined,
       catalog: localCatalog,
       route,
       cssAssets: bundle.cssAssets,

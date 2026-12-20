@@ -20,6 +20,7 @@ import { noteChange } from "@/lib/order-note";
 import { writeAudit, currentActor } from "@/lib/audit";
 import { maskedChange } from "@/lib/mask";
 import { requireAdmin } from "@/lib/admin-guard";
+import { notifyOrderLater } from "@/lib/order-notifications-server";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -116,6 +117,8 @@ export type OrderDetail = {
   archivedAt: string | null;
   invoiceSentAt: string | null;
   channel: string;
+  /** The shopper's language when ordering (0101); null for an older order (sent in the default language). */
+  language: string | null;
   createdAt: string;
   items: OrderLine[];
   payments: OrderPaymentRow[];
@@ -191,6 +194,7 @@ export async function getOrderDetail(orderNumber: string): Promise<ActionResult<
         archivedAt: sn(order.archived_at),
         invoiceSentAt: sn(order.invoice_sent_at),
         channel: s(order.channel) || "web",
+        language: sn(order.language),
         createdAt: s(order.created_at),
         items: items.map((li): OrderLine => ({
           id: s(li.id),
@@ -329,8 +333,11 @@ export async function refundPayment(
     // Money going back: the accountant confirms it as Debit 402 sales returns /
     // Credit the cash, bank or card account it left from.
     // A double click replays the first refund (0070): queue it once only.
-    if (!(data as Row).repeated)
+    if (!(data as Row).repeated) {
       await queuePendingEntry({ source: "refund", method: input.method || "cash", amount: input.amount, orderNumber, note: input.note || "مردودات" });
+      // The customer hears about it in the order's language (when switched on).
+      notifyOrderLater("refund_issued", orderNumber, { refund_amount: input.amount });
+    }
     return { ok: true, data: { amountPaid: n((data as Row).amount_paid), balance: n((data as Row).balance), paymentStatus: s((data as Row).payment_status) } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -371,6 +378,7 @@ export async function fulfillOrder(
     });
     if (error) return { ok: false, error: mapRpcError(error.message) };
     const row = (data ?? {}) as Row;
+    if (!row.repeated) notifyOrderLater("shipping_confirmation", orderNumber, { tracking_number: input?.tracking || "" });
     return {
       ok: true,
       data: {
@@ -419,6 +427,10 @@ export async function markFulfillmentDelivered(fulfillmentId: string): Promise<A
       p_actor: await currentActor(),
     });
     if (error) return { ok: false, error: mapRpcError(error.message) };
+    const { data: f } = await supabase.from("order_fulfillments").select("store_orders(order_number)").eq("id", fulfillmentId).maybeSingle();
+    const linked = (f as Row | null)?.store_orders as Row | Row[] | null | undefined;
+    const number = s((Array.isArray(linked) ? linked[0] : linked)?.order_number);
+    if (number) notifyOrderLater("delivered", number);
     return { ok: true, data: undefined };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -478,6 +490,7 @@ export async function createOrderReturn(
     // when it is completed (completeOrderReturn), once the goods are back.
     const created = await adminCreateReturn(orderNumber, payload);
     if (!created.ok) return { ok: false, error: created.error };
+    notifyOrderLater(created.data.kind === "exchange" ? "exchange_opened" : "return_opened", orderNumber, { return_reference: created.data.reference });
     return {
       ok: true,
       data: {
@@ -624,6 +637,10 @@ export async function completeOrderReturn(
         });
     }
     const owed = Math.round(Math.max(0, total - (paid - refunded)) * 100) / 100;
+    notifyOrderLater(req.kind === "exchange" ? "exchange_completed" : "return_completed", s(req.order_number), {
+      return_reference: s(req.reference),
+      refund_amount: refunded > 0 ? refunded : "",
+    });
     return { ok: true, data: { refunded, owed, total } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -1528,6 +1545,7 @@ export async function cancelOrder(
       type: "cancelled",
       message: `Order cancelled${input?.reason ? ` · ${input.reason}` : ""}${restocked > 0 ? ` · restocked ${restocked}` : ""}`,
     });
+    notifyOrderLater("order_cancelled", orderNumber, { cancel_reason: input?.reason?.trim() || "" });
     return { ok: true, data: { restocked } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -1686,8 +1704,8 @@ export async function sendOrderInvoice(orderNumber: string): Promise<ActionResul
     if (loaded.ok) {
       await logEvent(supabase, s(loaded.order.id), {
         type: "invoice_sent",
-        message: `Invoice email sent to ${res.to}`,
-        meta: { to: res.to },
+        message: `Invoice email sent to ${res.to} (${res.language})`,
+        meta: { to: res.to, language: res.language },
       });
     }
     return { ok: true, data: { to: res.to } };
@@ -1729,6 +1747,8 @@ export type PlacedOrder = {
   tags: string[];
   /** Set when the order was archived (hidden from the default list). */
   archivedAt: string | null;
+  /** The shopper's language when ordering (0101); null for an older order. */
+  language?: string | null;
 };
 
 // These two used to live in src/app/store/actions.ts, which put them in a
@@ -1766,6 +1786,7 @@ export async function listStoreOrders(): Promise<ActionResult<PlacedOrder[]>> {
       channel: normalizeChannel(r.channel),
       tags: Array.isArray(r.tags) ? (r.tags as unknown[]).map(String).filter(Boolean) : [],
       archivedAt: r.archived_at ? String(r.archived_at) : null,
+      language: r.language ? String(r.language) : null,
     }));
     return { ok: true, data: rows };
   } catch (e) {

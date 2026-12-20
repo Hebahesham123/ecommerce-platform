@@ -149,7 +149,7 @@ console.log("\n4b. The quantity stock-guard note in the shopper's language\n");
   const h = read("src/lib/storefront-handler.ts");
   ok("no hard-coded English note left", !/'Only '\+cap\+' left in stock'/.test(h) && !/cap<=0\?'Out of stock'/.test(h));
   ok("the note reads window.__BB_STOCK_TXT__ (plural form via Intl.PluralRules)", /TX\.out\|\|'Out of stock'/.test(h) && /new Intl\.PluralRules\(TX\.lang/.test(h));
-  ok("the server passes the shopper's language and the platform text", /stockGuardScript\(mount, path, renderLines, language\)/.test(h) && /products\.product\.only_left_in_stock/.test(h));
+  ok("the server passes the shopper's language and the platform text", /stockGuardScript\(mount, (?:path|origPath), renderLines, language\)/.test(h) && /products\.product\.only_left_in_stock/.test(h));
   const forms = ST.storefrontText("ar", "products.product.only_left_in_stock");
   eq("Arabic note forms: 1 / 2 / 3", [1, 2, 3].map((n) => ST.pickPlural(forms, "ar", n).replace("{{ count }}", n)), ["الكمية المتاحة: قطعة واحدة فقط", "الكمية المتاحة: قطعتان فقط", "الكمية المتاحة: 3 فقط"]);
 }

@@ -76,6 +76,18 @@ function errorText(e: string, ar: boolean): string {
       "Rejected: placeholders like {{ count }} must stay exactly as they are.",
     ],
     rejected_html: ["مرفوضة: يجب أن تبقى وسوم HTML كما هي.", "Rejected: the HTML tags must stay as they are."],
+    rejected_handle_taken: [
+      "معرّف الرابط مستخدم لعنصر آخر بهذه اللغة؛ المطلوب معرّف مختلف.",
+      "That URL handle is already used by another item in this language; a different one is needed.",
+    ],
+    rejected_handle_spaces: ["معرّف الرابط بلا مسافات؛ الشرطة (-) بدل المسافة.", "A URL handle has no spaces; use a hyphen (-) instead."],
+    rejected_handle_uppercase: ["معرّف الرابط بأحرف صغيرة فقط.", "A URL handle is lowercase only."],
+    rejected_handle_characters: [
+      "معرّف الرابط: حروف وأرقام وشرطات (-) فقط، بلا تشكيل أو رموز.",
+      "A URL handle has only letters, digits and hyphens (-), no diacritics or symbols.",
+    ],
+    rejected_handle_hyphens: ["معرّف الرابط لا يبدأ ولا ينتهي بشرطة، ولا يحوي شرطتين متتاليتين.", "A URL handle can't start or end with a hyphen or have two in a row."],
+    rejected_handle_too_long: ["معرّف الرابط أطول من 120 حرفاً.", "A URL handle is at most 120 characters."],
     rejected_length: ["مرفوضة: الترجمة أطول بكثير من النص الأصلي.", "Rejected: much longer than the original."],
     rejected_gendered: [
       "مرفوضة: صيغة أمر بالمذكر؛ المطلوب صيغة محايدة (مصدر أو اسم).",

@@ -23,7 +23,8 @@ async function config(): Promise<MountConfig | null> {
   const themeId = await getPublishedThemeId();
   // Public storefront: let the CDN edge-cache shared, non-personalized responses
   // (see storefront-handler). The admin preview route deliberately omits this.
-  return themeId ? { themeId, mount: MOUNT, edgeCache: true } : null;
+  // Localized URLs: /shop/<code>/... for every published language but the default.
+  return themeId ? { themeId, mount: MOUNT, edgeCache: true, localizedUrls: true } : null;
 }
 
 function noTheme(): Response {

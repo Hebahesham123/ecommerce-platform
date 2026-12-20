@@ -34,6 +34,7 @@ import {
   type ProductTranslations,
 } from "@/lib/content-translations";
 import { descriptionHtml } from "@/lib/description-html";
+import { HANDLE_MAX, handleProblem, slugifyHandle } from "@/lib/localized-urls";
 import { BRAND_RULE, NO_ADDED_CLAIMS_RULE, uiRulesFor } from "@/lib/ai-copy-rules";
 import {
   aiMayRewrite,
@@ -62,10 +63,12 @@ import {
 export const PRODUCT = "product";
 export const COLLECTION = "collection";
 export const BLOG_POST = "blog_post";
+/** Order notification templates (Settings → Notifications): one item per event, fields subject + message. */
+export const NOTIFICATION = "notification";
 
-export type CatalogKind = "products" | "collections" | "blog";
-export const CATALOG_KINDS: readonly CatalogKind[] = ["products", "collections", "blog"];
-export const RES_TYPE: Record<CatalogKind, string> = { products: PRODUCT, collections: COLLECTION, blog: BLOG_POST };
+export type CatalogKind = "products" | "collections" | "blog" | "notifications";
+export const CATALOG_KINDS: readonly CatalogKind[] = ["products", "collections", "blog", "notifications"];
+export const RES_TYPE: Record<CatalogKind, string> = { products: PRODUCT, collections: COLLECTION, blog: BLOG_POST, notifications: NOTIFICATION };
 export const isCatalogKind = (k: unknown): k is CatalogKind => CATALOG_KINDS.includes(k as CatalogKind);
 
 /** One product, collection or post, as the hub sees it: its translatable text. */
@@ -89,17 +92,26 @@ export function fieldLimit(field: string): number {
   if (isRich(field)) return 20000;
   if (field === "seo_title") return 120;
   if (field === "seo_description" || field === "excerpt") return 1000;
+  if (field === HANDLE_FIELD) return HANDLE_MAX;
+  if (field === "message") return 5000;
   return 255;
 }
 
-/** Where a URL handle translation would go later (not translated yet: a later phase). */
+/**
+ * The item's URL handle in a language (localized URLs: /shop/ar/products/<handle>).
+ * Optional: not counted in the progress (an item is translated without one),
+ * never sent to the AI, and auto-translate only suggests one from the
+ * translated title when there is none (it never changes a live address).
+ */
 export const HANDLE_FIELD = "handle";
+/** Fields that don't count towards an item being translated. */
+export const OPTIONAL_FIELDS: ReadonlySet<string> = new Set([HANDLE_FIELD]);
 
 const OPTION_NAME = /^option(\d+)\.name$/;
 const OPTION_VALUE = /^option_value\.[0-9a-f]{8}$/;
 export const optionValueField = (value: string): string => `option_value.${sourceHashOf(value)}`;
 
-const ORDER = ["title", "description", "body", "excerpt", "seo_title", "seo_description"];
+const ORDER = ["title", "description", "body", "excerpt", "seo_title", "seo_description", HANDLE_FIELD];
 function fieldRank(f: string): number {
   const i = ORDER.indexOf(f);
   if (i >= 0) return i;
@@ -118,6 +130,9 @@ export function fieldLabel(field: string, ar: boolean): string {
     excerpt: ["Excerpt", "المقتطف"],
     seo_title: ["SEO title", "عنوان محركات البحث"],
     seo_description: ["SEO description", "وصف محركات البحث"],
+    handle: ["URL handle", "معرّف الرابط"],
+    subject: ["Subject", "الموضوع"],
+    message: ["Message", "نص الرسالة"],
   };
   if (fixed[field]) return fixed[field][ar ? 1 : 0];
   const m = OPTION_NAME.exec(field);
@@ -135,6 +150,8 @@ const put = (out: Record<string, string>, k: string, v: unknown) => {
 const DEFAULT_VARIANT = /^default title$/i;
 
 export function productFields(p: {
+  /** The original URL handle (the "handle" field's source). */
+  handle?: string | null;
   title?: string | null;
   description?: string | null;
   seo_title?: string | null;
@@ -149,6 +166,7 @@ export function productFields(p: {
   put(out, "description", p.description);
   put(out, "seo_title", p.seo_title);
   put(out, "seo_description", p.seo_description);
+  put(out, HANDLE_FIELD, p.handle);
   for (const o of p.options ?? []) if (o.name && !/^title$/i.test(o.name.trim())) put(out, `option${Math.max(1, Math.floor(o.position) || 1)}.name`, o.name);
   for (const v of p.values ?? []) {
     const s = String(v ?? "").trim();
@@ -157,22 +175,32 @@ export function productFields(p: {
   return out;
 }
 
-export function collectionFields(c: { title?: string | null; description?: string | null; seo_title?: string | null; seo_description?: string | null }) {
+export function collectionFields(c: { handle?: string | null; title?: string | null; description?: string | null; seo_title?: string | null; seo_description?: string | null }) {
   const out: Record<string, string> = {};
   put(out, "title", c.title);
   put(out, "description", c.description);
   put(out, "seo_title", c.seo_title);
   put(out, "seo_description", c.seo_description);
+  put(out, HANDLE_FIELD, c.handle);
   return out;
 }
 
-export function blogFields(b: { title?: string | null; excerpt?: string | null; body?: string | null; seo_title?: string | null; seo_description?: string | null }) {
+export function blogFields(b: { handle?: string | null; title?: string | null; excerpt?: string | null; body?: string | null; seo_title?: string | null; seo_description?: string | null }) {
   const out: Record<string, string> = {};
   put(out, "title", b.title);
   put(out, "excerpt", b.excerpt);
   put(out, "body", b.body);
   put(out, "seo_title", b.seo_title);
   put(out, "seo_description", b.seo_description);
+  put(out, HANDLE_FIELD, b.handle);
+  return out;
+}
+
+/** A notification template: its subject and message ({{ placeholders }} kept as written). */
+export function notificationFields(t: { subject?: string | null; message?: string | null }) {
+  const out: Record<string, string> = {};
+  put(out, "subject", t.subject);
+  put(out, "message", t.message);
   return out;
 }
 
@@ -238,7 +266,8 @@ export type ItemSummary = {
 const done = (s: FieldStatus) => s === "machine" || s === "reviewed" || s === "native";
 
 /** May auto-translate send this field? Missing, or outdated and still as the AI wrote it. */
-export const mayAutoTranslate = (s: FieldState): boolean => s.status !== "native" && aiMaySend(s as FieldState & { status: StringStatus });
+export const mayAutoTranslate = (s: FieldState): boolean =>
+  s.field !== HANDLE_FIELD && s.status !== "native" && aiMaySend(s as FieldState & { status: StringStatus });
 
 export function summarize(entry: Pick<CatalogEntry, "id" | "handle" | "label">, states: FieldState[]): ItemSummary {
   let translated = 0;
@@ -246,6 +275,7 @@ export function summarize(entry: Pick<CatalogEntry, "id" | "handle" | "label">, 
   let outdated = 0;
   let sendable = 0;
   for (const s of states) {
+    if (OPTIONAL_FIELDS.has(s.field)) continue;
     if (done(s.status)) translated++;
     else if (s.status === "missing") missing++;
     else outdated++;
@@ -255,7 +285,7 @@ export function summarize(entry: Pick<CatalogEntry, "id" | "handle" | "label">, 
     id: entry.id,
     handle: entry.handle,
     label: entry.label,
-    fields: states.length,
+    fields: states.filter((s) => !OPTIONAL_FIELDS.has(s.field)).length,
     translated,
     missing,
     outdated,
@@ -319,7 +349,16 @@ export async function entryStates(repo: I18nRepo, type: string, entry: CatalogEn
   return fieldStates(entry.fields, trByField, locale);
 }
 
-export type SaveResult = { saved: string[]; cleared: string[]; rejected: { field: string; reason: string }[] };
+export type SaveResult = {
+  saved: string[];
+  cleared: string[];
+  rejected: { field: string; reason: string }[];
+  /** The translated handle this save replaced or cleared: its old address now 301s. */
+  movedHandle?: string;
+};
+
+/** Is this translated handle free for the item (not another item's, in this language)? */
+export type HandleFree = (handle: string) => Promise<boolean>;
 
 /**
  * A person's translations of one item (only the fields sent). Short fields are
@@ -336,6 +375,7 @@ export async function saveEntryTranslations(
   who: string,
   now: Date,
   clean: (html: string) => string,
+  opts: { handleFree?: HandleFree } = {},
 ): Promise<SaveResult> {
   await syncEntry(repo, type, entry, now);
   const { sourceByField, trByField } = await entryRows(repo, type, entry.id, locale);
@@ -347,6 +387,34 @@ export async function saveEntryTranslations(
     const s = sourceByField.get(field);
     if (!s) {
       out.rejected.push({ field, reason: "not_found" });
+      continue;
+    }
+    if (field === HANDLE_FIELD) {
+      // A URL: checked as one (handleProblem, unique in its language), never
+      // put in the translation memory, and the address it replaces 301s.
+      const prev = trByField.get(field);
+      const h = String(raw ?? "").trim();
+      if (!h) {
+        if (prev && repo.deleteTranslations) {
+          clear.push(s.id);
+          out.cleared.push(field);
+          out.movedHandle = prev.value;
+        }
+        continue;
+      }
+      const problem = handleProblem(h);
+      if (problem) {
+        out.rejected.push({ field, reason: `handle_${problem}` });
+        continue;
+      }
+      if (opts.handleFree && !(await opts.handleFree(h))) {
+        out.rejected.push({ field, reason: "handle_taken" });
+        continue;
+      }
+      if (prev && prev.value === h && prev.status === "reviewed" && prev.source_hash === s.source_hash) continue;
+      rows.push({ source_id: s.id, locale, value: h, source_hash: s.source_hash, ai_hash: prev?.ai_hash ?? null, status: "reviewed", updated_by: who });
+      if (prev && prev.value !== h) out.movedHandle = prev.value;
+      out.saved.push(field);
       continue;
     }
     const rich = isRich(field);
@@ -436,6 +504,8 @@ export type AutoResult = {
   skippedCap: number;
   /** Items that got at least one new translation (to project). */
   touched: string[];
+  /** URL handles suggested from the translated title (fields that had none). */
+  handles: number;
 };
 
 /**
@@ -449,10 +519,20 @@ export async function autoTranslateEntries(
   type: string,
   entries: CatalogEntry[],
   locale: string,
-  opts: { from: string; capLeft: number; who: string; now: Date; only?: Record<string, string[]> },
+  opts: {
+    from: string;
+    capLeft: number;
+    who: string;
+    now: Date;
+    only?: Record<string, string[]>;
+    /** Uniqueness of a suggested handle for an item (localized-handles-server); without it, none is suggested. */
+    handleFree?: (entry: CatalogEntry, handle: string) => Promise<boolean>;
+  },
 ): Promise<AutoResult> {
   type Job = { id: string; field: string; source: SourceRow; text: string; rich: boolean };
   const jobs: Job[] = [];
+  // Items whose handle has no translation yet: one may be suggested from the title.
+  const wantHandle: { entry: CatalogEntry; source: SourceRow; title: string | null }[] = [];
   const kept: AutoResult["kept"] = [];
   let budget = Math.max(0, opts.capLeft);
   let skippedCap = 0;
@@ -460,6 +540,9 @@ export async function autoTranslateEntries(
     await syncEntry(repo, type, e, opts.now);
     const { sourceByField, trByField } = await entryRows(repo, type, e.id, locale);
     const only = opts.only?.[e.id] ? new Set(opts.only[e.id]) : null;
+    const hs = sourceByField.get(HANDLE_FIELD);
+    if (opts.handleFree && hs && e.fields[HANDLE_FIELD] && !trByField.has(HANDLE_FIELD) && (!only || only.has(HANDLE_FIELD)))
+      wantHandle.push({ entry: e, source: hs, title: trByField.get("title")?.value ?? null });
     for (const st of fieldStates(e.fields, trByField, locale)) {
       if (only && !only.has(st.field)) continue;
       if (st.status === "outdated" && !aiMayRewrite(st)) {
@@ -508,11 +591,26 @@ export async function autoTranslateEntries(
     if (d.from === "memory") fromMemory++;
     else fromAi++;
   }
+  // Handles: from the translated title (this run's, else the stored one), only
+  // where there is none, only when valid and free. Never from the AI directly.
+  let handles = 0;
+  const suggested = new Set<string>();
+  for (const w of wantHandle) {
+    const job = jobs.find((j) => j.id === w.entry.id && j.field === "title");
+    const fresh = job ? rows.find((r) => r.source_id === job.source.id)?.value : undefined;
+    const slug = slugifyHandle(fresh ?? w.title ?? "");
+    if (!slug || slug === w.entry.fields[HANDLE_FIELD] || handleProblem(slug) || suggested.has(slug)) continue;
+    if (!(await opts.handleFree!(w.entry, slug))) continue;
+    rows.push({ source_id: w.source.id, locale, value: slug, source_hash: w.source.source_hash, ai_hash: sourceHashOf(slug), status: "machine", updated_by: opts.who });
+    touched.add(w.entry.id);
+    suggested.add(slug);
+    handles++;
+  }
   if (rows.length) await repo.saveTranslations(rows);
   // Memory hits are free; everything else that was sent counts, answered or not.
   const memoryJobs = jobs.filter((j) => (j.rich ? okDoc : okShort).get(j.text)?.from === "memory").length;
   return {
-    translated: rows.length,
+    translated: rows.length - handles,
     fromMemory,
     fromAi,
     aiCalls: r1.aiCalls + r2.aiCalls,
@@ -521,6 +619,7 @@ export async function autoTranslateEntries(
     kept,
     skippedCap,
     touched: [...touched],
+    handles,
   };
 }
 

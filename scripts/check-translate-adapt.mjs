@@ -298,7 +298,8 @@ console.log("\n7. The `t` filter and the page, through the real renderer\n");
   const ar = await render("ar", { "general.hi": "أهلا (مخزنة)", "cart.items.other": "{{ count }} منتجات" });
   eq("t: stored translation → theme's ar.json → default file → key", pick(ar, "T"), "أهلا (مخزنة)|ملف القالب|Default only|general.nope|2 منتجات");
   ok("ar: <html lang=\"ar\" dir=\"rtl\">", /<html lang="ar" dir="rtl"/.test(ar));
-  eq("available_languages: published only, current links to the shop", pick(ar, "L"), "en=/shop/en;ar=/shop/;he=/shop/he;cur=ar");
+  // Localized URLs (phase 2): a non-default language's root is its own subfolder, also when it is the current one.
+  eq("available_languages: published only, each to its own folder", pick(ar, "L"), "en=/shop/en;ar=/shop/ar;he=/shop/he;cur=ar");
 
   const arNone = await render("ar", {});
   eq("no stored translations (tables missing): today's behaviour", pick(arNone, "T").split("|").slice(0, 3).join("|"), "أهلا (ملف)|ملف القالب|Default only");

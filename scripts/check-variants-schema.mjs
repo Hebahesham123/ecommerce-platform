@@ -243,9 +243,9 @@ ok("a renamed product's old address answers 301",
 ok("it is a permanent redirect, cached",
    /"Cache-Control": "public, max-age=3600"/.test(handler));
 ok("only a handle the catalogue does not know is looked up",
-   /if \(!known\.productByHandle\.has\(asked\)\)/.test(handler));
+   /if \(!known\.productByHandle\.has\((?:asked|wantedHandle)\)\)/.test(handler));
 ok("the query string survives the redirect",
-   /\$\{mount\}\/products\/\$\{encodeURIComponent\(to\)\}\$\{search\}/.test(handler));
+   /\$\{(?:mount|linkMount)\}\/products\/\$\{encodeURIComponent\((?:to|local)\)\}\$\{search\}/.test(handler));
 
 // The target is built from a bare handle, so there is no way to send a
 // shopper to another site - an open redirect on a storefront is a phishing

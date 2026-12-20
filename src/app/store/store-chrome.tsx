@@ -25,7 +25,7 @@ function writeLocaleCookie(l: Lang) {
   document.cookie = `${LOCALE_COOKIE}=${l};path=/;max-age=31536000;samesite=lax`;
 }
 
-export default function StoreChrome({ children }: { children: ReactNode }) {
+export default function StoreChrome({ children, shopRoots = {} }: { children: ReactNode; shopRoots?: Record<string, string> }) {
   const pathname = usePathname();
   // The language itself is resolved on the server (root layout reads the
   // storefront's `sf_locale`), so there is nothing to adopt here.
@@ -78,7 +78,7 @@ export default function StoreChrome({ children }: { children: ReactNode }) {
       {/* Popups: her own offer, or the campaign that fits this page. */}
       <OfferRuntime />
       <div className="store-theme min-h-screen bg-white text-ink">
-        <StoreHeader />
+        <StoreHeader shopRoots={shopRoots} />
         <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
         <footer className="border-t border-line py-8 text-center text-sm text-ink-soft">
           BeautyBar · بيوتي بار — © 2026
@@ -95,7 +95,7 @@ export default function StoreChrome({ children }: { children: ReactNode }) {
  * search / account / cart icons — so moving between /shop and /store doesn't
  * feel like two different sites.
  */
-function StoreHeader() {
+function StoreHeader({ shopRoots }: { shopRoots: Record<string, string> }) {
   const { lang, setLang } = useI18n();
   const ar = lang === "ar";
   const switchLang = () => {
@@ -105,9 +105,11 @@ function StoreHeader() {
   };
   const { count, setOpen } = useCart();
   const [menu, setMenu] = useState(false);
+  // The shop in the language shown (its subfolder for a non-default language).
+  const shopRoot = shopRoots[lang] ?? "/shop";
 
   const links: [string, string, string][] = [
-    ["/shop", "Home", "الرئيسية"],
+    [shopRoot, "Home", "الرئيسية"],
     ["/store", "Shop all", "كل المنتجات"],
     // The lives that were kept. A page nobody can reach from the shop is a
     // page nobody watches, however good the feed is.
@@ -152,7 +154,7 @@ function StoreHeader() {
             <button onClick={switchLang} className="rounded-full px-2 py-1.5 text-sm text-ink-muted hover:bg-surface-hover">
               {ar ? "EN" : "ع"}
             </button>
-            <Link href="/shop/search" aria-label={ar ? "بحث" : "Search"} className={icon}>
+            <Link href={`${shopRoot}/search`} aria-label={ar ? "بحث" : "Search"} className={icon}>
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
                 <circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" />
               </svg>

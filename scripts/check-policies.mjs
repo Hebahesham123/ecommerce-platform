@@ -362,7 +362,7 @@ console.log("\n5. Storefront: /policies/<handle> in the theme layout, shop.polic
 
   const svc = read("src/lib/theme-render-service.ts");
   ok("renderStorefront routes /policies/<handle> (404 when empty or unknown)", /segments\[0\] === "policies" && segments\.length === 2\)[\s\S]{0,120}policyRoute\(policies, segments\[1\][\s\S]{0,60}\?\? notFound\(\)/.test(svc));
-  ok("…in the shopper's language, and hands them to the theme", /localizedPolicies\(req\.language \?\? locale, mount\)/.test(svc) && /usedTranslations: used,\s*policies,/.test(svc));
+  ok("…in the shopper's language, and hands them to the theme", /localizedPolicies\(req\.language \?\? locale, (?:mount|linkMount)\)/.test(svc) && /usedTranslations: used,\s*policies,/.test(svc));
   const sm = read("src/app/sitemap.ts");
   ok("sitemap: the filled policies only", /filledPolicies\(await loadPolicies\(\)\)\.map\(\(d\) => d\.handle\)/.test(sm) && /\/policies\/\$\{handle\}/.test(read("src/lib/sitemap-entries.ts")));
 }

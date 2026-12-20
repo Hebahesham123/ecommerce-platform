@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 
 import StoreChrome from "./store-chrome";
+import { getStoreLanguages } from "@/lib/theme-i18n-server";
+import { publishedLanguages } from "@/lib/theme-i18n";
+import { languageMount } from "@/lib/localized-urls";
 
 /**
  * The shopper-facing half of the app, and its titles.
@@ -22,6 +25,10 @@ export const metadata: Metadata = {
   },
 };
 
-export default function StoreLayout({ children }: { children: React.ReactNode }) {
-  return <StoreChrome>{children}</StoreChrome>;
+export default async function StoreLayout({ children }: { children: React.ReactNode }) {
+  // Localized URLs: the shop's home in each published language ("/shop",
+  // "/shop/ar"), so "Home" and search go back to the shop in the language shown.
+  const languages = await getStoreLanguages().catch(() => []);
+  const shopRoots = Object.fromEntries(publishedLanguages(languages).map((l) => [l.code, languageMount("/shop", l.code, languages)]));
+  return <StoreChrome shopRoots={shopRoots}>{children}</StoreChrome>;
 }

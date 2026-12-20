@@ -1,4 +1,6 @@
 import type { MetadataRoute } from "next";
+import { alternates, blogPath, tableFor, type LocalizedHandles } from "@/lib/localized-urls";
+import { defaultLanguage, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
 
 export type SitemapEntry = MetadataRoute.Sitemap[number];
 
@@ -18,6 +20,13 @@ export type SitemapInput = {
   policies: string[] | null;
   /** Published blog posts. */
   posts: { slug: string; updatedAt?: string | null }[] | null;
+  /**
+   * Localized URLs: the store's languages and translated handles. With more
+   * than one published language every page is listed in each of them, with
+   * the others (and x-default) as xhtml:link alternates. Absent: one language.
+   */
+  languages?: LanguageRow[];
+  handles?: LocalizedHandles | null;
 };
 
 /**
@@ -29,10 +38,23 @@ export function sitemapEntries(input: SitemapInput): SitemapEntry[] {
   const { base, mount, now } = input;
   const out: SitemapEntry[] = [];
   const seen = new Set<string>();
-  const push = (url: string, extra: Omit<SitemapEntry, "url"> = {}) => {
+  const add = (url: string, extra: Omit<SitemapEntry, "url"> = {}) => {
     if (out.length >= MAX_SITEMAP_URLS || seen.has(url)) return;
     seen.add(url);
     out.push({ url, ...extra });
+  };
+  const languages = input.languages ?? [];
+  const multi = publishedLanguages(languages).length > 1;
+  // A storefront page (`${base}${mount}<path>`) in every language, each listing the others.
+  const push = (url: string, extra: Omit<SitemapEntry, "url"> = {}) => {
+    const inShop = url.startsWith(`${base}${mount}`) ? url.slice(base.length + mount.length) || "/" : null;
+    if (!multi || inShop === null) return add(url, extra);
+    const alts = alternates(inShop, mount, languages, input.handles);
+    const links: Record<string, string> = Object.fromEntries(Object.entries(alts).map(([k, v]) => [k, `${base}${v}`]));
+    // The default language's addresses are the ones listed before, unchanged ("/shop" for the home page).
+    const def = defaultLanguage(languages);
+    links[def] = links["x-default"] = alts[def] === `${mount}${inShop === "/" ? "/" : inShop}` || inShop === "/" ? url : links[def];
+    for (const l of publishedLanguages(languages)) add(links[l.code], { ...extra, alternates: { languages: links } });
   };
 
   push(`${base}${mount}`, { lastModified: now, changeFrequency: "daily", priority: 1 });
@@ -53,11 +75,23 @@ export function sitemapEntries(input: SitemapInput): SitemapEntry[] {
     if (handle) push(`${base}${mount}/policies/${handle}`, { changeFrequency: "yearly", priority: 0.3 });
   }
   if (input.posts) {
-    push(`${base}/store/blog`, { changeFrequency: "weekly", priority: 0.5 });
+    // The blog is its own pages (/store/blog), with the same language subfolders.
+    const blog = (slug: string | null, extra: Omit<SitemapEntry, "url">) => {
+      if (!multi) return add(`${base}${blogPath(null, slug)}`, extra);
+      const def = defaultLanguage(languages);
+      const links: Record<string, string> = {};
+      for (const l of publishedLanguages(languages)) {
+        const local = slug ? (tableFor(input.handles, "blog_post", l.code).toLocal.get(slug) ?? slug) : null;
+        links[l.code] = `${base}${blogPath(l.code === def ? null : l.code, local)}`;
+      }
+      links["x-default"] = links[def];
+      for (const l of publishedLanguages(languages)) add(links[l.code], { ...extra, alternates: { languages: links } });
+    };
+    blog(null, { changeFrequency: "weekly", priority: 0.5 });
     for (const post of input.posts) {
       if (!post.slug) continue;
       const updated = post.updatedAt ? new Date(post.updatedAt) : undefined;
-      push(`${base}/store/blog/${post.slug}`, {
+      blog(post.slug, {
         lastModified: updated && !Number.isNaN(updated.getTime()) ? updated : undefined,
         changeFrequency: "monthly",
         priority: 0.6,

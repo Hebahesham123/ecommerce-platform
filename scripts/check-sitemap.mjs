@@ -230,6 +230,43 @@ console.log("\n4. sitemap(): the route over the stub database");
   ok("  ...products are still listed", halfCold.includes("https://shop.example/shop/products/rose-serum"));
 }
 
+// ---- 5. languages (localized URLs) -------------------------------------------------------
+console.log("\n5. Every page in every published language, with alternates");
+{
+  const fresh = () => {
+    reset();
+    globalThis.__sitemapMemo = null;
+    globalThis.__localizedHandles = undefined;
+    if (globalThis.__themeI18nCaches) globalThis.__themeI18nCaches.lang = undefined;
+  };
+  fresh();
+  globalThis.__SM.tables.store_locales = [
+    { code: "en", is_default: true, published: true, position: 0 },
+    { code: "ar", is_default: false, published: true, position: 1 },
+    { code: "fr", is_default: false, published: false, position: 2 },
+  ];
+  globalThis.__SM.tables.products = [{ id: "px", handle: "rose-serum" }];
+  globalThis.__SM.tables.content_translations = [
+    { locale: "ar", value: "سيروم-الورد", source_id: "s1", translation_sources: { resource_type: "product", resource_id: "px", field: "handle", removed_at: null } },
+  ];
+  const entries = await sitemap();
+  const out = urls(entries).map((u) => decodeURI(u));
+  ok("the default language's addresses are unchanged", ["https://shop.example/shop", "https://shop.example/shop/products/rose-serum", "https://shop.example/shop/collections/skincare", "https://shop.example/shop/policies/refund-policy", "https://shop.example/store/blog/hello"].every((u) => out.includes(u)), out.join(" "));
+  ok("every page is listed in Arabic too, with its translated handle", ["https://shop.example/shop/ar", "https://shop.example/shop/ar/products/سيروم-الورد", "https://shop.example/shop/ar/products/lip-oil", "https://shop.example/shop/ar/collections/skincare", "https://shop.example/shop/ar/policies/refund-policy", "https://shop.example/store/ar/blog/hello"].every((u) => out.includes(u)), out.join(" "));
+  ok("an unpublished language is not listed", !out.some((u) => u.includes("/fr/")));
+  const rose = entries.find((e) => e.url === "https://shop.example/shop/products/rose-serum");
+  const alt = rose?.alternates?.languages ?? {};
+  eq("each entry lists the others (xhtml:link alternates) with x-default", Object.fromEntries(Object.entries(alt).map(([k, v]) => [k, decodeURI(v)])), { en: "https://shop.example/shop/products/rose-serum", ar: "https://shop.example/shop/ar/products/سيروم-الورد", "x-default": "https://shop.example/shop/products/rose-serum" });
+  const arRose = entries.find((e) => decodeURI(e.url) === "https://shop.example/shop/ar/products/سيروم-الورد");
+  ok("the Arabic entry carries the same alternates", JSON.stringify(arRose?.alternates) === JSON.stringify(rose?.alternates));
+  ok("no duplicate address", new Set(out).size === out.length);
+
+  fresh();
+  globalThis.__SM.tables.store_locales = [{ code: "en", is_default: true, published: true, position: 0 }];
+  const single = await sitemap();
+  ok("a store with one published language: no alternates, no language folders (as before)", single.every((e) => !e.alternates) && !single.some((e) => /\/shop\/[a-z]{2}\//.test(e.url)), urls(single).join(" "));
+}
+
 fs.rmSync(SD, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
