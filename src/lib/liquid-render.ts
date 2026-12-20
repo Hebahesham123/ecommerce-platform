@@ -1020,6 +1020,11 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       customer_accounts_optional: true,
       ...liquidShopPolicies(input.policies ?? []),
       metafields: {},
+      // Shopify's shop.published_locales: one shop_locale per published store
+      // language (iso_code, name, endonym_name, primary, root_url), the same
+      // objects as localization.available_languages. Theme language menus
+      // loop over either.
+      published_locales: availableLanguages,
     },
     request: {
       design_mode: false,

@@ -89,13 +89,15 @@ export function pickLanguage(cookie: string | null | undefined, rows: LanguageRo
 }
 
 /** A language as Shopify themes read it (localization.available_languages,
- *  localization.language, request.locale). `mount` is the storefront's own
- *  ("/shop"), not a language's. root_url (localized URLs):
+ *  localization.language, request.locale, shop.published_locales). `mount`
+ *  is the storefront's own ("/shop"), not a language's. root_url (localized
+ *  URLs), with no trailing slash (the slash form of a shop home is a 308):
  *   - another published language: its subfolder, <mount>/<code>;
- *   - the default language: <mount>/ when it is the one shown, else
- *     <mount>/<code>, which sets the language cookie and lands on <mount>/
- *     (the default language's addresses have no prefix, and answer to the
- *     cookie as they always did). */
+ *   - the default language: <mount> when it is the one shown, else
+ *     <mount>/<code>, which sets the language cookie and lands on <mount>
+ *     (the default language's addresses have no prefix and answer to the
+ *     cookie, so a plain <mount> seen from another language would show that
+ *     language again to a shopper whose cookie names it). */
 export function languageDrop(code: string, rows: LanguageRow[], current: string, mount: string) {
   const n = languageName(code);
   const primary = defaultLanguage(rows) === code;
@@ -104,7 +106,7 @@ export function languageDrop(code: string, rows: LanguageRow[], current: string,
     endonym_name: n.endonym,
     name: n.name,
     primary,
-    root_url: primary && code === current ? `${mount}/` : `${mount}/${code}`,
+    root_url: primary && code === current ? mount || "/" : `${mount}/${code}`,
   };
 }
 

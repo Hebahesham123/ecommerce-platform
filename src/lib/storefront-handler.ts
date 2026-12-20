@@ -135,6 +135,57 @@ function localeRedirect(loc: string, to: string): Response {
 export const THEME_LANGUAGE_SELECTOR =
   'form.shopify-form--localization,localization-form,[name="locale_code"],[name="language_code"],[data-locale-selector],[data-language-selector]';
 
+/** What counts as a language a shopper can pick inside such a selector: an
+ *  <option>, a locale_code / language_code button, radio or submit, an item
+ *  marked data-value / data-locale / data-language / hreflang, or a link. A
+ *  hidden locale_code field and the button that opens the menu are not. */
+export const THEME_LANGUAGE_OPTIONS =
+  'option,button[name="locale_code"],button[name="language_code"],input[type="radio"][name="locale_code"],input[type="radio"][name="language_code"],input[type="submit"][name="locale_code"],input[type="submit"][name="language_code"],[data-value],[data-locale],[data-language],[hreflang],a[href]';
+
+/** Whether the theme's own language selector offers at least one language.
+ *  A selector rendered with no options at all (a menu whose loop found
+ *  nothing) does not count: the floating toggle stays. Each match is looked
+ *  at within its form when it has one. Also page-script source (toString):
+ *  plain ES5, nothing from outside. */
+export function themeSelectorUsable(
+  doc: { querySelectorAll(s: string): ArrayLike<any> },
+  sel: string,
+  opts: string,
+): boolean {
+  var els = doc.querySelectorAll(sel);
+  for (var i = 0; i < els.length; i++) {
+    var e = els[i];
+    if (e.matches && e.matches(opts)) return true;
+    var scope = (e.closest && e.closest("form")) || e;
+    if (scope.querySelectorAll(opts).length) return true;
+  }
+  return false;
+}
+
+/** A storefront link as the page's language has it. On a page under
+ *  <base>/<lang>/, a link to <base>/… that is not already under a language's
+ *  folder (any published code, the default's included: <base>/en is the way
+ *  back to the default language) gets <base>/<lang>; anything else, and every
+ *  link when `lang` is empty, is left as it is. `origin` lets same-site
+ *  absolute links through too. Also page-script source (toString). */
+export function prefixedLink(href: string, base: string, lang: string, langs: string[], origin: string): string {
+  if (typeof href !== "string" || !href || !lang || !base) return href;
+  var abs = "";
+  var h = href;
+  if (origin && h.indexOf(origin + "/") === 0) {
+    abs = origin;
+    h = h.slice(origin.length);
+  }
+  if (h !== base && h.indexOf(base + "/") !== 0 && h.indexOf(base + "?") !== 0 && h.indexOf(base + "#") !== 0) return href;
+  var rest = h.slice(base.length);
+  var m = rest.match(/^\/([^\/?#]*)/);
+  if (m) {
+    var seg = m[1].toLowerCase();
+    for (var i = 0; i < langs.length; i++) if (seg === String(langs[i]).toLowerCase()) return href;
+  }
+  return abs + base + "/" + lang + rest;
+}
+
 /** Injected on every storefront page.
  *  - Language: the theme's own selector posts to /localization (see
  *    liquid-render's {% form 'localization' %}); clicking one of its items
@@ -157,7 +208,7 @@ function localizationScript(
   translate = true,
   langs: string[] = ["en", "ar"],
   def = "en",
-  page?: { language: string; alternates: Record<string, string> | null },
+  page?: { language: string; alternates: Record<string, string> | null; base?: string },
 ): string {
   const keepMap = JSON.stringify(Object.fromEntries(keep.map((s) => [s, 1]))).replace(/</g, "\\u003c");
   // Localized URLs: the page's own language (its subfolder wins over the
@@ -167,7 +218,8 @@ function localizationScript(
   const pageLang = page ? JSON.stringify(page.language) : "''";
   const alts = JSON.stringify(page?.alternates ?? {}).replace(/</g, "\\u003c");
   return `<script>(function(){
-var M=${JSON.stringify(mount)};
+var M=${JSON.stringify(mount)},B=${JSON.stringify(page?.base ?? "")};
+var USABLE=(${USABLE_FN}),RELINK=(${RELINK_FN}),OPTS=${JSON.stringify(THEME_LANGUAGE_OPTIONS)};
 var KEEP=${keepMap};
 var SEL=${JSON.stringify(THEME_LANGUAGE_SELECTOR)};
 var LANGS=${JSON.stringify(langs).replace(/</g, "\\u003c")},DEF=${JSON.stringify(def)},RTL=${JSON.stringify(RTL_LANGUAGES)},ALT=${alts},PL=${pageLang};
@@ -179,13 +231,16 @@ function pub(v){v=String(v||'').toLowerCase();if(LANGS.indexOf(v)>=0)return v;va
 document.addEventListener('click',function(e){var t=e.target&&e.target.closest&&e.target.closest('[data-value],[data-locale],[data-language],[hreflang]');if(!t||!t.closest(SEL+',[data-locale-selector],[data-language-selector]'))return;var v=(t.getAttribute('data-value')||t.getAttribute('data-locale')||t.getAttribute('data-language')||t.getAttribute('hreflang'));v=pub(v);if(!v)return;e.preventDefault();e.stopPropagation();if(v!==L)setLoc(v)},true);
 function fixedAt(x,y,b){var els=document.elementsFromPoint?document.elementsFromPoint(x,y):[];for(var i=0;i<els.length;i++){var e=els[i];if(e===b||b.contains(e))continue;for(var n=e;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement){var p=getComputedStyle(n).position;if(p==='fixed'||p==='sticky'){var r=n.getBoundingClientRect();if(r.height<window.innerHeight*0.6)return n}}}return null}
 function place(b){var bottom=18;for(var k=0;k<6;k++){b.style.bottom=bottom+'px';var r=b.getBoundingClientRect();var hit=fixedAt(r.left+r.width/2,r.top+r.height/2,b)||fixedAt(r.left+3,r.top+3,b)||fixedAt(r.right-3,r.bottom-3,b);if(!hit)return;bottom=Math.max(bottom+8,Math.ceil(window.innerHeight-hit.getBoundingClientRect().top)+10)}}
-function toggle(){var b=document.getElementById('sf-lang-toggle');if(document.querySelector(SEL)){if(b)b.remove();return}if(b||LANGS.length<2)return;var NX=LANGS[(LANGS.indexOf(L)+1)%LANGS.length];b=document.createElement('button');b.id='sf-lang-toggle';b.type='button';b.textContent=NX==='ar'?'\\u0639\\u0631\\u0628\\u064a':NX.toUpperCase();b.style.cssText='position:fixed;z-index:2147483000;bottom:18px;'+(RTL.indexOf(L.split('-')[0])>=0?'left':'right')+':18px;min-width:54px;height:44px;padding:0 14px;border-radius:24px;border:none;background:#111;color:#fff;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.28)';b.onclick=function(){setLoc(NX)};document.body.appendChild(b);place(b);window.addEventListener('resize',function(){place(b)});setTimeout(function(){place(b)},1500);setTimeout(function(){place(b)},4000)}
-function boot(){toggle();setTimeout(toggle,1200)}
+function toggle(){var b=document.getElementById('sf-lang-toggle');if(USABLE(document,SEL,OPTS)){if(b)b.remove();return}if(b||LANGS.length<2)return;var NX=LANGS[(LANGS.indexOf(L)+1)%LANGS.length];b=document.createElement('button');b.id='sf-lang-toggle';b.type='button';b.textContent=NX==='ar'?'\\u0639\\u0631\\u0628\\u064a':NX.toUpperCase();b.style.cssText='position:fixed;z-index:2147483000;bottom:18px;'+(RTL.indexOf(L.split('-')[0])>=0?'left':'right')+':18px;min-width:54px;height:44px;padding:0 14px;border-radius:24px;border:none;background:#111;color:#fff;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.28)';b.onclick=function(){setLoc(NX)};document.body.appendChild(b);place(b);window.addEventListener('resize',function(){place(b)});setTimeout(function(){place(b)},1500);setTimeout(function(){place(b)},4000)}
+var PFX=B&&PL&&PL!==DEF&&LANGS.indexOf(PL)>=0&&(location.pathname+'/').indexOf(B+'/'+PL+'/')===0;
+function relink(){if(!PFX)return;var as=document.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){var h=as[i].getAttribute('href'),n=RELINK(h,B,PL,LANGS,location.origin);if(n!==h)as[i].setAttribute('href',n)}}
+var rlT=0;function relinkSoon(){if(!rlT)rlT=setTimeout(function(){rlT=0;relink()},150)}
+function boot(){toggle();setTimeout(toggle,1200);if(PFX){relink();new MutationObserver(relinkSoon).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['href']})}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 var de=document.documentElement;de.setAttribute('lang',L);if(RTL.indexOf(L.split('-')[0])>=0)de.setAttribute('dir','rtl');
 if(L!=='ar')return;
 var PF=(${PRICE_FN});
-function skip(n){var p=n.parentNode,t=p&&p.nodeName;return t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA'}
+function skip(n){var p=n.parentNode,t=p&&p.nodeName;return t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA'||!!(p&&p.closest&&p.closest(SEL))}
 function priceNode(n){var s=n.nodeValue;if(!s||skip(n)||!/[0-9\\u0660-\\u0669]/.test(s))return;var t=PF(s);if(t!==s)n.nodeValue=t}
 function prices(root){if(!root)return;if(root.nodeType===3){priceNode(root);return}if(root.nodeType!==1)return;var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n;while(n=w.nextNode())priceNode(n)}
 var TR=${translate ? "true" : "false"};
@@ -207,6 +262,9 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 
 /** money-format's arabicPriceText, as page-script source. */
 const PRICE_FN = arabicPriceText.toString();
+/** The theme-selector check and the link prefixer above, as page-script source. */
+const USABLE_FN = themeSelectorUsable.toString();
+const RELINK_FN = prefixedLink.toString();
 
 /** A shared edge-cached page always ships the cart-LESS variant, so its cart
  *  badge reads empty. This tiny script re-syncs the common cart-count elements
@@ -1678,7 +1736,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     for (const t of res.translated ?? []) if (/[A-Za-z]/.test(t)) keepAsIs.push(t.trim());
   }
   const machineOn = machineTranslationAllowed(path) && mode !== "off";
-  const inject = `${mountPathScript(linkMount)}${stockGuard}${variantGallery}${localizationScript(linkMount, keepAsIs, machineOn, publishedLanguages(languages).map((l) => l.code), defaultLanguage(languages), { language, alternates: alts })}${cartSync}${accountLinkScript(linkMount)}${alsoLikeScript(linkMount)}${navLinksScript(linkMount, language)}${nudge}${counter}`;
+  const inject = `${mountPathScript(linkMount)}${stockGuard}${variantGallery}${localizationScript(linkMount, keepAsIs, machineOn, publishedLanguages(languages).map((l) => l.code), defaultLanguage(languages), { language, alternates: alts, base: config.mount })}${cartSync}${accountLinkScript(linkMount)}${alsoLikeScript(linkMount)}${navLinksScript(linkMount, language)}${nudge}${counter}`;
   const withLoc = res.html.includes("</body>")
     ? res.html.replace(/<\/body>/i, `${inject}</body>`)
     : res.html + inject;
