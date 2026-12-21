@@ -243,8 +243,15 @@ ok("createTheme takes a preset", /createTheme\([\s\S]{0,220}?preset\?: PresetKey
  * Montre brand is BeautyBar with a Montre name -- the exact thing this exists
  * to avoid, and it would look like it worked.
  */
+/*
+ * Anchored to the ASSIGNMENT, not to the surrounding shape. The first version
+ * matched "const preset = presetTheme(...)" plus the "if (!source)" fallback,
+ * which both survive `let source = null` -- so the mutation that makes a new
+ * Montre brand come out as a copy of BeautyBar passed.
+ */
 ok("a preset wins over copying the live theme in createBrand",
-   /const preset = presetTheme\(opts\?\.preset\);[\s\S]{0,260}?if \(!source\) \{/.test(service));
+   /let source: AppTheme \| null = preset;/.test(service) &&
+   /if \(!source\) \{[\s\S]{0,220}?await readTheme\(sourceId\)/.test(service));
 ok("and over copying in createTheme",
    /const source = preset \?\? \(sourceId \? await readTheme\(sourceId\) : null\)/.test(service));
 ok("a preset theme is named after the preset, not after what it did not copy",
@@ -268,6 +275,16 @@ ok("it offers them for a new app and for a new theme",
    (screen.match(/PRESET_KEYS\.map/g) ?? []).length >= 2);
 ok("plain Add still copies, by passing no preset",
    /addBrand\(name\.trim\(\), null\)/.test(screen) && /addTheme\(b\.id, null\)/.test(screen));
+/*
+ * ...and the preset buttons actually take the preset path. Checking only that
+ * the buttons EXIST left them free to call the plain copy -- a Montre button
+ * that makes a BeautyBar app, which is the whole failure, silently.
+ */
+ok("the new-app preset button creates from the preset",
+   /onClick=\{\(\) => onAddPresetBrand\(key\)\}/.test(screen) &&
+   /function onAddPresetBrand[\s\S]{0,420}?addBrand\(name\.trim\(\), key\)/.test(screen));
+ok("the new-theme preset button creates from the preset",
+   /onClick=\{\(\) => run\(`brand:\$\{b\.id\}`, \(\) => addTheme\(b\.id, key\)\)\}/.test(screen));
 ok("the button says what it does, in both languages",
    /app_preset_hint/.test(screen) &&
    /app_preset_hint:[\s\S]{0,260}?ar:[\s\S]{0,260}?en:/.test(read("src/lib/i18n.tsx")));
