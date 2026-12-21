@@ -759,17 +759,20 @@ function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | 
     setNote(null);
     const r = await saveSenderAction({ host, port, user, pass, fromEmail: fromEmail || user, fromName });
     setBusy(false);
-    if (!r.ok) return setNote({ ok: false, text: r.error });
+    if (!r.ok) return setNote({ ok: false, text: errText(r.error, ar) });
     setPass("");
-    setNote({ ok: true, text: ar ? "تم الحفظ. أرسلي رسالة تجريبية للتأكد." : "Saved. Send a test to make sure it works." });
+    setNote({ ok: true, text: ar ? "تم الحفظ. يمكن إرسال رسالة تجريبية للتأكد من أن البريد يعمل." : "Saved. Send a test to make sure it works." });
     onSaved();
   }
+  // Test what is on screen (saved or not): an empty password field means the saved one.
   async function test() {
     setBusy(true);
     setNote(null);
-    const r = await testSenderAction(testTo);
+    const r = await testSenderAction(testTo, { host, port, user, pass, fromEmail: fromEmail || user, fromName });
     setBusy(false);
-    setNote(r.ok ? { ok: true, text: ar ? `وصلت؟ أُرسلت إلى ${testTo}` : `Sent to ${testTo} — check the inbox (and spam).` } : { ok: false, text: errText(r.error, ar) });
+    if (!r.ok) return setNote({ ok: false, text: errText(r.error, ar) });
+    const unsaved = r.data.unsaved ? (ar ? " هذه البيانات لم تُحفظ بعد: يلزم الضغط على «حفظ» لاستخدامها في الإرسال." : " These settings aren't saved yet: press Save to send with them.") : "";
+    setNote({ ok: true, text: (ar ? `أُرسلت رسالة تجريبية إلى ${testTo}. يمكن التحقق من صندوق الوارد (والرسائل غير المرغوب فيها).` : `Sent to ${testTo} — check the inbox (and spam).`) + unsaved });
   }
 
   return (
@@ -784,8 +787,8 @@ function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | 
       </div>
       <p className="mb-4 text-xs leading-relaxed text-ink-soft">
         {ar
-          ? "الرسائل تُرسل من بريد المتجر نفسه. لـ Gmail أو Outlook مع التحقق بخطوتين استخدمي «كلمة مرور التطبيق» وليس كلمة مرور الحساب."
-          : "Emails go out from the store's own mailbox. For Gmail, or Outlook with two-step sign-in, use an app password, not the account password."}
+          ? "الرسائل تُرسل من بريد المتجر نفسه. مع Gmail، أو Outlook مع التحقق بخطوتين، يلزم استخدام «كلمة مرور التطبيق» (16 حرفاً) وليس كلمة مرور الحساب، واسم المستخدم هو عنوان البريد نفسه. زر «اختبار» يجرّب البيانات المكتوبة هنا حتى قبل الحفظ."
+          : "Emails go out from the store's own mailbox. For Gmail, or Outlook with two-step sign-in, use an app password (16 letters), not the account password; the username is the email address itself. Test tries what's typed here, even before you save."}
       </p>
       <div className="grid gap-3 md:grid-cols-2">
         <label className="block md:col-span-2">
@@ -817,7 +820,7 @@ function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | 
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "البريد (اسم المستخدم)" : "Email address (username)"}</span>
-          <input value={user} onChange={(e) => setUser(e.target.value.trim())} placeholder="hello@yourstore.com" className={input} dir="ltr" />
+          <input value={user} onChange={(e) => setUser(e.target.value.trim())} placeholder="hello@yourstore.com" className={input} dir="ltr" name="smtp-username" autoComplete="off" data-1p-ignore data-lpignore="true" />
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-ink-muted">{ar ? "كلمة المرور" : "Password"}</span>
@@ -825,9 +828,12 @@ function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | 
             type="password"
             value={pass}
             onChange={(e) => setPass(e.target.value)}
-            placeholder={sender?.hasPassword ? (ar ? "محفوظة — اتركيها فارغة للإبقاء عليها" : "Saved — leave empty to keep it") : ""}
+            placeholder={sender?.hasPassword ? (ar ? "محفوظة — ترك الحقل فارغاً يُبقي عليها" : "Saved — leave empty to keep it") : ""}
             className={input}
+            name="smtp-app-password"
             autoComplete="new-password"
+            data-1p-ignore
+            data-lpignore="true"
             dir="ltr"
           />
         </label>
@@ -843,8 +849,8 @@ function SenderTab({ ar, sender, onSaved }: { ar: boolean; sender: SenderView | 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <button onClick={save} disabled={busy || !host || !user} className="btn-primary h-9 px-4 text-sm">{ar ? "حفظ" : "Save"}</button>
         <div className="ms-auto flex items-center gap-2">
-          <input value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder={ar ? "أرسلي تجربة إلى…" : "Send a test to…"} className={`${input} w-56`} dir="ltr" />
-          <button onClick={test} disabled={busy || !testTo || !sender?.configured} className="btn-outline h-9 px-3 text-sm">{ar ? "اختبار" : "Test"}</button>
+          <input value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder={ar ? "إرسال تجربة إلى…" : "Send a test to…"} className={`${input} w-56`} dir="ltr" />
+          <button onClick={test} disabled={busy || !testTo || !host || !user || !(pass || sender?.hasPassword)} className="btn-outline h-9 px-3 text-sm">{ar ? "اختبار" : "Test"}</button>
         </div>
       </div>
       {note && <p className={`mt-3 text-sm ${note.ok ? "text-emerald-700" : "text-rose-600"}`} dir="auto">{note.text}</p>}
@@ -886,7 +892,7 @@ function UtmDefaultsCard({ ar }: { ar: boolean }) {
       <h3 className="text-[15px] font-semibold text-ink">{ar ? "قيم UTM الافتراضية" : "Default UTMs"}</h3>
       <p className="mt-1 text-sm text-ink-muted">
         {ar
-          ? "بتتضاف لروابط كل الإيميلات، علشان الزيارات تظهر في التحليلات. utm_campaign بيبقى اسم الإيميل ورقم الحملة. وتقدري تغيّريها لإيميل واحد من ⋯ ← تعديل UTM."
+          ? "بتتضاف لروابط كل الإيميلات، علشان الزيارات تظهر في التحليلات. utm_campaign بيبقى اسم الإيميل ورقم الحملة. ويمكن تغييرها لإيميل واحد من ⋯ ← تعديل UTM."
           : "Added to the links of every email so visits show up in Analytics. utm_campaign is the email's name and campaign ID. Change them for one email from ⋯ → Edit UTM parameters."}
       </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">

@@ -2,6 +2,7 @@ import "server-only";
 
 import nodemailer from "nodemailer";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { cleanSmtpPassword } from "@/lib/smtp-password";
 
 /**
  * Transactional email over SMTP — used to send an order's invoice from the
@@ -47,7 +48,7 @@ export async function readSmtp(): Promise<SmtpConfig | null> {
   const host = s(cfg.host) || env.SMTP_HOST || "smtp.office365.com";
   const port = Number(s(cfg.port) || env.SMTP_PORT || 587);
   const user = s(cfg.user) || env.SMTP_USER || "";
-  const pass = s(cfg.pass) || env.SMTP_PASS || "";
+  const pass = cleanSmtpPassword(s(cfg.pass) || env.SMTP_PASS || "");
   const fromEmail = s(cfg.fromEmail) || env.SMTP_FROM || user;
   const fromName = s(cfg.fromName) || env.SMTP_FROM_NAME || "";
   if (!user || !pass) return null; // not set up yet
@@ -74,7 +75,7 @@ export async function smtpMissing(): Promise<("user" | "pass")[]> {
   }
   const out: ("user" | "pass")[] = [];
   if (!(s(cfg.user) || env.SMTP_USER)) out.push("user");
-  if (!(s(cfg.pass) || env.SMTP_PASS)) out.push("pass");
+  if (!cleanSmtpPassword(s(cfg.pass) || env.SMTP_PASS || "")) out.push("pass");
   return out;
 }
 

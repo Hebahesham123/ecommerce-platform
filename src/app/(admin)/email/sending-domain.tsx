@@ -53,7 +53,7 @@ export function SendingDomainCard({ ar, onChanged }: { ar: boolean; onChanged: (
       ok: true,
       text:
         kind === "setup"
-          ? L("Domain added. Add the records below at your DNS host, then press Check.", "الدومين اتضاف. ضيفي السجلات اللي تحت عند مزوّد الـ DNS وبعدين دوسي «تحقق».")
+          ? L("Domain added. Add the records below at your DNS host, then press Check.", "الدومين اتضاف. السجلات اللي تحت بتتضاف عند مزوّد الـ DNS، وبعدها زرار «تحقق».")
           : kind === "check"
             ? r.data.domain?.verified
               ? L("Verified.", "اتأكد.")
@@ -88,7 +88,7 @@ export function SendingDomainCard({ ar, onChanged }: { ar: boolean; onChanged: (
       <p className="mt-1 text-sm text-ink-muted">
         {L(
           "Send campaigns from your own domain through Amazon SES: fast enough for big lists, and inboxes trust it. Until the domain is verified, campaigns keep using the mailbox above.",
-          "ابعتي الحملات من الدومين بتاعك عن طريق Amazon SES: سريع كفاية للقوائم الكبيرة وصناديق البريد بتثق فيه. لحد ما الدومين يتأكد، الحملات بتفضل تطلع من البريد اللي فوق.",
+          "إرسال الحملات من الدومين بتاعك عن طريق Amazon SES: سريع كفاية للقوائم الكبيرة وصناديق البريد بتثق فيه. لحد ما الدومين يتأكد، الحملات بتفضل تطلع من البريد اللي فوق.",
         )}
       </p>
 
@@ -111,7 +111,7 @@ export function SendingDomainCard({ ar, onChanged }: { ar: boolean; onChanged: (
           <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="beautybar.com" dir="ltr" className={input} disabled={!v.sesAvailable} />
         </label>
         <button onClick={() => run("setup")} disabled={!v.sesAvailable || !domain.trim() || busy !== "" || domain.trim().toLowerCase() === s.domain} className="btn-primary h-10 px-4 text-sm disabled:opacity-40">
-          {busy === "setup" ? "…" : s.domain ? L("Change domain", "غيّري الدومين") : L("Set up domain", "ضيفي الدومين")}
+          {busy === "setup" ? "…" : s.domain ? L("Change domain", "تغيير الدومين") : L("Set up domain", "إضافة الدومين")}
         </button>
       </div>
 
@@ -124,7 +124,7 @@ export function SendingDomainCard({ ar, onChanged }: { ar: boolean; onChanged: (
             <span className="flex-1" />
             <button onClick={() => run("check")} disabled={busy !== ""} className="btn-outline h-8 px-3 text-xs">{busy === "check" ? "…" : L("Check", "تحقق")}</button>
           </div>
-          <p className="mb-2 text-xs text-ink-soft">{L("Add these records at your DNS host (where you bought the domain, or Cloudflare).", "ضيفي السجلات دي عند مزوّد الـ DNS (المكان اللي اشتريتي منه الدومين أو Cloudflare).")}</p>
+          <p className="mb-2 text-xs text-ink-soft">{L("Add these records at your DNS host (where you bought the domain, or Cloudflare).", "السجلات دي بتتضاف عند مزوّد الـ DNS (المكان اللي الدومين اتشرى منه، أو Cloudflare).")}</p>
           <div className="overflow-x-auto rounded-lg border border-line">
             <table className="w-full min-w-[640px] text-xs" dir="ltr">
               <thead>
@@ -159,7 +159,7 @@ export function SendingDomainCard({ ar, onChanged }: { ar: boolean; onChanged: (
             {from && !fromOk && <span className="mt-1 block text-xs text-rose-600">{errText("from_not_on_domain", ar)}</span>}
           </label>
           <fieldset>
-            <legend className="mb-1 block text-xs font-medium text-ink-muted">{L("Send campaigns with", "ابعتي الحملات عن طريق")}</legend>
+            <legend className="mb-1 block text-xs font-medium text-ink-muted">{L("Send campaigns with", "إرسال الحملات عن طريق")}</legend>
             <div className="flex flex-col gap-1.5 text-sm text-ink">
               <label className="flex items-center gap-2"><input type="radio" checked={driver === "smtp"} onChange={() => setDriver("smtp")} /> {L("Store mailbox (SMTP)", "بريد المتجر (SMTP)")}</label>
               <label className={`flex items-center gap-2 ${verified ? "" : "opacity-50"}`}>
