@@ -381,6 +381,10 @@ const dict = {
   app_brands: { ar: "التطبيقات", en: "Apps" },
   add_app: { ar: "إضافة تطبيق", en: "Add app" },
   add_app_theme: { ar: "إضافة مظهر", en: "Add theme" },
+  app_preset_hint: {
+    ar: "يبدأ بألوان هذه الماركة وأقسامها، بدل نسخة من المظهر الحالي",
+    en: "Starts with this brand's own colours and sections, instead of a copy of the current theme",
+  },
   app_default_brand: { ar: "الافتراضي", en: "Default" },
   app_make_default: { ar: "اجعله الافتراضي", en: "Make default" },
   app_bundle_id: { ar: "معرّف الحزمة", en: "Bundle id" },
