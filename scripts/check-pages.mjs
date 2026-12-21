@@ -131,6 +131,12 @@ ok("no suggestion is a handle the shop already answers",
 const actions = read("src/app/(admin)/online-store/pages/actions.ts");
 const exported = [...actions.matchAll(/export async function (\w+)/g)].map((m) => m[1]);
 ok("there are actions to guard", exported.length >= 4);
+/*
+ * Named, not just counted. The loop below guards whatever it finds, so
+ * renaming an action away kept every assertion true while the screen lost it.
+ */
+for (const name of ["listPages", "savePage", "deletePage", "setPagePublished"])
+  ok(`${name} exists`, exported.includes(name));
 for (const name of exported) {
   const at = actions.indexOf(`export async function ${name}`);
   const next = actions.indexOf("export async function ", at + 1);
