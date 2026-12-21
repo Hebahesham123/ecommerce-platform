@@ -32,6 +32,9 @@ import {
   type HardScan,
 } from "./hardcoded-actions";
 import { deleteGlossaryTerm, listGlossary, saveGlossaryTerm, type GlossaryTerm } from "./glossary-actions";
+import { getCatalogProgress, type CatalogProgress } from "./catalog-actions";
+import { CATALOG_LABEL, CatalogPanel } from "./catalog-panel";
+import { CATALOG_KINDS, isCatalogKind, type CatalogKind } from "@/lib/catalog-i18n";
 
 const PAGE = 50;
 
@@ -43,10 +46,21 @@ function errorText(e: string, ar: boolean): string {
       "The translation tables don't exist yet: apply migrations 0095 and 0096 on the server. The store works as before until then.",
     ],
     not_configured: ["قاعدة البيانات غير متصلة.", "The database is not configured."],
-    no_theme: ["لا يوجد قالب منشور.", "No published theme."],
+    no_theme: ["لا يوجد قالب.", "No theme."],
+    bad_kind: ["نوع غير معروف.", "Unknown type."],
     not_liquid: ["القالب المنشور ليس قالب Liquid.", "The published theme isn't a Liquid theme."],
     not_scanned: ["لم يُفحص القالب بعد: يلزم الضغط على «إعادة فحص القالب».", "The theme hasn't been scanned yet: press “Re-scan theme”."],
     cap_reached: ["تم الوصول إلى الحد اليومي للترجمة الآلية.", "Today's auto-translate cap is reached."],
+    ai_off: ["الذكاء الاصطناعي غير مفعّل: يلزم تفعيله من الإعدادات.", "AI is off: turn it on in Settings."],
+    bad_id: ["معرّف غير صالح.", "Invalid id."],
+    describe_has_description: ["للمنتج وصف بالفعل؛ الأوصاف الموجودة لا تُستبدل.", "The product already has a description; existing descriptions are never replaced."],
+    describe_described_meanwhile: ["أُضيف وصف للمنتج أثناء الكتابة؛ لم يُستبدل.", "A description was added meanwhile; it was kept."],
+    describe_variants_differ: [
+      "تعذّرت الكتابة: بيانات أحد المتغيرات تختلف عن المنتج (العنوان أو العلامة أو النوع أو الحالة أو الوسوم). يلزم توحيدها أولاً من «فحص نصوص المنتجات».",
+      "Skipped: a variant differs from the product (title, vendor, type, status or tags). Align them first in Product text checks.",
+    ],
+    describe_no_answer: ["لم يُرجع الذكاء الاصطناعي وصفاً؛ لم يُحفظ شيء.", "The AI returned no description; nothing was saved."],
+    describe_not_found: ["المنتج غير موجود.", "Product not found."],
     bad_cap: ["الحد اليومي رقم من 1 إلى 20000.", "The daily cap must be a number from 1 to 20000."],
     bad_lineage: ["اسم عائلة القالب غير صالح.", "Invalid theme family name."],
     bad_language: ["لغة غير صالحة.", "Invalid language."],
@@ -62,6 +76,18 @@ function errorText(e: string, ar: boolean): string {
       "Rejected: placeholders like {{ count }} must stay exactly as they are.",
     ],
     rejected_html: ["مرفوضة: يجب أن تبقى وسوم HTML كما هي.", "Rejected: the HTML tags must stay as they are."],
+    rejected_handle_taken: [
+      "معرّف الرابط مستخدم لعنصر آخر بهذه اللغة؛ المطلوب معرّف مختلف.",
+      "That URL handle is already used by another item in this language; a different one is needed.",
+    ],
+    rejected_handle_spaces: ["معرّف الرابط بلا مسافات؛ الشرطة (-) بدل المسافة.", "A URL handle has no spaces; use a hyphen (-) instead."],
+    rejected_handle_uppercase: ["معرّف الرابط بأحرف صغيرة فقط.", "A URL handle is lowercase only."],
+    rejected_handle_characters: [
+      "معرّف الرابط: حروف وأرقام وشرطات (-) فقط، بلا تشكيل أو رموز.",
+      "A URL handle has only letters, digits and hyphens (-), no diacritics or symbols.",
+    ],
+    rejected_handle_hyphens: ["معرّف الرابط لا يبدأ ولا ينتهي بشرطة، ولا يحوي شرطتين متتاليتين.", "A URL handle can't start or end with a hyphen or have two in a row."],
+    rejected_handle_too_long: ["معرّف الرابط أطول من 120 حرفاً.", "A URL handle is at most 120 characters."],
     rejected_length: ["مرفوضة: الترجمة أطول بكثير من النص الأصلي.", "Rejected: much longer than the original."],
     rejected_gendered: [
       "مرفوضة: صيغة أمر بالمذكر؛ المطلوب صيغة محايدة (مصدر أو اسم).",
@@ -95,9 +121,15 @@ const KIND_LABEL: Record<Kind, { ar: string; en: string; hint: [string, string] 
   settings: { ar: "إعدادات القالب", en: "Theme settings", hint: ["العناوين والنصوص المكتوبة في المخصِّص", "Headings and text typed in the customizer"] },
   menus: { ar: "القوائم", en: "Menus", hint: ["عناوين عناصر قوائم التنقل", "Navigation menu item titles"] },
   shop: { ar: "بيانات المتجر", en: "Store details", hint: ["اسم المتجر ووصفه", "The shop's name and description"] },
+  policies: { ar: "السياسات", en: "Policies", hint: ["سياسات المتجر من الإعدادات ← السياسات", "The store's policies, from Settings > Policies"] },
 };
 
 type Rejected = { id: string; field: string; reason: string; value?: string };
+
+/** Everything the hub translates: the store's catalogue, then the theme and the store's own text (Shopify's order). */
+type HubKind = CatalogKind | Kind;
+const HUB_KINDS: HubKind[] = [...CATALOG_KINDS, "keys", "settings", "menus", "shop", "policies"];
+const isHubKind = (k: unknown): k is HubKind => HUB_KINDS.includes(k as HubKind);
 type Tab = "translate" | "hardcoded" | "glossary";
 
 export default function TranslateAdaptPage() {
@@ -110,13 +142,22 @@ export default function TranslateAdaptPage() {
   const [busy, setBusy] = useState(false);
   const [locale, setLocale] = useState<string>("");
   const [lineage, setLineage] = useState("");
+  // The theme picker: null = the published theme.
+  const [themeId, setThemeId] = useState<string | null>(null);
+  const catalogDirty = useRef(false);
+  // ?type=products (the sidebar's link) opens that type.
+  const [initialKind, setInitialKind] = useState<HubKind | null>(null);
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("type");
+    setInitialKind(isHubKind(t) ? t : "products");
+  }, []);
 
   const loadOverview = useCallback(async () => {
-    const r = await getTranslateOverview();
+    const r = await getTranslateOverview(themeId);
     if (!r.ok) return setError(r.error);
     setOv(r.data);
     setLocale((cur) => cur || r.data.targets[0]?.code || "");
-  }, []);
+  }, [themeId]);
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
@@ -134,7 +175,7 @@ export default function TranslateAdaptPage() {
 
   const rescan = () =>
     act(async () => {
-      const r = await rescanCurrentTheme();
+      const r = await rescanCurrentTheme(ov?.theme?.id);
       if (!r.ok) return setError(r.error);
       const d = r.data;
       setNote(
@@ -153,9 +194,9 @@ export default function TranslateAdaptPage() {
 
   const confirmLineage = () =>
     act(async () => {
-      const r = await setThemeLineage(lineage);
+      const r = await setThemeLineage(lineage, ov?.theme?.id);
       if (!r.ok) return setError(r.error);
-      setNote(ar ? `القالب مرتبط الآن بعائلة «${r.data.lineage}».` : `The theme now belongs to “${r.data.lineage}”.`);
+      setNote(ar ? `القالب مرتبط الآن بعائلة «${r.data.lineage}»، ويشارك ترجماتها.` : `The theme now belongs to “${r.data.lineage}” and shares its translations.`);
       setLineage("");
       await loadOverview();
     });
@@ -197,7 +238,30 @@ export default function TranslateAdaptPage() {
           <Card className="mb-4 p-3">
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <div>
-                <span className="font-semibold text-ink">{ov.theme ? ov.theme.name : errorText("no_theme", ar)}</span>
+                {ov.themes.length > 1 ? (
+                  <label className="me-2 inline-flex items-center gap-2">
+                    <span className="text-xs text-ink-muted">{ar ? "القالب:" : "Theme:"}</span>
+                    <select
+                      className="h-8 rounded-lg border border-line bg-surface px-2 text-sm font-semibold"
+                      value={ov.theme?.id ?? ""}
+                      disabled={busy}
+                      onChange={(e) => {
+                        if (catalogDirty.current && !window.confirm(ar ? "توجد تعديلات غير محفوظة. هل المتابعة دون حفظ؟" : "You have unsaved changes. Leave without saving?")) return;
+                        catalogDirty.current = false;
+                        setThemeId(e.target.value || null);
+                      }}
+                    >
+                      {ov.themes.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                          {t.published ? (ar ? " (المنشور)" : " (published)") : ar ? " (غير منشور)" : " (draft)"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <span className="font-semibold text-ink">{ov.theme ? ov.theme.name : errorText("no_theme", ar)}</span>
+                )}
                 {ov.theme && (
                   <span className="ms-2 text-xs text-ink-muted">
                     {ar ? "العائلة: " : "Family: "}
@@ -241,10 +305,22 @@ export default function TranslateAdaptPage() {
             ))}
           </div>
 
-          {tab === "translate" && (
-            <TranslateTab ar={ar} ov={ov} locale={locale} setLocale={setLocale} reloadOverview={loadOverview} setError={setError} setNote={setNote} />
+          {tab === "translate" && initialKind && (
+            <TranslateTab
+              ar={ar}
+              ov={ov}
+              locale={locale}
+              setLocale={setLocale}
+              reloadOverview={loadOverview}
+              setError={setError}
+              setNote={setNote}
+              initialKind={initialKind}
+              dirtyRef={catalogDirty}
+            />
           )}
-          {tab === "hardcoded" && <HardcodedTab ar={ar} enabled={Boolean(ov.migration && ov.theme)} setError={setError} onApplied={loadOverview} />}
+          {tab === "hardcoded" && (
+            <HardcodedTab ar={ar} enabled={Boolean(ov.migration && ov.theme)} themeId={ov.theme?.id ?? null} setError={setError} onApplied={loadOverview} />
+          )}
           {tab === "glossary" && <GlossaryTab ar={ar} ov={ov} setError={setError} />}
         </>
       )}
@@ -264,6 +340,8 @@ function TranslateTab({
   reloadOverview,
   setError,
   setNote,
+  initialKind,
+  dirtyRef,
 }: {
   ar: boolean;
   ov: TranslateOverview;
@@ -272,8 +350,37 @@ function TranslateTab({
   reloadOverview: () => Promise<void>;
   setError: (e: string | null) => void;
   setNote: (n: string | null) => void;
+  initialKind: HubKind;
+  /** Unsaved edits in an open product / collection / post. */
+  dirtyRef: { current: boolean };
 }) {
-  const [kind, setKind] = useState<Kind>("keys");
+  const [kind, setKind] = useState<HubKind>(initialKind);
+  // The theme's own text (keys / settings) is the picked theme's; the rest is the store's.
+  const themeId = ov.theme?.id ?? null;
+  const catalog = isCatalogKind(kind);
+  const strKind: Kind = isCatalogKind(kind) ? "keys" : kind;
+  const [catalogProgress, setCatalogProgress] = useState<CatalogProgress | null>(null);
+  const loadCatalogProgress = useCallback(async () => {
+    if (!locale || !ov.migration) return setCatalogProgress(null);
+    const r = await getCatalogProgress(locale);
+    if (r.ok) setCatalogProgress(r.data);
+  }, [locale, ov.migration]);
+  useEffect(() => {
+    loadCatalogProgress();
+  }, [loadCatalogProgress]);
+  const onDirty = useCallback(
+    (d: boolean) => {
+      dirtyRef.current = d;
+    },
+    [dirtyRef],
+  );
+  /** Ask before leaving an item with unsaved edits. */
+  const mayLeave = () => {
+    if (!dirtyRef.current) return true;
+    if (!window.confirm(ar ? "توجد تعديلات غير محفوظة. هل المتابعة دون حفظ؟" : "You have unsaved changes. Leave without saving?")) return false;
+    dirtyRef.current = false;
+    return true;
+  };
   const [filter, setFilter] = useState<StringFilter>("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState<StringPage | null>(null);
@@ -288,15 +395,15 @@ function TranslateTab({
   const [busy, setBusy] = useState(false);
   const stop = useRef(false);
 
-  const needsTheme = kind === "keys" || kind === "settings";
-  const ready = ov.migration && locale && (!needsTheme || ov.theme?.lineage);
+  const needsTheme = strKind === "keys" || strKind === "settings";
+  const ready = !catalog && ov.migration && locale && (!needsTheme || ov.theme?.lineage);
 
   const loadList = useCallback(async () => {
     if (!ready) return setPage(null);
-    const r = await listThemeStrings(locale, filter, search, offset, PAGE, kind);
+    const r = await listThemeStrings(locale, filter, search, offset, PAGE, strKind, themeId);
     if (r.ok) setPage(r.data);
     else setError(r.error);
-  }, [locale, filter, search, offset, kind, ready, setError]);
+  }, [locale, filter, search, offset, strKind, ready, setError, themeId]);
   useEffect(() => {
     const id = setTimeout(loadList, 250);
     return () => clearTimeout(id);
@@ -319,14 +426,14 @@ function TranslateTab({
 
   const save = (item: StringItem) =>
     act(async () => {
-      const r = await saveThemeString(locale, item.id, draft, kind);
+      const r = await saveThemeString(locale, item.id, draft, strKind, themeId);
       if (!r.ok) return setError(r.error);
       setEditing(null);
       await refresh();
     });
   const approve = (ids: string[]) =>
     act(async () => {
-      const r = await approveThemeStrings(locale, ids, kind);
+      const r = await approveThemeStrings(locale, ids, strKind, themeId);
       if (!r.ok) return setError(r.error);
       setNote(ar ? `تمت مراجعة ${r.data.approved}.` : `${r.data.approved} approved.`);
       setSelected(new Set());
@@ -334,7 +441,7 @@ function TranslateTab({
     });
   const askEstimate = (pick: AutoPick) =>
     act(async () => {
-      const r = await estimateThemeAuto(locale, pick, kind);
+      const r = await estimateThemeAuto(locale, pick, strKind, themeId);
       if (!r.ok) return setError(r.error);
       setEstimate({ pick, e: r.data });
     });
@@ -348,7 +455,7 @@ function TranslateTab({
     const bad: Rejected[] = [];
     try {
       for (let round = 0; round < 500 && !stop.current; round++) {
-        const r = await runThemeAuto(locale, pick, kind);
+        const r = await runThemeAuto(locale, pick, strKind, themeId);
         if (!r.ok) {
           setError(r.error);
           break;
@@ -372,7 +479,7 @@ function TranslateTab({
   };
 
   const target = ov.targets.find((t) => t.code === locale);
-  const prog = page?.progress ?? target?.kinds[kind] ?? null;
+  const prog = catalog ? null : (page?.progress ?? target?.kinds[strKind] ?? null);
   const items = page?.items ?? [];
   const selIds = [...selected];
 
@@ -386,6 +493,7 @@ function TranslateTab({
             value={locale}
             disabled={busy}
             onChange={(e) => {
+              if (!mayLeave()) return;
               setLocale(e.target.value);
               setOffset(0);
               setSelected(new Set());
@@ -403,47 +511,77 @@ function TranslateTab({
             </span>
           )}
         </div>
-        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          {(Object.keys(KIND_LABEL) as Kind[]).map((k) => {
-            const p = target?.kinds[k] ?? null;
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-[230px_minmax(0,1fr)]">
+        {/* The resource types, each with translated / total (Shopify's left column). */}
+        <nav className="space-y-1" aria-label={ar ? "أنواع المحتوى" : "Resource types"}>
+          {HUB_KINDS.map((k) => {
+            const isCat = isCatalogKind(k);
+            const cp = isCat ? catalogProgress?.[k] : null;
+            const p = isCat ? (cp ? { translated: cp.translated, total: cp.total } : null) : (target?.kinds[k as Kind] ?? null);
             const pct = p && p.total ? Math.round((p.translated / p.total) * 100) : 0;
+            const name = isCat ? CATALOG_LABEL[k] : KIND_LABEL[k as Kind];
+            const head = k === "keys" || k === "products";
             return (
-              <button
-                key={k}
-                className={`rounded-lg border p-2 text-start ${kind === k ? "border-brand-600 bg-brand-50" : "border-line hover:bg-slate-50"}`}
-                onClick={() => {
-                  setKind(k);
-                  setOffset(0);
-                  setSelected(new Set());
-                  setEditing(null);
-                }}
-                title={ar ? KIND_LABEL[k].hint[0] : KIND_LABEL[k].hint[1]}
-              >
-                <div className="text-xs font-semibold text-ink">{ar ? KIND_LABEL[k].ar : KIND_LABEL[k].en}</div>
-                <div className="mt-1 h-1.5 overflow-hidden rounded bg-slate-100">
-                  <div className="h-1.5 bg-emerald-500" style={{ width: `${pct}%` }} />
-                </div>
-                <div className="mt-1 text-[11px] text-ink-muted">{p ? `${p.translated}/${p.total} · ${pct}%` : "—"}</div>
-              </button>
+              <Fragment key={k}>
+                {head && (
+                  <div className="px-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                    {k === "products" ? (ar ? "المتجر" : "Store") : ar ? "القالب والمتجر" : "Theme and store"}
+                  </div>
+                )}
+                <button
+                  className={`w-full rounded-lg border p-2 text-start ${kind === k ? "border-brand-600 bg-brand-50" : "border-line hover:bg-slate-50"}`}
+                  onClick={() => {
+                    if (kind === k || !mayLeave()) return;
+                    setKind(k);
+                    setOffset(0);
+                    setSelected(new Set());
+                    setEditing(null);
+                    setEstimate(null);
+                  }}
+                  title={isCat ? undefined : ar ? KIND_LABEL[k as Kind].hint[0] : KIND_LABEL[k as Kind].hint[1]}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink">{ar ? name.ar : name.en}</span>
+                    <span className="text-[11px] text-ink-muted">{p ? `${p.translated}/${p.total}` : "—"}</span>
+                  </div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded bg-slate-100">
+                    <div className="h-1.5 bg-emerald-500" style={{ width: `${pct}%` }} />
+                  </div>
+                </button>
+              </Fragment>
             );
           })}
-          <Link href="/products/translations" className="rounded-lg border border-line p-2 hover:bg-slate-50">
-            <div className="text-xs font-semibold text-ink">{ar ? "المنتجات" : "Products"}</div>
-            <div className="mt-1 text-[11px] text-ink-muted">{ar ? "صفحة الترجمات ←" : "Translations page →"}</div>
-          </Link>
-          <Link href="/products/translations" className="rounded-lg border border-line p-2 hover:bg-slate-50">
-            <div className="text-xs font-semibold text-ink">{ar ? "المجموعات" : "Collections"}</div>
-            <div className="mt-1 text-[11px] text-ink-muted">{ar ? "صفحة الترجمات ←" : "Translations page →"}</div>
-          </Link>
-        </div>
-        {prog && (
-          <div className="mt-2 text-xs text-ink-muted">
-            {ar
-              ? `${prog.translated} من ${prog.total} مترجمة · ${prog.missing} ناقصة · ${prog.outdated} قديمة · ${prog.machine} آلية لم تُراجَع`
-              : `${prog.translated} of ${prog.total} translated · ${prog.missing} missing · ${prog.outdated} outdated · ${prog.machine} machine, not reviewed`}
-          </div>
-        )}
-      </Card>
+        </nav>
+
+        <div className="min-w-0 space-y-4">
+          {catalog && locale && (
+            <CatalogPanel
+              ar={ar}
+              kind={kind as CatalogKind}
+              locale={locale}
+              sourceLanguage={ov.policyLanguage}
+              cap={ov.cap}
+              aiEnabled={ov.ai.enabled}
+              errorText={errorText}
+              reasonText={reasonText}
+              setError={setError}
+              setNote={setNote}
+              onChanged={loadCatalogProgress}
+              onDirty={onDirty}
+            />
+          )}
+          {prog && (
+            <Card className="p-3 text-xs text-ink-muted">
+              {ar
+                ? `${prog.translated} من ${prog.total} مترجمة · ${prog.missing} ناقصة · ${prog.outdated} قديمة · ${prog.machine} آلية لم تُراجَع`
+                : `${prog.translated} of ${prog.total} translated · ${prog.missing} missing · ${prog.outdated} outdated · ${prog.machine} machine, not reviewed`}
+            </Card>
+          )}
+          {!catalog && !ready && ov.migration && needsTheme && !ov.theme?.lineage && (
+            <Card className="p-3 text-sm text-amber-800">{errorText("not_scanned", ar)}</Card>
+          )}
 
       {ready && (
         <Card className="p-3">
@@ -579,7 +717,7 @@ function TranslateTab({
                   />
                 </th>
                 <th className="p-1.5 text-start font-medium">{ar ? "المفتاح" : "Key"}</th>
-                <th className="p-1.5 text-start font-medium">{ov.theme?.sourceLanguage ?? "en"}</th>
+                <th className="p-1.5 text-start font-medium">{kind === "policies" ? ov.policyLanguage : (ov.theme?.sourceLanguage ?? "en")}</th>
                 <th className="p-1.5 text-start font-medium">{locale}</th>
                 <th className="p-1.5 text-start font-medium">{ar ? "الحالة" : "Status"}</th>
               </tr>
@@ -630,7 +768,7 @@ function TranslateTab({
                         </div>
                         <textarea
                           className="w-full rounded-lg border border-line bg-surface p-2 text-sm"
-                          rows={Math.min(6, Math.max(1, Math.ceil(i.source.length / 70)))}
+                          rows={Math.min(kind === "policies" ? 18 : 6, Math.max(1, Math.ceil(i.source.length / 70)))}
                           value={draft}
                           dir="auto"
                           autoFocus
@@ -649,7 +787,8 @@ function TranslateTab({
                               {ar ? "اعتماد" : "Approve"}
                             </button>
                           )}
-                          {(i.status === "missing" || (i.status === "outdated" && !i.edited)) && (
+                          {/* As aiMaySend: never offered for a hand edit or a reviewed translation. */}
+                          {(i.status === "missing" || (i.status === "outdated" && !i.edited && !i.reviewed)) && (
                             <button className="btn-outline h-7 px-2 text-xs" disabled={busy} onClick={() => askEstimate({ ids: [i.id] })}>
                               {ar ? "ترجمة آلية" : "Auto-translate"}
                             </button>
@@ -680,6 +819,8 @@ function TranslateTab({
           )}
         </Card>
       )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -691,11 +832,13 @@ function TranslateTab({
 function HardcodedTab({
   ar,
   enabled,
+  themeId,
   setError,
   onApplied,
 }: {
   ar: boolean;
   enabled: boolean;
+  themeId: string | null;
   setError: (e: string | null) => void;
   onApplied: () => Promise<void>;
 }) {
@@ -717,7 +860,7 @@ function HardcodedTab({
   };
   const find = () =>
     run(async () => {
-      const r = await scanHardcodedText();
+      const r = await scanHardcodedText(themeId);
       if (!r.ok) return setError(r.error);
       setScan(r.data);
       setSelected(new Set());
@@ -725,17 +868,17 @@ function HardcodedTab({
     });
   const showPreview = () =>
     run(async () => {
-      const r = await previewHardcoded([...selected]);
+      const r = await previewHardcoded([...selected], themeId);
       if (!r.ok) return setError(r.error);
       setPreview(r.data);
     });
   const apply = () =>
     run(async () => {
-      const r = await applyHardcodedText([...selected]);
+      const r = await applyHardcodedText([...selected], themeId);
       if (!r.ok) return setError(r.error);
       setResult(r.data);
       setPreview(null);
-      const again = await scanHardcodedText();
+      const again = await scanHardcodedText(themeId);
       if (again.ok) setScan(again.data);
       setSelected(new Set());
       await onApplied();
@@ -743,9 +886,9 @@ function HardcodedTab({
   const revert = (path: string) =>
     run(async () => {
       if (!confirm(ar ? `استرجاع ${path} كما رُفع أول مرة؟` : `Put ${path} back as uploaded?`)) return;
-      const r = await revertHardcodedFile(path);
+      const r = await revertHardcodedFile(path, themeId);
       if (!r.ok) return setError(r.error);
-      const again = await scanHardcodedText();
+      const again = await scanHardcodedText(themeId);
       if (again.ok) setScan(again.data);
       await onApplied();
     });

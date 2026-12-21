@@ -55,6 +55,7 @@ export const SECTIONS: Section[] = [
       { key: "legal_name", label: { ar: "الاسم القانوني", en: "Legal business name" }, type: "text", half: true },
       { key: "store_email", label: { ar: "بريد المتجر", en: "Store email" }, type: "email", half: true },
       { key: "store_phone", label: { ar: "هاتف المتجر", en: "Store phone" }, type: "tel", half: true },
+      { key: "store_whatsapp", label: { ar: "رقم واتساب المتجر", en: "Store WhatsApp number" }, type: "tel", half: true },
       { key: "address1", label: { ar: "العنوان", en: "Address" }, type: "text" },
       { key: "city", label: { ar: "المدينة", en: "City" }, type: "text", half: true },
       { key: "governorate", label: { ar: "المحافظة", en: "Governorate / State" }, type: "text", half: true },
@@ -220,11 +221,15 @@ export const SECTIONS: Section[] = [
     icon: "bell",
     fields: [
       { key: "sender_email", label: { ar: "بريد المُرسِل", en: "Sender email" }, type: "email" },
+      { key: "auto_send", label: { ar: "الإرسال التلقائي لرسائل الطلبات إلى العملاء (بلغة كل طلب)", en: "Send order emails to customers automatically (in each order's language)" }, type: "toggle" },
       { key: "order_confirmation", label: { ar: "تأكيد الطلب", en: "Order confirmation" }, type: "toggle" },
       { key: "order_cancelled", label: { ar: "إلغاء الطلب", en: "Order cancelled" }, type: "toggle" },
       { key: "shipping_confirmation", label: { ar: "تأكيد الشحن", en: "Shipping confirmation" }, type: "toggle" },
       { key: "out_for_delivery", label: { ar: "خرج للتوصيل", en: "Out for delivery" }, type: "toggle" },
       { key: "delivered", label: { ar: "تم التسليم", en: "Delivered" }, type: "toggle" },
+      { key: "refund_issued", label: { ar: "استرداد المبلغ", en: "Refund issued" }, type: "toggle" },
+      { key: "return_update", label: { ar: "تحديثات الإرجاع", en: "Return updates" }, type: "toggle" },
+      { key: "exchange_update", label: { ar: "تحديثات الاستبدال", en: "Exchange updates" }, type: "toggle" },
       { key: "low_stock", label: { ar: "تنبيه انخفاض المخزون", en: "Low stock alert" }, type: "toggle" },
       { key: "low_stock_threshold", label: { ar: "حد انخفاض المخزون", en: "Low stock threshold" }, type: "number", half: true },
     ],
@@ -285,13 +290,10 @@ export const SECTIONS: Section[] = [
     label: { ar: "السياسات", en: "Policies" },
     desc: { ar: "سياسات المتجر القانونية", en: "Legal store policies" },
     icon: "content",
-    fields: [
-      { key: "refund", label: { ar: "سياسة الاسترجاع", en: "Refund policy" }, type: "textarea" },
-      { key: "privacy", label: { ar: "سياسة الخصوصية", en: "Privacy policy" }, type: "textarea" },
-      { key: "terms", label: { ar: "شروط الخدمة", en: "Terms of service" }, type: "textarea" },
-      { key: "shipping_policy", label: { ar: "سياسة الشحن", en: "Shipping policy" }, type: "textarea" },
-      { key: "contact", label: { ar: "معلومات التواصل", en: "Contact information" }, type: "textarea" },
-    ],
+    // Rich text per policy, templates and translations: its own screen
+    // (shop-policies). The data stays in store_settings data.policies.
+    href: "/settings/policies",
+    fields: [],
   },
   {
     key: "gift_cards",

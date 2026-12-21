@@ -33,6 +33,8 @@ export type Account = {
   /** Her own picture, if she has set one. */
   avatarUrl: string | null;
   orders: AccountOrder[];
+  /** The language of their latest order (0101's store_customers.preferred_language); null before 0101. */
+  preferredLanguage?: string | null;
 };
 
 /** One shopper's profile and recent orders, or null if we have neither. */
@@ -71,6 +73,14 @@ export async function accountFor(viewerPhone: string | null): Promise<Account | 
     // Their latest order carries a name and address even when there is no
     // profile row — better than showing a returning customer nothing but "—".
     const last = orders?.[0];
+    // Read on its own so a database without 0101 still shows the account.
+    let preferredLanguage: string | null = null;
+    try {
+      const { data: pl } = await supabase.from("store_customers").select("preferred_language").eq("phone", phone).maybeSingle();
+      preferredLanguage = (pl as { preferred_language?: string | null } | null)?.preferred_language ?? null;
+    } catch {
+      /* before 0101 */
+    }
     return {
       phone,
       name:
@@ -83,6 +93,7 @@ export async function accountFor(viewerPhone: string | null): Promise<Account | 
       city: ((profile?.city as string) || (last?.city as string)) ?? null,
       address: ((profile?.address as string) || (last?.address as string)) ?? null,
       avatarUrl: (profile?.avatar_url as string) ?? null,
+      preferredLanguage,
       orders: (orders ?? []).map((o) => ({
         orderNumber: String(o.order_number),
         total: Number(o.total),

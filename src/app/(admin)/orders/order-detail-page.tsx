@@ -56,6 +56,7 @@ import { channelLabel } from "@/lib/channel";
 import { remainingOf, remainingTotal, fulfillmentName, courierSpeaksFor, canMarkDelivered } from "@/lib/fulfillment";
 import { discountTypeLabel, type DiscountType } from "@/lib/discount";
 import { Modal, Field, fieldClass } from "@/components/modal";
+import { languageLabel } from "@/lib/order-notifications";
 import {
   paymentMeta,
   fulfillMeta,
@@ -163,6 +164,15 @@ export function OrderDetailPage({ orderNumber, basePath }: { orderNumber: string
             {holdLabel && <StatusPill label={holdLabel} tone="warning" />}
             {cancelled && <StatusPill label={ar ? "ملغي" : "Cancelled"} tone="critical" />}
             {archived && <StatusPill label={ar ? "مؤرشف" : "Archived"} tone="neutral" />}
+            {d && (
+              <span data-testid="order-language" title={ar ? "لغة العميل عند الطلب، وبها تُرسل رسائل الطلب" : "The customer's language when ordering; order messages are sent in it"}>
+                <StatusPill
+                  label={d.language ? `${ar ? "اللغة" : "Language"}: ${languageLabel(d.language, ar ? "ar" : "en")}` : ar ? "اللغة: الافتراضية" : "Language: default"}
+                  tone="neutral"
+                  hollow
+                />
+              </span>
+            )}
           </div>
           {d && (
             <p className="mt-1 text-xs text-ink-soft">

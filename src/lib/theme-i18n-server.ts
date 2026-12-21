@@ -1,6 +1,7 @@
 import "server-only";
 import { aiComplete, aiEnabled } from "@/lib/ai";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { readSettingKey, writeSettingKey } from "@/lib/store-settings-keys";
 import {
   FALLBACK_LANGUAGES,
   MENU_ITEM,
@@ -19,6 +20,7 @@ import {
   type GlossaryRow,
   type I18nRepo,
   type LanguageRow,
+  type LineageKeep,
   type MemoryRow,
   type NewSource,
   type SourceRow,
@@ -138,6 +140,12 @@ export function supabaseRepo(): I18nRepo {
         if (error) fail(error);
       }
     },
+    async deleteTranslations(sourceIds, locale) {
+      for (let i = 0; i < sourceIds.length; i += 200) {
+        const { error } = await sb.from("content_translations").delete().eq("locale", locale).in("source_id", sourceIds.slice(i, i + 200));
+        if (error) fail(error);
+      }
+    },
     async memoryGet(locale, hashes) {
       const out: MemoryRow[] = [];
       for (let i = 0; i < hashes.length; i += 200) {
@@ -253,6 +261,8 @@ export function invalidateThemeTranslations(): void {
   caches.map.clear();
   caches.lineage.clear();
   caches.machine = null;
+  // The policies per language (shop-policies-server) carry their translations too.
+  (globalThis as { __shopPolicyCache?: { drops: Map<string, unknown> } }).__shopPolicyCache?.drops.clear();
 }
 
 /** The language a theme is written in: its default locale file's name ("en"). */
@@ -346,15 +356,14 @@ export const cleanMachineMode = (raw: unknown): MachineMode => {
   return m === "on" || m === "off" ? m : "fallback";
 };
 
-/** The store's machine-translation mode (store_settings, no migration), cached for a minute. */
+/** The store's machine-translation mode (a key of the store_settings default row), cached for a minute. */
 export async function machineMode(): Promise<MachineMode> {
   const c = caches.machine;
   if (c && Date.now() - c.at < LANG_TTL_MS) return c.mode;
   let mode: MachineMode = "fallback";
   if (isSupabaseConfigured()) {
     try {
-      const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", MACHINE_MODE_ROW).maybeSingle();
-      mode = cleanMachineMode(data?.data);
+      mode = cleanMachineMode(await readSettingKey(getServerSupabase(), MACHINE_MODE_ROW));
     } catch {
       /* the default */
     }
@@ -377,13 +386,12 @@ export const GLOSSARY_SEEDED_ROW = "translation_glossary_seeded";
 export async function ensureGlossarySeed(): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const sb = getServerSupabase();
-  const { data } = await sb.from("store_settings").select("id").eq("id", GLOSSARY_SEEDED_ROW).maybeSingle();
-  if (data) return;
+  if (await readSettingKey(sb, GLOSSARY_SEEDED_ROW).catch(() => null)) return;
   const { error } = await sb
     .from("translation_glossary")
     .upsert(GLOSSARY_SEED, { onConflict: "locale,term", ignoreDuplicates: true });
   if (error) fail(error);
-  await sb.from("store_settings").upsert({ id: GLOSSARY_SEEDED_ROW, data: { at: new Date().toISOString() } });
+  await writeSettingKey(sb, GLOSSARY_SEEDED_ROW, { at: new Date().toISOString() });
 }
 
 // ---- scanning ------------------------------------------------------------------------
@@ -417,7 +425,22 @@ export type ScanExtras = {
   /** Menus and the shop's name/description: field → text. */
   menus?: Record<string, string>;
   shop?: Record<string, string>;
+  /** What the lineage's OTHER themes hold (theme-scan's lineageKeep), so a
+   *  scan of one theme (a draft, a copy) never marks the other themes'
+   *  strings removed. Left out: only this theme counts (the tests). */
+  lineageKeep?: (lineage: string) => Promise<{ keys: LineageKeep; settings: LineageKeep }>;
 };
+
+/** The siblings' fields, or, when they can't be read, "remove nothing". */
+async function keepOf(extras: ScanExtras, lineage: string): Promise<{ keys: LineageKeep; settings: LineageKeep }> {
+  if (!extras.lineageKeep) return { keys: {}, settings: {} };
+  try {
+    return await extras.lineageKeep(lineage);
+  } catch (e) {
+    console.error("[theme-i18n] lineage siblings:", (e as Error).message);
+    return { keys: { noRemove: true }, settings: { noRemove: true } };
+  }
+}
 
 export async function scanThemeFiles(themeId: string, files: FileMap, uploadName: string, extras: ScanExtras = {}): Promise<ScanResult> {
   const sb = getServerSupabase();
@@ -433,8 +456,11 @@ export async function scanThemeFiles(themeId: string, files: FileMap, uploadName
   const { file, keys } = extractThemeKeys(files);
   const repo = supabaseRepo();
   const now = new Date();
-  const counts = await registerThemeKeys(repo, lineage, keys, now);
-  const settings = extras.settings ? await registerThemeKeys(repo, { type: THEME_SETTING, id: lineage }, extras.settings, now) : undefined;
+  const keep = await keepOf(extras, lineage);
+  const counts = await registerThemeKeys(repo, lineage, keys, now, keep.keys);
+  const settings = extras.settings
+    ? await registerThemeKeys(repo, { type: THEME_SETTING, id: lineage }, extras.settings, now, keep.settings)
+    : undefined;
   let store: Counts | undefined;
   if (extras.menus && extras.shop) {
     const m = await registerThemeKeys(repo, { type: MENU_ITEM, id: "" }, extras.menus, now);

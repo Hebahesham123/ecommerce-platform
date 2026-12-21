@@ -69,14 +69,59 @@ export const ARABIC_MASCULINE_IMPERATIVES = [
   "أضف", "اضف", "أضِف", "اشتر", "اشترِ", "اشتري", "ادخل", "أدخل", "اشترك", "تسوق", "تسوّق", "اختر", "ابحث", "اكتب",
   "سجل", "سجّل", "تابع", "اضغط", "انقر", "أكمل", "اكمل", "ارجع", "احفظ", "اعرض", "شاهد", "تصفح", "تصفّح", "اطلب", "استمر",
   "أرسل", "ارسل", "حدد", "حدّد", "اقرأ", "اكتشف", "جرب", "جرّب", "احصل", "ادفع", "اتصل", "أغلق", "اغلق",
+  "استخدم", "إستخدم", "أنفق", "انفق", "وفّر", "وفر", "ابدأ", "ابدا", "إبدأ", "امزج", "طابق", "اطلبه", "اطلبها",
+  "أدخِل", "ادخِل", "إدخل",
+  // Not «تواصل»: «تواصل معنا» is read as the verbal noun (a heading), on purpose.
 ];
 
-/** Short Arabic interface text that opens with a masculine command. */
+/**
+ * Feminine commands that are not simply a masculine one + ي (a hamza or a
+ * long vowel changes, or a pronoun follows), and a few common regular ones
+ * kept here so they are caught even where the + ي rule is not applied.
+ */
+export const ARABIC_FEMININE_IMPERATIVES = [
+  "أضيفي", "اضيفي", "أضيفيه", "اختاري", "تسوّقي", "تسوقي", "اشتري", "ابدئي", "ابدأي", "إبدئي", "اطلبيه", "اطلبيها",
+  "استخدمي", "أنفقي", "انفقي", "وفّري", "وفري", "امزجي", "طابقي", "أدخلي", "ادخلي", "أدخِلي", "ادخِلي",
+  "سجّلي", "ارجعي", "اقرئي", "جرّبي", "احصلي", "ادفعي", "اتصلي", "أكملي", "اكملي", "تابعي", "اكتشفي", "شاهدي",
+];
+
+/**
+ * A word that is a gendered command: a masculine one from the list, a
+ * feminine one from its list, or a masculine one + ي (the regular feminine).
+ */
+export function isArabicGenderedImperative(word: string): boolean {
+  const w = String(word ?? "");
+  if (!w) return false;
+  return (
+    ARABIC_MASCULINE_IMPERATIVES.includes(w) ||
+    ARABIC_FEMININE_IMPERATIVES.includes(w) ||
+    (w.endsWith("ي") && ARABIC_MASCULINE_IMPERATIVES.includes(w.slice(0, -1)))
+  );
+}
+
+/** Short Arabic interface text that opens with a gendered (masculine or feminine) command. */
 export function arabicGenderedCommand(text: string): boolean {
   const words = String(text ?? "").replace(/<[^>]*>|\{\{[^}]*\}\}/g, " ").trim().split(/\s+/).filter(Boolean);
   if (!words.length || words.length > 6) return false;
   const first = words[0].replace(/^[«"'(]+|[»"'):!.؟?،,]+$/g, "");
-  return ARABIC_MASCULINE_IMPERATIVES.includes(first);
+  return isArabicGenderedImperative(first);
+}
+
+/**
+ * Long Arabic text (a policy paragraph, a list) with a sentence or list item
+ * that opens with a gendered command (isArabicGenderedImperative). arabicGenderedCommand only looks at
+ * short interface strings; this looks at every sentence.
+ */
+export function arabicGenderedSentence(text: string): boolean {
+  const plain = String(text ?? "")
+    .replace(/<\s*(br|\/p|\/li|\/h[1-6]|\/div|\/blockquote|\/td|\/th)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>|\{\{[^}]*\}\}/g, " ");
+  // A spaced dash also starts a new clause: "… في المخزون - اطلبه قريبًا!".
+  return plain.split(/[\n.!؟?:؛]+|\s[-–—]\s/).some((sentence) => {
+    const first = (sentence.trim().split(/\s+/)[0] ?? "").replace(/^[«"'(\-–—•]+|[»"'):!.؟?،,]+$/g, "");
+    if (!first) return false;
+    return isArabicGenderedImperative(first);
+  });
 }
 
 /** The writing rules for short interface strings in one language. */

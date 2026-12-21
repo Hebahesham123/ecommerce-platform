@@ -3,8 +3,8 @@
 import { requireAdmin } from "@/lib/admin-guard";
 import { writeAudit } from "@/lib/audit";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
+import { resolveThemeId } from "@/lib/theme-pick";
 import {
-  getPublishedThemeId,
   liquidParseErrors,
   loadThemeFiles,
   purgeThemeBundle,
@@ -32,8 +32,9 @@ const MAX_ITEMS = 3000;
 
 type Loaded = { themeId: string; files: Record<string, string>; localePath: string; existing: Record<string, string> };
 
-async function load(): Promise<Loaded> {
-  const themeId = await getPublishedThemeId();
+/** The picked theme (Translate & Adapt's theme picker), else the published one. */
+async function load(pick?: string | null): Promise<Loaded> {
+  const themeId = await resolveThemeId(pick);
   if (!themeId) throw new Error("no_theme");
   const files = await loadThemeFiles(themeId, true);
   if (!files) throw new Error("not_liquid");
@@ -71,11 +72,11 @@ const row = (i: HardItem): HardRow => ({
   vars: i.vars.length,
 });
 
-export async function scanHardcodedText(): Promise<R<HardScan>> {
+export async function scanHardcodedText(pick?: string | null): Promise<R<HardScan>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
-    const { themeId, files, localePath, existing } = await load();
+    const { themeId, files, localePath, existing } = await load(pick);
     const items = scanHardcoded(files, existing);
     const byFile = new Map<string, HardRow[]>();
     for (const i of items.slice(0, MAX_ITEMS)) {
@@ -103,8 +104,8 @@ type Plan = {
   stale: string[];
 };
 
-async function plan(ids: string[]): Promise<Plan> {
-  const { themeId, files, localePath, existing } = await load();
+async function plan(ids: string[], pick?: string | null): Promise<Plan> {
+  const { themeId, files, localePath, existing } = await load(pick);
   const want = new Set((Array.isArray(ids) ? ids : []).map(String).slice(0, MAX_ITEMS));
   const all = scanHardcoded(files, existing);
   const found = new Set(all.map((i) => i.id));
@@ -125,11 +126,11 @@ export type HardPreview = {
   stale: string[];
 };
 
-export async function previewHardcoded(ids: string[]): Promise<R<HardPreview>> {
+export async function previewHardcoded(ids: string[], pick?: string | null): Promise<R<HardPreview>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
-    const p = await plan(ids);
+    const p = await plan(ids, pick);
     const out: HardPreview = { files: [], keys: [], localePath: p.localePath, stale: p.stale };
     const keys = new Map<string, string>();
     for (const [path, items] of p.byFile) {
@@ -158,11 +159,11 @@ export type HardApply = {
 
 const newFailures = (before: string[], after: string[]) => after.filter((m) => !before.includes(m));
 
-export async function applyHardcodedText(ids: string[]): Promise<R<HardApply>> {
+export async function applyHardcodedText(ids: string[], pick?: string | null): Promise<R<HardApply>> {
   const who = await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
-    const p = await plan(ids);
+    const p = await plan(ids, pick);
     const result: HardApply = { applied: [], skipped: p.stale.map((path) => ({ path, reason: "stale" as const })), rolledBack: [], keys: 0 };
     if (!p.byFile.size) return { ok: true, data: result };
 
@@ -245,13 +246,13 @@ export async function applyHardcodedText(ids: string[]): Promise<R<HardApply>> {
 
 /** Put one Liquid file back exactly as uploaded (the keys added to the locale
  *  file stay: unused keys are harmless, and other files may use them). */
-export async function revertHardcodedFile(path: string): Promise<R<{ path: string }>> {
+export async function revertHardcodedFile(path: string, pick?: string | null): Promise<R<{ path: string }>> {
   await requireAdmin();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const clean = String(path ?? "");
   if (!HARDCODED_DIRS.test(clean)) return { ok: false, error: "bad_path" };
   try {
-    const themeId = await getPublishedThemeId();
+    const themeId = await resolveThemeId(pick);
     if (!themeId) return { ok: false, error: "no_theme" };
     const r = await revertThemeFile(themeId, clean);
     if (!r.ok) return { ok: false, error: r.error };

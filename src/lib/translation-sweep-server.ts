@@ -3,18 +3,18 @@ import { aiEnabled } from "@/lib/ai";
 import { translateProductCopy } from "@/lib/ai-content";
 import { invalidateCatalog } from "@/lib/storefront-data";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { readSettingKey, writeSettingKey } from "@/lib/store-settings-keys";
 import { runSweep, type SweepRun } from "@/lib/translation-sweep";
 
-/** Reads and writes one store_settings row of the sweep's own (not "default"). */
+/** Reads and writes one key of the store_settings "default" row (the server
+ *  allows no other row: check constraint single_row). The old row of its own
+ *  is still read until the key is saved. */
 export async function readSweepRow(id: string): Promise<unknown> {
-  const { data, error } = await getServerSupabase().from("store_settings").select("data").eq("id", id).maybeSingle();
-  if (error) throw new Error(error.message);
-  return data?.data ?? null;
+  return readSettingKey(getServerSupabase(), id);
 }
 
 export async function writeSweepRow(id: string, data: unknown): Promise<void> {
-  const { error } = await getServerSupabase().from("store_settings").upsert({ id, data }, { onConflict: "id" });
-  if (error) throw new Error(error.message);
+  await writeSettingKey(getServerSupabase(), id, data);
 }
 
 let running = false;

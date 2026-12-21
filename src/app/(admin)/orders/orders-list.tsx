@@ -38,6 +38,7 @@ import { LifecycleBadge } from "@/components/status";
 import { ChannelBadge } from "@/components/channel-badge";
 import { CHANNELS, CHANNEL_LABELS, type Channel } from "@/lib/channel";
 import { inDateWindow, matchesDiscount, type DateKey } from "@/lib/order-filters";
+import { languageLabel } from "@/lib/order-notifications";
 
 /**
  * The orders list, mounted twice.
@@ -79,6 +80,8 @@ type Row = Order & {
   /** The full timestamp. `date` is only the day, which cannot tell two
    *  orders placed an hour apart from each other. */
   createdAt: string;
+  /** The shopper's language when ordering (0101); null for an older order. */
+  language: string | null;
 };
 
 type Pop = { order: Row; kind: "payment" | "fulfillment" | "timeline"; x: number; y: number };
@@ -98,6 +101,8 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
   const [discount, setDiscount] = useState<string>("all");
   const [dateRange, setDateRange] = useState<DateKey>("all");
   const [tag, setTag] = useState<string>("all");
+  // "all", "none" (an order from before languages were saved) or a language code.
+  const [language, setLanguage] = useState<string>("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pop, setPop] = useState<Pop | null>(null);
   const [placed, setPlaced] = useState<Row[]>([]);
@@ -126,6 +131,7 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
           itemsCount: o.itemsCount,
           channel: o.channel,
           tags: o.tags,
+          language: o.language ?? null,
         })),
       );
     }
@@ -158,6 +164,11 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
   );
   const tagsOnPage = useMemo(
     () => Array.from(new Set(orders.flatMap((o) => o.tags))).sort(),
+    [orders],
+  );
+  // The languages orders were placed in (0101); none before it.
+  const languagesOnPage = useMemo(
+    () => Array.from(new Set(orders.map((o) => ("language" in o ? (o as Row).language : null)).filter((l): l is string => Boolean(l)))).sort(),
     [orders],
   );
 
@@ -256,6 +267,7 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       if (fulfillment !== "all" && o.fulfillment !== fulfillment) return false;
       if (method !== "all" && o.method !== method) return false;
       if (channel !== "all" && o.channel !== channel) return false;
+      if (language !== "all" && (language === "none" ? Boolean(o.language) : o.language !== language)) return false;
       if (needle) {
         const hay = `${o.id} ${o.customer} ${o.phone} ${o.governorate}`.toLowerCase();
         if (!hay.includes(needle)) return false;
@@ -276,11 +288,11 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
       }
     });
     return sorted;
-  }, [orders, tab, q, payment, fulfillment, method, channel, sort, discount, dateRange, tag]);
+  }, [orders, tab, q, payment, fulfillment, method, channel, sort, discount, dateRange, tag, language]);
 
   const pg = usePagination(filtered, {
     perPage: 20,
-    resetKey: `${tab}|${q}|${payment}|${fulfillment}|${method}|${channel}|${sort}`,
+    resetKey: `${tab}|${q}|${payment}|${fulfillment}|${method}|${channel}|${sort}|${language}`,
   });
 
   const filtersActive =
@@ -288,6 +300,7 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
     payment !== "all" ||
     fulfillment !== "all" ||
     method !== "all" ||
+    language !== "all" ||
     (!lockChannel && channel !== "all");
   const allSelected = pg.items.length > 0 && pg.items.every((o) => selected.has(o.id));
   const someSelected = pg.items.some((o) => selected.has(o.id));
@@ -608,6 +621,15 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
               <option value="30d">{ar ? "آخر ٣٠ يوماً" : "Last 30 days"}</option>
               <option value="month">{ar ? "هذا الشهر" : "This month"}</option>
             </Select>
+            {languagesOnPage.length > 0 && (
+              <Select value={language} onChange={(v) => setLanguage(v)}>
+                <option value="all">{ar ? "اللغة" : "Language"}</option>
+                {languagesOnPage.map((l) => (
+                  <option key={l} value={l}>{languageLabel(l, ar ? "ar" : "en")}</option>
+                ))}
+                <option value="none">{ar ? "بدون لغة محفوظة (الافتراضية)" : "No language saved (default)"}</option>
+              </Select>
+            )}
             {tagsOnPage.length > 0 && (
               <Select value={tag} onChange={(v) => setTag(v)}>
                 <option value="all">{ar ? "الوسوم" : "Tags"}</option>
@@ -629,6 +651,7 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
                   setFulfillment("all");
                   setMethod("all");
                   setChannel(lockChannel ?? "all");
+                  setLanguage("all");
                   setQ("");
                 }}
                 className="btn-ghost h-9 gap-1 px-2.5 text-xs text-ink-muted"

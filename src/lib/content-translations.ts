@@ -37,6 +37,9 @@ export type ProductText = {
   description?: string;
   seo_title?: string;
   seo_description?: string;
+  /** Option names and values (variant titles): original text → this language.
+   *  Written by Translate & Adapt (lib/catalog-i18n.ts). */
+  options?: Record<string, string>;
 } & TranslationStamp;
 export type ProductTranslations = Partial<Record<Locale, ProductText>>;
 
@@ -93,10 +96,31 @@ export function cleanProductTranslations(raw: unknown): ProductTranslations {
   const o = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const out: ProductTranslations = {};
   for (const l of LOCALES) {
-    const f = cleanFields(o[l], PRODUCT_KEYS);
+    const f: ProductText | null = cleanFields(o[l], PRODUCT_KEYS);
+    const options = cleanOptions((o[l] as Record<string, unknown> | undefined)?.options);
+    if (options) {
+      if (f) f.options = options;
+      else {
+        out[l] = { options };
+        continue;
+      }
+    }
     if (f) out[l] = f;
   }
   return out;
+}
+
+/** The option map: original → translation, strings only, at most 500 entries of 255 characters. */
+function cleanOptions(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, string> = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== "string" || !k.trim() || !v.trim() || k.length > 255) continue;
+    out[k] = v.trim().slice(0, 255);
+    if (++n >= 500) break;
+  }
+  return n ? out : null;
 }
 
 export function cleanCollectionTranslations(raw: unknown): CollectionTranslations {
@@ -145,17 +169,18 @@ export function originalLangOf(title: string | null | undefined, description: st
  * One field in one language, with the fallback above. `base` is the original
  * column's value. Returns "" only when there is nothing anywhere.
  */
-export function pickText<T extends Record<string, string | undefined>>(
+export function pickText<T extends { [k: string]: unknown }>(
   t: Partial<Record<Locale, T>> | null | undefined,
   locale: Locale,
   key: keyof T,
   base: string,
 ): string {
-  const own = t?.[locale]?.[key];
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  const own = text(t?.[locale]?.[key]);
   if (own) return own;
   if (locale === "ar") {
     if (isArabicText(base)) return base;
-    return t?.en?.[key] || base;
+    return text(t?.en?.[key]) || base;
   }
   return base;
 }

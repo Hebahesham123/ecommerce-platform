@@ -274,7 +274,8 @@ type Collection = { handle: string; title: string; count: number; image: string 
  * The first six are the app's own screens. The last three are this shop's
  * pages — Reviews, Happy customers and Requests — which the app draws as
  * screens rather than fetching as documents, so they belong in the same list.
- * There are no blogs or policies to offer: this shop keeps none.
+ * Policies are not offered here: the app has no policy screen. (The website's
+ * menu and theme link picker, components/link-picker, offers the written ones.)
  */
 const SCREENS = [
   { key: "home", ar: "الرئيسية", en: "Home" },

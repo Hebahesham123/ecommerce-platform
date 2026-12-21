@@ -8,7 +8,7 @@
  * and a fake AI. lib/theme-i18n-server.ts wires the real ones.
  */
 import { shortHash } from "@/lib/content-translations";
-import { BRAND_RULE, NO_ADDED_CLAIMS_RULE, arabicGenderedCommand, uiRulesFor } from "@/lib/ai-copy-rules";
+import { BRAND_RULE, NO_ADDED_CLAIMS_RULE, arabicGenderedCommand, arabicGenderedSentence, uiRulesFor } from "@/lib/ai-copy-rules";
 
 // =============================================================================
 // Languages (store_locales, 0095)
@@ -89,16 +89,24 @@ export function pickLanguage(cookie: string | null | undefined, rows: LanguageRo
 }
 
 /** A language as Shopify themes read it (localization.available_languages,
- *  localization.language, request.locale). The language being shown links to
- *  the shop; the others to <mount>/<code>, which switches and comes back. */
+ *  localization.language, request.locale, shop.published_locales). `mount`
+ *  is the storefront's own ("/shop"), not a language's. root_url (localized
+ *  URLs), with no trailing slash (the slash form of a shop home is a 308):
+ *   - another published language: its subfolder, <mount>/<code>;
+ *   - the default language: <mount> when it is the one shown, else
+ *     <mount>/<code>, which sets the language cookie and lands on <mount>
+ *     (the default language's addresses have no prefix and answer to the
+ *     cookie, so a plain <mount> seen from another language would show that
+ *     language again to a shopper whose cookie names it). */
 export function languageDrop(code: string, rows: LanguageRow[], current: string, mount: string) {
   const n = languageName(code);
+  const primary = defaultLanguage(rows) === code;
   return {
     iso_code: code,
     endonym_name: n.endonym,
     name: n.name,
-    primary: defaultLanguage(rows) === code,
-    root_url: code === current ? `${mount}/` : `${mount}/${code}`,
+    primary,
+    root_url: primary && code === current ? mount || "/" : `${mount}/${code}`,
   };
 }
 
@@ -216,6 +224,18 @@ export function tagsOf(s: string): string[] {
 }
 
 export type CheckResult = { ok: true } | { ok: false; reason: "empty" | "placeholders" | "html" | "length" };
+
+/** The translation with the source's own leading and trailing whitespace:
+ *  " — tap to copy" stays " — …" in every language. The theme prints the
+ *  value as it is, so a space the source puts at an edge (between a bold
+ *  lead and the rest, say) must survive the editor, the AI and the memory,
+ *  which all hand back trimmed text. Whitespace inside is the translator's. */
+export function keepEdges(source: string, value: string): string {
+  if (!source.trim()) return value;
+  const lead = /^\s*/.exec(source)![0];
+  const trail = /\s*$/.exec(source)![0];
+  return lead + value.trim() + trail;
+}
 
 /** A translation the theme can use: not empty, the same {{ placeholders }},
  *  the same HTML tags (attributes included), and not wildly longer than the
@@ -359,8 +379,28 @@ export function parseAiArray(raw: string | null, n: number): string[] | null {
   }
 }
 
+/** Requests of at most `n` texts and, with `chars`, about that many characters (a longer text goes alone). */
+export function batchesOf(texts: string[], n: number, chars?: number): string[][] {
+  const out: string[][] = [];
+  let cur: string[] = [];
+  let size = 0;
+  for (const t of texts) {
+    if (cur.length && (cur.length >= n || (chars && size + t.length > chars))) {
+      out.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(t);
+    size += t.length;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
 /** Arabic interface text that opens with a masculine command (other languages: never). */
 export const genderedFor = (locale: string, value: string): boolean => baseLanguage(locale) === "ar" && arabicGenderedCommand(value);
+/** The same rule for long text (policies): every sentence and list item is checked. */
+export const documentGenderedFor = (locale: string, value: string): boolean => baseLanguage(locale) === "ar" && arabicGenderedSentence(value);
 
 export type TranslatedString = { text: string; value: string; from: "memory" | "ai" };
 export type RejectReason = "empty" | "placeholders" | "html" | "length" | "no_answer" | "gendered";
@@ -381,6 +421,12 @@ export async function translateTexts(
     memoryGet: (locale: string, hashes: string[]) => Promise<MemoryRow[]>;
     memoryPut: (rows: MemoryRow[]) => Promise<void>;
     glossary: GlossaryRow[];
+    /** The system rules, when not the theme's short strings (documentRules). */
+    rules?: string;
+    /** Also cap a request's characters (documents' paragraphs are long). */
+    batchChars?: number;
+    /** The gender check (default genderedFor, short strings). */
+    gendered?: (locale: string, value: string) => boolean;
   },
 ): Promise<{ done: TranslatedString[]; rejected: RejectedString[]; aiCalls: number }> {
   const unique = [...new Set(texts.filter((t) => t && t.trim()))];
@@ -394,8 +440,8 @@ export async function translateTexts(
     const m = mem.get(hashes[i]);
     // A machine answer from before the gender-neutral rule is not reused;
     // a person's own wording always is.
-    if (m && m.source_text === t && checkTranslation(t, m.value).ok && !(m.origin === "ai" && genderedFor(locale, m.value)))
-      done.push({ text: t, value: m.value, from: "memory" });
+    if (m && m.source_text === t && checkTranslation(t, m.value).ok && !(m.origin === "ai" && (deps.gendered ?? genderedFor)(locale, m.value)))
+      done.push({ text: t, value: keepEdges(t, m.value), from: "memory" });
     else todo.push(t);
   });
   let aiCalls = 0;
@@ -403,13 +449,13 @@ export async function translateTexts(
     for (const t of todo) rejected.push({ text: t, reason: "no_answer" });
     return { done, rejected, aiCalls };
   }
-  const system = shortStringRules(locale, deps.glossary);
-  for (let i = 0; i < todo.length; i += AI_BATCH) {
-    const batch = todo.slice(i, i + AI_BATCH);
+  const system = deps.rules ?? shortStringRules(locale, deps.glossary);
+  for (const batch of batchesOf(todo, AI_BATCH, deps.batchChars)) {
     aiCalls++;
     const chars = batch.reduce((n, t) => n + t.length, 0);
+    const maxTokens = deps.batchChars ? Math.min(8192, 400 + chars * 2) : Math.min(4096, 200 + Math.ceil(chars * 1.5));
     const out = parseAiArray(
-      await deps.ai({ system, prompt: shortStringPrompt(batch), maxTokens: Math.min(4096, 200 + Math.ceil(chars * 1.5)) }).catch(() => null),
+      await deps.ai({ system, prompt: shortStringPrompt(batch), maxTokens }).catch(() => null),
       batch.length,
     );
     if (!out) {
@@ -418,10 +464,10 @@ export async function translateTexts(
     }
     const keep: MemoryRow[] = [];
     batch.forEach((t, j) => {
-      const v = out[j].trim();
+      const v = keepEdges(t, out[j]);
       const c = checkTranslation(t, v);
       if (!c.ok) rejected.push({ text: t, reason: c.reason, value: v });
-      else if (genderedFor(locale, v)) rejected.push({ text: t, reason: "gendered", value: v });
+      else if ((deps.gendered ?? genderedFor)(locale, v)) rejected.push({ text: t, reason: "gendered", value: v });
       else {
         done.push({ text: t, value: v, from: "ai" });
         keep.push({ locale, source_hash: sourceHashOf(t), source_text: t, value: v, origin: "ai" });
@@ -430,6 +476,145 @@ export async function translateTexts(
     if (keep.length) await deps.memoryPut(keep);
   }
   return { done, rejected, aiCalls };
+}
+
+// =============================================================================
+// Documents (the store's policies): long rich text, a paragraph at a time
+// =============================================================================
+
+const BLOCK_TAG = /^<\s*(p|h[1-6]|ul|ol|li|div|blockquote|table|thead|tbody|tr|pre|section|article|header|footer|figure|dl|hr)\b/i;
+const CONTAINER_TAG = /^<\s*(div|section|article|ul|ol|blockquote|table|tbody|thead|dl)\b[^>]*>/i;
+const VOID_TAG = /^(br|hr|img|input|meta|link|source|wbr|col|area|base|embed|param|track)$/i;
+/** A paragraph longer than this inside a container is split into the container's own children. */
+const LONG_BLOCK = 1500;
+
+/** Top-level pieces of an HTML fragment, in order; joined they are the input exactly. */
+function topLevel(html: string): string[] {
+  const out: string[] = [];
+  const re = /<\s*(\/?)\s*([a-zA-Z][\w-]*)[^>]*?(\/?)\s*>/g;
+  let depth = 0;
+  let start = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    const [, close, name, selfClose] = m;
+    if (VOID_TAG.test(name) || selfClose) continue;
+    if (close) {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) {
+        out.push(html.slice(start, re.lastIndex));
+        start = re.lastIndex;
+      }
+    } else {
+      if (depth === 0 && m.index > start) {
+        out.push(html.slice(start, m.index));
+        start = m.index;
+      }
+      depth++;
+    }
+  }
+  if (start < html.length) out.push(html.slice(start));
+  return out;
+}
+
+/**
+ * A document as pieces: { s, tr } with tr = a paragraph (or heading, list
+ * item…) to translate, else markup or white space kept as it is. Inline runs
+ * at the top level (text with <strong>, <a>…) stay one piece; a long list or
+ * wrapper is split into its children. Joined, the pieces are the document.
+ */
+export function documentPieces(html: string): { s: string; tr: boolean }[] {
+  const out: { s: string; tr: boolean }[] = [];
+  const words = (s: string) => /[^\s]/.test(s.replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " "));
+  let inline = "";
+  const flush = () => {
+    if (inline) out.push({ s: inline, tr: words(inline) });
+    inline = "";
+  };
+  for (const part of topLevel(html)) {
+    const t = part.trimStart();
+    if (!BLOCK_TAG.test(t)) {
+      if (!words(part) && !inline) out.push({ s: part, tr: false });
+      else inline += part;
+      continue;
+    }
+    flush();
+    const open = CONTAINER_TAG.exec(t);
+    const closeAt = part.lastIndexOf("</");
+    if (part.length > LONG_BLOCK && open && closeAt > 0) {
+      const lead = part.length - t.length;
+      const head = part.slice(0, lead + open[0].length);
+      out.push({ s: head, tr: false });
+      out.push(...documentPieces(part.slice(head.length, closeAt)));
+      out.push({ s: part.slice(closeAt), tr: false });
+    } else out.push({ s: part, tr: words(part) });
+  }
+  flush();
+  return out;
+}
+
+/** The AI's rules for a policy page (not the theme's short-string rules). */
+export function documentRules(locale: string, from: string, glossary: GlossaryRow[]): string {
+  const lang = languageName(locale).name;
+  const src = languageName(from || "en").name;
+  const rules = [
+    `You translate the policy pages of an online store (refunds, shipping, privacy, terms of service, contact information) from ${src} into ${lang}. Each string is one paragraph, heading or list of the page.`,
+    `Translate faithfully and completely: keep every condition, period, number, amount and obligation; add nothing, leave nothing out. Use a clear, formal register.`,
+    `Keep every HTML tag and its attributes exactly as written; translate only the text between tags.`,
+    `Keep email addresses, phone numbers, web addresses and the store's name exactly as written. Text in [square brackets] is a note for the merchant: translate it and keep the brackets.`,
+    // The gender-neutral Arabic rule and natural Arabic (ai-copy-rules), as for the theme.
+    ...(baseLanguage(locale) === "ar" ? uiRulesFor(locale) : []),
+    NO_ADDED_CLAIMS_RULE,
+    BRAND_RULE.replace(/In Arabic text/, `In ${lang} text`),
+  ];
+  if (glossary.length)
+    rules.push(`Use these translations for the store's own terms, exactly: ` + glossary.map((g) => `"${g.term}" = "${g.translation}"`).join("; ") + `.`);
+  rules.push(`Answer with a JSON array of strings only: one translation per input string, in the same order, the same count.`);
+  return rules.map((r) => `- ${r}`).join("\n");
+}
+
+/** Characters per AI request for documents. */
+export const DOC_BATCH_CHARS = 3000;
+
+/**
+ * Translate whole documents (policies) into `locale`: each is cut into its
+ * paragraphs (documentPieces), the paragraphs go through translateTexts
+ * (memory first, the same checks: tags, length, gender-neutral Arabic) with
+ * the document rules, and a document is done only when every paragraph is;
+ * one rejected paragraph rejects the document (nothing half-translated is
+ * saved). Same result shape as translateTexts, keyed by the whole document.
+ */
+export async function translateDocuments(
+  texts: string[],
+  locale: string,
+  from: string,
+  deps: Parameters<typeof translateTexts>[2],
+): Promise<{ done: TranslatedString[]; rejected: RejectedString[]; aiCalls: number }> {
+  const docs = [...new Set(texts.filter((t) => t && t.trim()))];
+  const pieces = new Map(docs.map((d) => [d, documentPieces(d)]));
+  const paras = [...new Set(docs.flatMap((d) => pieces.get(d)!.filter((p) => p.tr).map((p) => p.s)))];
+  const r = await translateTexts(paras, locale, {
+    ...deps,
+    // The policies' rules unless the caller brings its own (catalogue descriptions).
+    rules: deps.rules ?? documentRules(locale, from, deps.glossary),
+    batchChars: DOC_BATCH_CHARS,
+    gendered: documentGenderedFor,
+  });
+  const ok = new Map(r.done.map((d) => [d.text, d]));
+  const bad = new Map(r.rejected.map((x) => [x.text, x]));
+  const done: TranslatedString[] = [];
+  const rejected: RejectedString[] = [];
+  for (const d of docs) {
+    const ps = pieces.get(d)!;
+    const miss = ps.find((p) => p.tr && !ok.has(p.s));
+    if (miss) {
+      const why = bad.get(miss.s);
+      rejected.push({ text: d, reason: why?.reason ?? "no_answer", value: why?.value });
+      continue;
+    }
+    const fromMemory = ps.every((p) => !p.tr || ok.get(p.s)!.from === "memory");
+    done.push({ text: d, value: ps.map((p) => (p.tr ? ok.get(p.s)!.value : p.s)).join(""), from: fromMemory ? "memory" : "ai" });
+  }
+  return { done, rejected, aiCalls: r.aiCalls };
 }
 
 // =============================================================================
@@ -448,6 +633,8 @@ export interface I18nRepo {
   listTranslations(resourceType: string, resourceId: string, locale: string): Promise<TranslationRow[]>;
   /** Insert or update by (source_id, locale). */
   saveTranslations(rows: TranslationRow[]): Promise<void>;
+  /** Remove these sources' translations in one language (a person cleared them). */
+  deleteTranslations?(sourceIds: string[], locale: string): Promise<void>;
   memoryGet(locale: string, hashes: string[]): Promise<MemoryRow[]>;
   memoryPut(rows: MemoryRow[]): Promise<void>;
   glossary(locale: string): Promise<GlossaryRow[]>;
@@ -460,17 +647,34 @@ export const THEME_SETTING = "theme_setting";
 export const MENU_ITEM = "menu_item";
 /** The shop's name and description. */
 export const SHOP_TEXT = "shop";
+/** The store's policies (Settings > Policies): one source per policy, field = its key, rich text. */
+export const SHOP_POLICY = "shop_policy";
 
 /** One translatable resource: a type and its id (a theme lineage, or "" for
  *  store-wide text). A bare string means the theme keys of that lineage. */
 export type Res = { type: string; id: string };
 export const resOf = (r: string | Res): Res => (typeof r === "string" ? { type: THEME_KEY, id: r } : r);
 
+/** The other themes of the same lineage (a draft, an older copy, the
+ *  published one): what their own latest files hold. */
+export type LineageKeep = {
+  /** field → text, from every other theme of the lineage. */
+  also?: Record<string, string>;
+  /** Another theme of the lineage couldn't be read: mark nothing removed. */
+  noRemove?: boolean;
+};
+
 /** Register a theme's keys under its lineage. New keys are added, changed ones
  *  get the new text and hash (their translations turn outdated), vanished ones
  *  get removed_at (kept, with their translations), and keys that come back
- *  lose it. Returns the counts. */
-export async function registerThemeKeys(repo: I18nRepo, lineage: string | Res, keys: Record<string, string>, now: Date) {
+ *  lose it. Returns the counts.
+ *
+ *  A lineage is shared by several themes, so a key is gone only when NO theme
+ *  of the lineage has it: `keep.also` holds the other themes' fields. Such a
+ *  field is never marked removed, comes back if an earlier scan removed it, and
+ *  is added if missing; an active one keeps its text. The counts are this
+ *  theme's own. */
+export async function registerThemeKeys(repo: I18nRepo, lineage: string | Res, keys: Record<string, string>, now: Date, keep: LineageKeep = {}) {
   const res = resOf(lineage);
   const existing = await repo.listSources(res.type, res.id);
   const byField = new Map(existing.map((s) => [s.field, s]));
@@ -488,7 +692,14 @@ export async function registerThemeKeys(repo: I18nRepo, lineage: string | Res, k
     else restored++;
     upserts.push({ resource_type: res.type, resource_id: res.id, field, source_text: text, source_hash: hash, removed_at: null, last_seen_at: at });
   }
-  const gone = existing.filter((s) => !s.removed_at && !(s.field in keys)).map((s) => s.id);
+  const also = keep.also ?? {};
+  for (const [field, text] of Object.entries(also)) {
+    if (Object.hasOwn(keys, field)) continue;
+    const old = byField.get(field);
+    if (old && !old.removed_at) continue;
+    upserts.push({ resource_type: res.type, resource_id: res.id, field, source_text: text, source_hash: sourceHashOf(text), removed_at: null, last_seen_at: at });
+  }
+  const gone = keep.noRemove ? [] : existing.filter((s) => !s.removed_at && !(s.field in keys) && !Object.hasOwn(also, s.field)).map((s) => s.id);
   if (upserts.length) await repo.upsertSources(upserts);
   if (gone.length) await repo.markRemoved(gone, at);
   const total = Object.keys(keys).length;
@@ -502,6 +713,8 @@ export type StringItem = {
   value: string | null;
   status: StringStatus;
   edited: boolean;
+  /** A person approved the stored translation (it may be outdated since). */
+  reviewed: boolean;
 };
 
 /** One language's view of a theme: every live key with its status. */
@@ -523,6 +736,7 @@ export async function themeStrings(repo: I18nRepo, lineage: string | Res, locale
         // Written or changed by a person: no AI hash (typed by hand), or the
         // value no longer matches what the AI wrote. Auto-translate never overwrites these.
         edited: Boolean(t && (!t.ai_hash || t.ai_hash !== sourceHashOf(t.value))),
+        reviewed: t?.status === "reviewed",
       };
     });
 }
@@ -573,7 +787,7 @@ export async function saveHumanTranslation(
   value: string,
   who: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const v = value.trim();
+  const v = keepEdges(source.source_text, value);
   const c = checkTranslation(source.source_text, v);
   if (!c.ok) return { ok: false, reason: c.reason };
   const prev = (await repo.listTranslations(source.resource_type, source.resource_id, locale)).find((t) => t.source_id === source.id);
@@ -597,11 +811,21 @@ export async function approveTranslations(repo: I18nRepo, lineage: string | Res,
   return items.length;
 }
 
+/** Whether the AI may replace an OUTDATED translation: only one still exactly
+ *  as the AI wrote it and never reviewed. A hand edit or a reviewed
+ *  translation stays, shown as outdated, for a person to decide. */
+export const aiMayRewrite = (i: Pick<StringItem, "edited" | "reviewed">): boolean => !i.edited && !i.reviewed;
+
+/** Whether auto-translate may send this string: missing, or outdated and aiMayRewrite. */
+export const aiMaySend = (i: Pick<StringItem, "status" | "edited" | "reviewed">): boolean =>
+  i.status === "missing" || (i.status === "outdated" && aiMayRewrite(i));
+
 /**
  * Auto-translate: the chosen strings (or every missing one), memory first,
  * at most `capLeft` strings. Outdated strings are re-translated only when the
- * old translation is still exactly what the AI wrote (a hand edit is listed
- * as `kept`, never overwritten). Nothing is written for a rejected answer.
+ * old translation is still exactly what the AI wrote and nobody reviewed it
+ * (aiMayRewrite); the others are listed as `kept`, never overwritten. Nothing
+ * is written for a rejected answer.
  */
 export async function autoTranslateTheme(
   repo: I18nRepo,
@@ -611,20 +835,23 @@ export async function autoTranslateTheme(
   pick: { ids: string[] } | { missing: true },
   capLeft: number,
   who: string,
+  /** The language the sources are written in (policies: the store's default). */
+  sourceLanguage = "en",
 ) {
   const items = await themeStrings(repo, lineage, locale);
   const want = "ids" in pick ? new Set(pick.ids) : null;
   const chosen = items.filter((i) => (want ? want.has(i.id) : i.status === "missing"));
-  const kept = chosen.filter((i) => i.status === "outdated" && i.edited);
-  const todo = chosen.filter((i) => i.status === "missing" || (i.status === "outdated" && !i.edited)).slice(0, Math.max(0, capLeft));
-  const skippedCap = chosen.filter((i) => i.status === "missing" || (i.status === "outdated" && !i.edited)).length - todo.length;
+  const kept = chosen.filter((i) => i.status === "outdated" && !aiMayRewrite(i));
+  const sendable = chosen.filter(aiMaySend);
+  const todo = sendable.slice(0, Math.max(0, capLeft));
+  const skippedCap = sendable.length - todo.length;
 
   const glossary = await repo.glossary(locale);
-  const r = await translateTexts(
-    todo.map((i) => i.source),
-    locale,
-    { ai, memoryGet: (l, h) => repo.memoryGet(l, h), memoryPut: (rows) => repo.memoryPut(rows), glossary },
-  );
+  const deps = { ai, memoryGet: repo.memoryGet.bind(repo), memoryPut: repo.memoryPut.bind(repo), glossary };
+  const r =
+    resOf(lineage).type === SHOP_POLICY
+      ? await translateDocuments(todo.map((i) => i.source), locale, sourceLanguage, deps)
+      : await translateTexts(todo.map((i) => i.source), locale, deps);
   const byText = new Map(r.done.map((d) => [d.text, d]));
   const res = resOf(lineage);
   const sources = new Map((await repo.listSources(res.type, res.id)).map((s) => [s.id, s]));
@@ -674,6 +901,13 @@ export async function currentByHash(repo: I18nRepo, res: Res, locale: string): P
 }
 
 /** The stored translation of `text`, from a currentByHash map, or the text itself. */
+/** Whether `map` holds a stored translation of `text`, even one written
+ *  exactly as the source (a brand name kept as it is). */
+export function hasStored(map: Record<string, string> | undefined, text: unknown): boolean {
+  const s = typeof text === "string" ? text : String(text ?? "");
+  return Boolean(map && s.trim() && typeof map[sourceHashOf(s)] === "string");
+}
+
 export function byHash(map: Record<string, string> | undefined, text: unknown): string {
   const s = typeof text === "string" ? text : String(text ?? "");
   if (!map || !s.trim()) return s;

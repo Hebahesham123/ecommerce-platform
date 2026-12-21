@@ -8,8 +8,24 @@ import { publicSiteUrl } from "@/lib/meta-config";
 import {
   renderStorefront,
   getStorefrontCatalog,
+  getShownCatalog,
+  type StorefrontLinks,
   type StorefrontResponse,
 } from "@/lib/theme-render-service";
+import { getLocalizedHandles } from "@/lib/localized-handles-server";
+import {
+  EMPTY_HANDLES,
+  alternates as languageAlternates,
+  languageMount,
+  localizedRedirect,
+  originalPath,
+  resolveLanguage,
+  switchLanguagePath,
+  tablesFor,
+  urlIn,
+  type LocalizedHandles,
+  type Tables,
+} from "@/lib/localized-urls";
 import { refreshProductStock, loadVariantGalleries } from "@/lib/storefront-data";
 import {
   CART_COOKIE,
@@ -37,18 +53,20 @@ import { readSeoSettings, type SeoSettings } from "@/lib/seo-settings";
 import { pageForPath } from "@/lib/store-pages-server";
 import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
+import { createTranslator } from "@/lib/storefront-translate";
+import { storefrontText } from "@/lib/storefront-text";
 import { latinArabicStrings } from "@/lib/catalog-locale";
 import { localeOf, type Locale } from "@/lib/content-translations";
 import { getStoreLanguages, machineMode } from "@/lib/theme-i18n-server";
-import { RTL_LANGUAGES, baseLanguage, defaultLanguage, pickLanguage, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
+import { RTL_LANGUAGES, baseLanguage, defaultLanguage, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
 import { arabicPriceText, formatMoney } from "@/lib/money-format";
 import {
   TRANSLATE_LIMIT,
   callerIp,
   createRateLimiter,
   fromOwnPage,
+  isOwnHost,
   machineTranslationAllowed,
-  translatable,
 } from "@/lib/translate-guard";
 
 const escHtml = (s: string) =>
@@ -64,7 +82,10 @@ function predictiveSearchHtml(results: ProductDrop[], mount: string, terms: stri
       const img = String((p as Record<string, unknown>).featured_image ?? "");
       const minor = Number((p as Record<string, unknown>).price ?? 0);
       const price = ar ? formatMoney(minor, "EGP", "ar") : `${(minor / 100).toLocaleString()} EGP`;
-      return `<li class="predictive-search__list-item" role="option"><a href="${mount}${escHtml(String(p.url))}" class="predictive-search__item" style="display:flex;align-items:center;gap:10px;padding:8px 12px;text-decoration:none;color:inherit">${img ? `<img src="${escHtml(img)}" alt="" width="44" height="44" style="width:44px;height:44px;object-fit:cover;border-radius:8px;flex:0 0 auto">` : ""}<span style="flex:1;font-size:14px">${escHtml(String(p.title))}</span><span style="font-size:13px;font-weight:600;white-space:nowrap">${price}</span></a></li>`;
+      // The product's url already carries the mount (and the language's subfolder).
+      const url = String(p.url ?? "");
+      const href = url === mount || url.startsWith(`${mount}/`) ? url : `${mount}${url}`;
+      return `<li class="predictive-search__list-item" role="option"><a href="${escHtml(href)}" class="predictive-search__item" style="display:flex;align-items:center;gap:10px;padding:8px 12px;text-decoration:none;color:inherit">${img ? `<img src="${escHtml(img)}" alt="" width="44" height="44" style="width:44px;height:44px;object-fit:cover;border-radius:8px;flex:0 0 auto">` : ""}<span style="flex:1;font-size:14px">${escHtml(String(p.title))}</span><span style="font-size:13px;font-weight:600;white-space:nowrap">${price}</span></a></li>`;
     })
     .join("");
   return `<div class="predictive-search" role="listbox"><ul class="predictive-search__results-list" style="list-style:none;margin:0;padding:6px 0">${items}</ul></div>`;
@@ -72,37 +93,9 @@ function predictiveSearchHtml(results: ProductDrop[], mount: string, terms: stri
 
 // ---- On-the-fly Arabic translation (theme-agnostic) -------------------------
 const translateLimiter = createRateLimiter(TRANSLATE_LIMIT.max, TRANSLATE_LIMIT.windowMs);
-const TR_CACHE = new Map<string, string>();
-async function translateOne(text: string, tl: string): Promise<string> {
-  const key = `${tl}||${text}`;
-  const hit = TR_CACHE.get(key);
-  if (hit !== undefined) return hit;
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
-    const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
-    if (!r.ok) return text;
-    const data = (await r.json()) as unknown;
-    const seg = Array.isArray(data) ? (data[0] as unknown) : null;
-    const out = Array.isArray(seg) ? seg.map((s) => (Array.isArray(s) ? String(s[0] ?? "") : "")).join("") : "";
-    const result = out || text;
-    if (TR_CACHE.size < 8000) TR_CACHE.set(key, result);
-    return result;
-  } catch {
-    return text;
-  }
-}
-async function translateBatch(texts: string[], tl: string): Promise<string[]> {
-  const out: string[] = new Array(texts.length);
-  let idx = 0;
-  const worker = async () => {
-    while (idx < texts.length) {
-      const i = idx++;
-      out[i] = await translateOne(texts[i], tl);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(6, texts.length || 1) }, () => worker()));
-  return out;
-}
+// Google's free endpoint, through lib/storefront-translate: a failed string
+// comes back null (never its English), failures are logged once a minute.
+const translator = createTranslator({ fetch: (url, init) => fetch(url, init) });
 
 /** The sf_locale cookie as sent ("" when unset). */
 function localeCookie(req: Request): string {
@@ -114,17 +107,6 @@ function localeCookie(req: Request): string {
   }
 }
 
-/**
- * The shopper's language (Translate & Adapt): the cookie's when it is one of
- * the store's published languages (store_locales, 0095), else the store's
- * default. `locale` is what products, collections and the TSX pages speak,
- * which is still Arabic or English: Arabic for "ar", English for the rest.
- */
-async function shopperLanguage(req: Request): Promise<{ language: string; locale: Locale; languages: LanguageRow[] }> {
-  const languages = await getStoreLanguages();
-  const language = pickLanguage(localeCookie(req), languages);
-  return { language, locale: localeOf(language) === "ar" ? "ar" : "en", languages };
-}
 
 /** The published language a code means: itself, or a published language of
  *  the same base ("pt" for "pt-br"), else null. */
@@ -155,6 +137,57 @@ function localeRedirect(loc: string, to: string): Response {
 export const THEME_LANGUAGE_SELECTOR =
   'form.shopify-form--localization,localization-form,[name="locale_code"],[name="language_code"],[data-locale-selector],[data-language-selector]';
 
+/** What counts as a language a shopper can pick inside such a selector: an
+ *  <option>, a locale_code / language_code button, radio or submit, an item
+ *  marked data-value / data-locale / data-language / hreflang, or a link. A
+ *  hidden locale_code field and the button that opens the menu are not. */
+export const THEME_LANGUAGE_OPTIONS =
+  'option,button[name="locale_code"],button[name="language_code"],input[type="radio"][name="locale_code"],input[type="radio"][name="language_code"],input[type="submit"][name="locale_code"],input[type="submit"][name="language_code"],[data-value],[data-locale],[data-language],[hreflang],a[href]';
+
+/** Whether the theme's own language selector offers at least one language.
+ *  A selector rendered with no options at all (a menu whose loop found
+ *  nothing) does not count: the floating toggle stays. Each match is looked
+ *  at within its form when it has one. Also page-script source (toString):
+ *  plain ES5, nothing from outside. */
+export function themeSelectorUsable(
+  doc: { querySelectorAll(s: string): ArrayLike<any> },
+  sel: string,
+  opts: string,
+): boolean {
+  var els = doc.querySelectorAll(sel);
+  for (var i = 0; i < els.length; i++) {
+    var e = els[i];
+    if (e.matches && e.matches(opts)) return true;
+    var scope = (e.closest && e.closest("form")) || e;
+    if (scope.querySelectorAll(opts).length) return true;
+  }
+  return false;
+}
+
+/** A storefront link as the page's language has it. On a page under
+ *  <base>/<lang>/, a link to <base>/… that is not already under a language's
+ *  folder (any published code, the default's included: <base>/en is the way
+ *  back to the default language) gets <base>/<lang>; anything else, and every
+ *  link when `lang` is empty, is left as it is. `origin` lets same-site
+ *  absolute links through too. Also page-script source (toString). */
+export function prefixedLink(href: string, base: string, lang: string, langs: string[], origin: string): string {
+  if (typeof href !== "string" || !href || !lang || !base) return href;
+  var abs = "";
+  var h = href;
+  if (origin && h.indexOf(origin + "/") === 0) {
+    abs = origin;
+    h = h.slice(origin.length);
+  }
+  if (h !== base && h.indexOf(base + "/") !== 0 && h.indexOf(base + "?") !== 0 && h.indexOf(base + "#") !== 0) return href;
+  var rest = h.slice(base.length);
+  var m = rest.match(/^\/([^\/?#]*)/);
+  if (m) {
+    var seg = m[1].toLowerCase();
+    for (var i = 0; i < langs.length; i++) if (seg === String(langs[i]).toLowerCase()) return href;
+  }
+  return abs + base + "/" + lang + rest;
+}
+
 /** Injected on every storefront page.
  *  - Language: the theme's own selector posts to /localization (see
  *    liquid-render's {% form 'localization' %}); clicking one of its items
@@ -171,31 +204,49 @@ export const THEME_LANGUAGE_SELECTOR =
  *    `keep` names the stored Arabic strings that have none.
  *  `translate: false` (pages where customer data lives, see translate-guard):
  *  language switching, RTL and prices only; no text is sent anywhere. */
-function localizationScript(mount: string, keep: string[] = [], translate = true, langs: string[] = ["en", "ar"], def = "en"): string {
+function localizationScript(
+  mount: string,
+  keep: string[] = [],
+  translate = true,
+  langs: string[] = ["en", "ar"],
+  def = "en",
+  page?: { language: string; alternates: Record<string, string> | null; base?: string },
+): string {
   const keepMap = JSON.stringify(Object.fromEntries(keep.map((s) => [s, 1]))).replace(/</g, "\\u003c");
+  // Localized URLs: the page's own language (its subfolder wins over the
+  // cookie) and the same page's address in each language. Switching sets the
+  // cookie and goes to that address, keeping the query string; without one
+  // (the theme preview) it reloads, as before.
+  const pageLang = page ? JSON.stringify(page.language) : "''";
+  const alts = JSON.stringify(page?.alternates ?? {}).replace(/</g, "\\u003c");
   return `<script>(function(){
-var M=${JSON.stringify(mount)};
+var M=${JSON.stringify(mount)},B=${JSON.stringify(page?.base ?? "")};
+var USABLE=(${USABLE_FN}),RELINK=(${RELINK_FN}),OPTS=${JSON.stringify(THEME_LANGUAGE_OPTIONS)};
 var KEEP=${keepMap};
 var SEL=${JSON.stringify(THEME_LANGUAGE_SELECTOR)};
-var LANGS=${JSON.stringify(langs).replace(/</g, "\\u003c")},DEF=${JSON.stringify(def)},RTL=${JSON.stringify(RTL_LANGUAGES)};
+var LANGS=${JSON.stringify(langs).replace(/</g, "\\u003c")},DEF=${JSON.stringify(def)},RTL=${JSON.stringify(RTL_LANGUAGES)},ALT=${alts},PL=${pageLang};
 function ck(n){var m=document.cookie.match('(?:^|; )'+n+'=([^;]*)');return m?decodeURIComponent(m[1]):''}
-function setLoc(l){document.cookie='sf_locale='+l+';path=/;max-age=31536000;samesite=lax';location.reload()}
+function setLoc(l){document.cookie='sf_locale='+l+';path=/;max-age=31536000;samesite=lax';if(ALT[l]){location.href=ALT[l]+location.search+location.hash}else{location.reload()}}
 var L=ck('sf_locale').toLowerCase();if(LANGS.indexOf(L)<0){L=DEF;document.cookie='sf_locale='+L+';path=/;max-age=31536000;samesite=lax'}
+if(PL&&LANGS.indexOf(PL)>=0)L=PL;
 function pub(v){v=String(v||'').toLowerCase();if(LANGS.indexOf(v)>=0)return v;var b=v.split('-')[0];for(var i=0;i<LANGS.length;i++)if(LANGS[i].split('-')[0]===b)return LANGS[i];return ''}
 document.addEventListener('click',function(e){var t=e.target&&e.target.closest&&e.target.closest('[data-value],[data-locale],[data-language],[hreflang]');if(!t||!t.closest(SEL+',[data-locale-selector],[data-language-selector]'))return;var v=(t.getAttribute('data-value')||t.getAttribute('data-locale')||t.getAttribute('data-language')||t.getAttribute('hreflang'));v=pub(v);if(!v)return;e.preventDefault();e.stopPropagation();if(v!==L)setLoc(v)},true);
 function fixedAt(x,y,b){var els=document.elementsFromPoint?document.elementsFromPoint(x,y):[];for(var i=0;i<els.length;i++){var e=els[i];if(e===b||b.contains(e))continue;for(var n=e;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement){var p=getComputedStyle(n).position;if(p==='fixed'||p==='sticky'){var r=n.getBoundingClientRect();if(r.height<window.innerHeight*0.6)return n}}}return null}
 function place(b){var bottom=18;for(var k=0;k<6;k++){b.style.bottom=bottom+'px';var r=b.getBoundingClientRect();var hit=fixedAt(r.left+r.width/2,r.top+r.height/2,b)||fixedAt(r.left+3,r.top+3,b)||fixedAt(r.right-3,r.bottom-3,b);if(!hit)return;bottom=Math.max(bottom+8,Math.ceil(window.innerHeight-hit.getBoundingClientRect().top)+10)}}
-function toggle(){var b=document.getElementById('sf-lang-toggle');if(document.querySelector(SEL)){if(b)b.remove();return}if(b||LANGS.length<2)return;var NX=LANGS[(LANGS.indexOf(L)+1)%LANGS.length];b=document.createElement('button');b.id='sf-lang-toggle';b.type='button';b.textContent=NX==='ar'?'\\u0639\\u0631\\u0628\\u064a':NX.toUpperCase();b.style.cssText='position:fixed;z-index:2147483000;bottom:18px;'+(RTL.indexOf(L.split('-')[0])>=0?'left':'right')+':18px;min-width:54px;height:44px;padding:0 14px;border-radius:24px;border:none;background:#111;color:#fff;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.28)';b.onclick=function(){setLoc(NX)};document.body.appendChild(b);place(b);window.addEventListener('resize',function(){place(b)});setTimeout(function(){place(b)},1500);setTimeout(function(){place(b)},4000)}
-function boot(){toggle();setTimeout(toggle,1200)}
+function toggle(){var b=document.getElementById('sf-lang-toggle');if(USABLE(document,SEL,OPTS)){if(b)b.remove();return}if(b||LANGS.length<2)return;var NX=LANGS[(LANGS.indexOf(L)+1)%LANGS.length];b=document.createElement('button');b.id='sf-lang-toggle';b.type='button';b.textContent=NX==='ar'?'\\u0639\\u0631\\u0628\\u064a':NX.toUpperCase();b.style.cssText='position:fixed;z-index:2147483000;bottom:18px;'+(RTL.indexOf(L.split('-')[0])>=0?'left':'right')+':18px;min-width:54px;height:44px;padding:0 14px;border-radius:24px;border:none;background:#111;color:#fff;font:700 14px system-ui;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.28)';b.onclick=function(){setLoc(NX)};document.body.appendChild(b);place(b);window.addEventListener('resize',function(){place(b)});setTimeout(function(){place(b)},1500);setTimeout(function(){place(b)},4000)}
+var PFX=B&&PL&&PL!==DEF&&LANGS.indexOf(PL)>=0&&(location.pathname+'/').indexOf(B+'/'+PL+'/')===0;
+function relink(){if(!PFX)return;var as=document.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){var h=as[i].getAttribute('href'),n=RELINK(h,B,PL,LANGS,location.origin);if(n!==h)as[i].setAttribute('href',n)}}
+var rlT=0;function relinkSoon(){if(!rlT)rlT=setTimeout(function(){rlT=0;relink()},150)}
+function boot(){toggle();setTimeout(toggle,1200);if(PFX){relink();new MutationObserver(relinkSoon).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['href']})}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 var de=document.documentElement;de.setAttribute('lang',L);if(RTL.indexOf(L.split('-')[0])>=0)de.setAttribute('dir','rtl');
 if(L!=='ar')return;
 var PF=(${PRICE_FN});
-function skip(n){var p=n.parentNode,t=p&&p.nodeName;return t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA'}
+function skip(n){var p=n.parentNode,t=p&&p.nodeName;return t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='TEXTAREA'||!!(p&&p.closest&&p.closest(SEL))}
 function priceNode(n){var s=n.nodeValue;if(!s||skip(n)||!/[0-9\\u0660-\\u0669]/.test(s))return;var t=PF(s);if(t!==s)n.nodeValue=t}
 function prices(root){if(!root)return;if(root.nodeType===3){priceNode(root);return}if(root.nodeType!==1)return;var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n;while(n=w.nextNode())priceNode(n)}
 var TR=${translate ? "true" : "false"};
-var CK='sf_tr_ar',cache={};if(TR){try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}}
+var CK='sf_tr_ar2',cache={};try{sessionStorage.removeItem('sf_tr_ar')}catch(e){}if(TR){try{cache=JSON.parse(sessionStorage.getItem(CK)||'{}')}catch(e){}}
 var AR=/[\\u0600-\\u06FF]/,LAT=/[A-Za-z]/,PR=/([0-9][0-9,.]*\\s?\\u062c\\.\\u0645)/;
 function parts(s){return String(s||'').split(PR)}
 function wants(s){var p=parts(s),k=[];for(var i=0;i<p.length;i+=2){var x=p[i].trim();if(x&&LAT.test(x)&&!AR.test(x)&&!KEEP[x])k.push(x)}return k}
@@ -203,9 +254,9 @@ function target(get,set){return{g:get,s:set}}
 function collect(root){var a=[];if(!root)return a;if(root.nodeType===3){if(!skip(root)&&wants(root.nodeValue).length)a.push(target(function(){return root.nodeValue},function(v){root.nodeValue=v}));return a}if(root.nodeType!==1)return a;var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null),n;while(n=w.nextNode()){if(skip(n)||!wants(n.nodeValue).length)continue;(function(n){a.push(target(function(){return n.nodeValue},function(v){n.nodeValue=v}))})(n)}var els=root.querySelectorAll?root.querySelectorAll('input[type=submit][value],input[type=button][value],[placeholder]'):[];[].forEach.call(els,function(el){var at=el.hasAttribute('placeholder')?'placeholder':'value';if(wants(el.getAttribute(at)).length)a.push(target(function(){return el.getAttribute(at)},function(v){el.setAttribute(at,v)}))});return a}
 function apply(ts){ts.forEach(function(t){var p=parts(t.g()),ch=false;for(var i=0;i<p.length;i+=2){var k=p[i].trim(),v=k&&cache[k];if(v&&v!==k){p[i]=p[i].replace(k,v);ch=true}}if(ch)t.s(p.join(''))})}
 function save(){try{sessionStorage.setItem(CK,JSON.stringify(cache))}catch(e){}}
-var waiting=[],timer=0,busy=false,pauseUntil=0,fails=0;
+var waiting=[],timer=0,busy=false,pauseUntil=0,fails=0,rounds=0;
 function queue(ts){if(!TR||!ts.length)return;waiting=waiting.concat(ts);if(!timer)timer=setTimeout(flush,Math.max(300,pauseUntil-Date.now()))}
-function flush(){timer=0;if(busy){timer=setTimeout(flush,400);return}var ts=waiting;waiting=[];apply(ts);var need=[],seen={};ts.forEach(function(t){wants(t.g()).forEach(function(k){if(!cache[k]&&!seen[k]){seen[k]=1;need.push(k)}})});if(!need.length)return;busy=true;var i=0;(function nx(){if(i>=need.length){busy=false;fails=0;save();apply(ts);return}var c=need.slice(i,i+40);fetch(M+'/translate',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({q:c})}).then(function(r){if(!r.ok)throw r.status;return r.json()}).then(function(j){var t=(j&&j.t)||[];c.forEach(function(s,x){if(typeof t[x]==='string'&&t[x])cache[s]=t[x]});i+=40;nx()}).catch(function(st){busy=false;save();apply(ts);if(++fails>3)return;pauseUntil=Date.now()+(st===429?61000:15000);waiting=ts.concat(waiting);if(!timer)timer=setTimeout(flush,pauseUntil-Date.now())})})()}
+function flush(){timer=0;if(busy){timer=setTimeout(flush,400);return}var ts=waiting;waiting=[];apply(ts);var need=[],seen={};ts.forEach(function(t){wants(t.g()).forEach(function(k){if(!cache[k]&&!seen[k]){seen[k]=1;need.push(k)}})});if(!need.length)return;busy=true;var i=0,retry=false;(function nx(){if(i>=need.length){busy=false;fails=0;save();apply(ts);if(retry&&++rounds<=5){pauseUntil=Date.now()+60000;waiting=ts.concat(waiting);if(!timer)timer=setTimeout(flush,60000)}return}var c=need.slice(i,i+40);fetch(M+'/translate',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({q:c})}).then(function(r){if(!r.ok)throw r.status;return r.json()}).then(function(j){var t=(j&&j.t)||[];if(j&&j.failed>0)retry=true;c.forEach(function(s,x){if(typeof t[x]==='string'&&t[x])cache[s]=t[x]});i+=40;nx()}).catch(function(st){busy=false;save();apply(ts);if(++fails>3)return;pauseUntil=Date.now()+(st===429?61000:15000);waiting=ts.concat(waiting);if(!timer)timer=setTimeout(flush,pauseUntil-Date.now())})})()}
 function start(){prices(document.body);queue(collect(document.body));var mo=new MutationObserver(function(ms){var ns=[];ms.forEach(function(m){if(m.type==='characterData'){prices(m.target);ns=ns.concat(collect(m.target));return}[].forEach.call(m.addedNodes,function(x){prices(x);ns=ns.concat(collect(x))})});queue(ns)});mo.observe(document.body,{childList:true,subtree:true,characterData:true})}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();</script>`;
@@ -213,6 +264,9 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 
 /** money-format's arabicPriceText, as page-script source. */
 const PRICE_FN = arabicPriceText.toString();
+/** The theme-selector check and the link prefixer above, as page-script source. */
+const USABLE_FN = themeSelectorUsable.toString();
+const RELINK_FN = prefixedLink.toString();
 
 /** A shared edge-cached page always ships the cart-LESS variant, so its cart
  *  badge reads empty. This tiny script re-syncs the common cart-count elements
@@ -350,10 +404,12 @@ function accountFrameBody(src: string): string {
  *  existing menu item so they inherit its styling. Purely additive + idempotent;
  *  if no menu is found it does nothing (the pages still work by direct link, and
  *  can be added natively from the dashboard's Navigation page). */
-function navLinksScript(mount: string): string {
+function navLinksScript(mount: string, language?: string): string {
+  // The page's language (a language subfolder wins over the cookie).
+  const lang = language ? JSON.stringify(baseLanguage(language)) : "((document.cookie.match(/(?:^|; )sf_locale=([^;]*)/)||[])[1])";
   return `<script>(function(){try{
 var M=${JSON.stringify(mount)};
-var isAr=((document.cookie.match(/(?:^|; )sf_locale=([^;]*)/)||[])[1])==='ar';
+var isAr=${lang}==='ar';
 var LINKS=[['/reviews',isAr?'\\u0627\\u0644\\u062a\\u0642\\u064a\\u064a\\u0645\\u0627\\u062a':'Reviews'],['/requests',isAr?'\\u0627\\u0644\\u0645\\u0633\\u0627\\u0639\\u062f\\u0629':'Requests'],['/account',isAr?'\\u062d\\u0633\\u0627\\u0628\\u064a':'My Account']];
 function fill(li,href,label){var a=li.querySelector('a');if(!a)return false;a.setAttribute('href',href);a.removeAttribute('aria-expanded');a.removeAttribute('aria-current');var sp=a.querySelector('span');if(sp){sp.textContent=label;}else{a.textContent=label;}return true;}
 function addTo(list){
@@ -720,7 +776,7 @@ tick();
 /** Client script: cap every quantity input to live stock and block the "+" at
  *  the ceiling. The server already refuses to oversell — this keeps the on-page
  *  stepper honest since the uploaded theme's own JS ignores stock. */
-async function stockGuardScript(mount: string, path: string, lines: CartLine[]): Promise<string> {
+async function stockGuardScript(mount: string, path: string, lines: CartLine[], language = "en"): Promise<string> {
   let catalog: any;
   try {
     catalog = await getStorefrontCatalog(mount);
@@ -764,11 +820,13 @@ async function stockGuardScript(mount: string, path: string, lines: CartLine[]):
   const GUARD = `(function(){
 if(window.__BB_SG__)return;window.__BB_SG__=1;
 var S=window.__BB_STOCK__||{};var MOUNT=window.__BB_MOUNT__||'';
+var TX=window.__BB_STOCK_TXT__||{};
+function left(n){var f='other';try{f=new Intl.PluralRules(TX.lang||'en').select(n);}catch(e){}var L=TX.left||{};var s=L[f]||L.other||'Only {{ count }} left in stock';return s.split('{{ count }}').join(String(n));}
 function digits(s){var o='';for(var i=0;i<s.length;i++){var c=s[i];if(c>='0'&&c<='9')o+=c;else break;}return o;}
 function idFor(input){var n=input.getAttribute('name')||'';if(n.indexOf('updates[')===0){var e=n.indexOf(']');if(e>8)return n.slice(8,e);}var d=input.getAttribute('data-quantity-variant-id')||input.getAttribute('data-variant-id')||input.getAttribute('data-id');if(d)return d;var f=input.closest&&input.closest('form');if(f){var el=f.querySelector('[name="id"]');if(el&&el.value)return el.value;}var row=input.closest&&input.closest('[class*="cart-item"],[class*="cart__row"],[class*="line-item"],[class*="CartItem"],tr,li');if(row){var a=row.querySelector('a[href*="variant="]');if(a){var h=a.getAttribute('href')||'';var q=h.indexOf('variant=');if(q>=0){var num=digits(h.slice(q+8));if(num)return num;}}}return null;}
 function isQty(input){if(!input||input.tagName!=='INPUT')return false;var t=(input.getAttribute('type')||'').toLowerCase();var n=input.getAttribute('name')||'';return t==='number'||n==='quantity'||n.indexOf('updates[')===0||(input.className||'').indexOf('quantity')>-1;}
 function capFor(input){var id=idFor(input);if(id!=null){var s=S[id];if(s!=null)return s;}var n=input.getAttribute('name')||'';var isCart=n.indexOf('updates[')===0;var pmx=window.__BB_PAGE_MAX__;if(pmx!=null&&!isCart)return pmx;var mx=parseInt(input.getAttribute('max')||'',10);return isNaN(mx)?Infinity:mx;}
-function note(input,cap){var host=(input.closest&&(input.closest('.quantity')||input.closest('[class*=quantity]')||input.closest('[class*=qty]')))||input.parentElement;if(!host||!host.parentElement)return;var el=host.parentElement.querySelector('.bb-stock-note');if(!el){el=document.createElement('div');el.className='bb-stock-note';el.style.cssText='font:600 12px system-ui,-apple-system,sans-serif;color:#b91c1c;margin-top:6px';host.parentElement.insertBefore(el,host.nextSibling);}el.textContent=(cap<=0?'Out of stock':'Only '+cap+' left in stock');clearTimeout(el._t);el._t=setTimeout(function(){if(el)el.textContent='';},2600);}
+function note(input,cap){var host=(input.closest&&(input.closest('.quantity')||input.closest('[class*=quantity]')||input.closest('[class*=qty]')))||input.parentElement;if(!host||!host.parentElement)return;var el=host.parentElement.querySelector('.bb-stock-note');if(!el){el=document.createElement('div');el.className='bb-stock-note';el.style.cssText='font:600 12px system-ui,-apple-system,sans-serif;color:#b91c1c;margin-top:6px';host.parentElement.insertBefore(el,host.nextSibling);}el.textContent=(cap<=0?(TX.out||'Out of stock'):left(cap));clearTimeout(el._t);el._t=setTimeout(function(){if(el)el.textContent='';},2600);}
 function clamp(input,silent){if(!isQty(input))return;var cap=capFor(input);if(cap===Infinity){setPlus(input,false);return;}input.setAttribute('max',cap<1?1:cap);var v=parseInt(input.value||'1',10);if(isNaN(v))v=1;if(v>cap){input.value=(cap<1?1:cap);v=(cap<1?1:cap);if(!silent)note(input,cap);}capDisplays(findWrap(input),cap);setPlus(input,v>=cap);}
 function guardInput(input){if(input.__bbG)return;input.__bbG=1;var d=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value');if(!d||!d.set)return;try{Object.defineProperty(input,'value',{configurable:true,get:function(){return d.get.call(this);},set:function(v){var cap=capFor(this);var num=parseInt(v,10);if(!isNaN(num)&&cap!==Infinity&&num>cap){v=(cap<1?1:cap);note(this,cap);}d.set.call(this,v);}});}catch(e){}}
 function plusHit(t){if(!t.getAttribute)return false;var s=((t.getAttribute('name')||'')+' '+(t.getAttribute('data-action')||'')+' '+(t.className||'')+' '+(t.getAttribute('aria-label')||'')).toLowerCase();if(/plus|increase|increment|qty-up|quantity-up/.test(s))return true;return (t.textContent||'').replace(/\\s/g,'')==='+';}
@@ -796,7 +854,15 @@ if(document.readyState!=='loading')scan();else document.addEventListener('DOMCon
 new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
 setInterval(scan,150);
 })();`;
-  return `<script>window.__BB_STOCK__=${JSON.stringify(stock)};window.__BB_PAGE_MAX__=${JSON.stringify(pageMax)};window.__BB_MOUNT__=${JSON.stringify(mount)};${GUARD}</script>`;
+  // The note under a capped stepper, in the shopper's language (storefront-text).
+  const txt = (key: string) => storefrontText(language, key) ?? storefrontText("en", key);
+  const leftText = txt("products.product.only_left_in_stock");
+  const stockText = {
+    lang: language,
+    out: String(txt("products.product.sold_out") ?? "Out of stock"),
+    left: typeof leftText === "string" ? { other: leftText } : (leftText ?? {}),
+  };
+  return `<script>window.__BB_STOCK__=${JSON.stringify(stock)};window.__BB_PAGE_MAX__=${JSON.stringify(pageMax)};window.__BB_MOUNT__=${JSON.stringify(mount)};window.__BB_STOCK_TXT__=${JSON.stringify(stockText).replace(/</g, "\\u003c")};${GUARD}</script>`;
 }
 
 /**
@@ -816,7 +882,55 @@ export type MountConfig = {
    * cache, so a merchant always sees their edits instantly.
    */
   edgeCache?: boolean;
+  /**
+   * Localized URLs (the public storefront): every published language other
+   * than the default is served under <mount>/<code>/ with its translated
+   * handles. Off (the theme preview): <mount>/<code> only switches the
+   * language cookie and comes back, as before.
+   */
+  localizedUrls?: boolean;
 };
+
+/** One request's language and where its pages live (localized URLs). */
+type LangCtx = {
+  language: string;
+  locale: Locale;
+  languages: LanguageRow[];
+  /** The published language subfolder the address starts with, or null. */
+  prefix: string | null;
+  /** Where this language's links go: the mount, or <mount>/<code>. */
+  linkMount: string;
+  handles: LocalizedHandles;
+  tables: Tables;
+  /** For renderStorefront / getShownCatalog; absent when localized URLs are off. */
+  links?: StorefrontLinks;
+};
+
+/**
+ * The language of this request: the subfolder's when the address has one
+ * (it wins over the cookie), else the cookie's, else the store's default -
+ * today's behaviour for every address without a subfolder. Returns the path
+ * with the subfolder taken off.
+ */
+async function requestLanguage(req: Request, rawPath: string, config: MountConfig): Promise<{ ctx: LangCtx; path: string }> {
+  const languages = await getStoreLanguages();
+  const split = resolveLanguage(rawPath, localeCookie(req), languages, Boolean(config.localizedUrls));
+  const language = split.language;
+  const locale: Locale = localeOf(language) === "ar" ? "ar" : "en";
+  if (!config.localizedUrls) {
+    return {
+      ctx: { language, locale, languages, prefix: null, linkMount: config.mount, handles: EMPTY_HANDLES, tables: tablesFor(null, language) },
+      path: rawPath,
+    };
+  }
+  const handles = await getLocalizedHandles();
+  const tables = tablesFor(handles, language);
+  const linkMount = languageMount(config.mount, language, languages);
+  return {
+    ctx: { language, locale, languages, prefix: split.prefix, linkMount, handles, tables, links: { mount: linkMount, tables, version: handles.version } },
+    path: split.path,
+  };
+}
 
 // ---- Cookie helpers ---------------------------------------------------------
 function readCart(req: Request): CartLine[] {
@@ -1068,6 +1182,10 @@ type SeoInput = {
   path: string;
   seo: SeoSettings;
   catalog: any;
+  /** Localized URLs: the page's own address in its language (absolute). Default: origin + mount + path. */
+  canonical?: string;
+  /** The same page in every published language plus "x-default" (absolute): hreflang alternates. */
+  alternates?: Record<string, string>;
 };
 
 /**
@@ -1109,7 +1227,7 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
       collection = catalog?.collectionByHandle?.get(decode(segments[1])) ?? null;
     }
 
-    const canonical = `${origin}${mount}${path === "/" ? "/" : path}`;
+    const canonical = ctx.canonical ?? `${origin}${mount}${path === "/" ? "/" : path}`;
     const storeUrl = `${origin}${mount}`;
 
     // Title: reuse the theme's own <title> when present, else build one.
@@ -1146,6 +1264,9 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
     const tags: string[] = [];
     if (description) tags.push(`<meta name="description" content="${escHtml(description)}">`);
     tags.push(`<link rel="canonical" href="${escHtml(canonical)}">`);
+    for (const [lang, href] of Object.entries(ctx.alternates ?? {})) {
+      tags.push(`<link rel="alternate" hreflang="${escHtml(lang)}" href="${escHtml(href)}">`);
+    }
     tags.push(`<meta property="og:type" content="${ogType}">`);
     tags.push(`<meta property="og:title" content="${escHtml(title)}">`);
     if (description) tags.push(`<meta property="og:description" content="${escHtml(description)}">`);
@@ -1240,6 +1361,13 @@ function injectSeoHead(html: string, ctx: SeoInput): string {
       .join("");
 
     const block = `\n${tags.join("\n")}\n${ld}\n`;
+    // Localized URLs: one canonical and one set of alternates, ours - a
+    // theme's own (built from canonical_url) would name a different address.
+    if (ctx.alternates) {
+      html = html
+        .replace(/<link\b(?=[^>]*\brel=["']?canonical\b)[^>]*>/gi, "")
+        .replace(/<link\b(?=[^>]*\brel=["']?alternate\b)(?=[^>]*\bhreflang=)[^>]*>/gi, "");
+    }
     if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => `${m}${block}`);
     if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}${block}`);
     return block + html;
@@ -1329,20 +1457,26 @@ export async function handleStorefrontGet(
 
 async function storefrontGet(req: Request, config: MountConfig): Promise<Response> {
   const { mount, themeId, shopName } = config;
-  const { path, query } = pathAndQuery(req, mount);
-  // The shopper's language. Products and collections with stored text render
-  // in it; what to display reads `shown()`, while stock and cart arithmetic
-  // keep reading the plain catalogue.
-  const { language, locale, languages } = await shopperLanguage(req);
-  const shown = () => getStorefrontCatalog(mount, locale);
+  const asked = pathAndQuery(req, mount);
+  const { query } = asked;
+  const search = new URL(req.url).search;
+  // The shopper's language (localized URLs): the address's subfolder, else the
+  // cookie, else the default. Products and collections with stored text
+  // render in it, with their addresses in it; what to display reads
+  // `shown()`, while stock and cart arithmetic keep reading the plain catalogue.
+  const { ctx, path } = await requestLanguage(req, asked.path, config);
+  const { language, locale, languages, linkMount, tables } = ctx;
+  const shown = () => getShownCatalog(mount, locale, ctx.links);
+  // The page in its original handles (stock, SEO, the other languages' addresses).
+  const origPath = originalPath(path, tables);
 
   // A theme's language links ({{ language.root_url }} = <mount>/<code>, see
-  // liquid-render's available_languages): set the language and go on to the
-  // rest of the address, which never leaves this shop. Only for the store's
-  // published languages; any other first segment is a page as before.
-  const langPrefix = path.match(/^\/([a-z]{2,3}(?:-[a-z0-9]{2,8})?)(\/.*)?$/i);
+  // liquid-render's available_languages) for the DEFAULT language, or any
+  // language when localized URLs are off (the theme preview): set the language
+  // and go on to the rest of the address, which never leaves this shop.
+  const langPrefix = asked.path.match(/^\/([a-z]{2,3}(?:-[a-z0-9]{2,8})?)(\/.*)?$/i);
   const prefixCode = langPrefix ? publishedLanguages(languages).find((l) => l.code === langPrefix[1].toLowerCase())?.code : undefined;
-  if (langPrefix && prefixCode) {
+  if (langPrefix && prefixCode && (!config.localizedUrls || prefixCode === defaultLanguage(languages))) {
     const rest = langPrefix[2] && langPrefix[2] !== "/" ? langPrefix[2] : "/";
     const inShop = mount && (rest === mount || rest.startsWith(`${mount}/`)) ? rest : `${mount}${rest}`;
     return localeRedirect(prefixCode, `${encodeURI(inShop.replace(/^[\\/]+/, "/"))}${new URL(req.url).search}`);
@@ -1356,14 +1490,24 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // Only reached when the catalog does not know the handle, and the catalog is
   // cached per mount and loaded anyway further down this same request - so a
   // product page that exists pays a map lookup, not a query.
-  const asked = productHandleIn(path);
-  if (asked !== null) {
+  //
+  // Under a language subfolder the same goes for the handle in that language:
+  // an original handle that has a translation, or a translated one that has
+  // changed since (0100), answers 301 to the address in that language - so
+  // /shop/ar/products/<english-handle> shared before keeps working.
+  if (ctx.prefix) {
+    const to = localizedRedirect(path, tables);
+    if (to) return movedPermanently(`${encodeURI(`${linkMount}${to}`)}${search}`);
+  }
+  const wantedHandle = productHandleIn(origPath);
+  if (wantedHandle !== null) {
     const known = await getStorefrontCatalog(mount);
-    if (!known.productByHandle.has(asked)) {
-      const to = await redirectedHandle(asked);
+    if (!known.productByHandle.has(wantedHandle)) {
+      const to = await redirectedHandle(wantedHandle);
       if (to) {
-        const search = new URL(req.url).search;
-        return movedPermanently(`${mount}/products/${encodeURIComponent(to)}${search}`);
+        // In the page's language: its translated handle when it has one.
+        const local = tables.product.toLocal.get(to) ?? to;
+        return movedPermanently(`${linkMount}/products/${encodeURIComponent(local)}${search}`);
       }
     }
   }
@@ -1385,17 +1529,17 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // Sold out or already at the stock ceiling → show the cart, not an empty
     // checkout, so the shopper sees what actually happened.
     const added = next.find((l) => l.id === id)?.quantity ?? 0;
-    if (id && added === 0) return redirect(`${mount}/cart`, cookie);
+    if (id && added === 0) return redirect(`${linkMount}/cart`, cookie);
     const metaCookie = id ? recordAdds(req, catalog, [{ id, quantity: qty }]) : "";
-    const dest = safeReturnTo(String(query.return_to ?? ""), mount);
-    return redirect(dest ?? `${mount}/cart`, [cookie, metaCookie]);
+    const dest = safeReturnTo(String(query.return_to ?? ""), linkMount);
+    return redirect(dest ?? `${linkMount}/cart`, [cookie, metaCookie]);
   }
 
   // --- Shopify AJAX / JSON endpoints ---------------------------------------
   if (path === "/cart.js" || path === "/cart.json") {
     // Personalized (this shopper's cart) — never share-cache.
     const catalog = await shown();
-    return json(cartJson(await buildPricedCart(lines, catalog, mount)));
+    return json(cartJson(await buildPricedCart(lines, catalog, linkMount)));
   }
 
   if (path.startsWith("/products/") && path.endsWith(".js")) {
@@ -1403,7 +1547,8 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // This is what the injected guard calls to cap the quantity picker, so it
     // carries stock and must be as fresh as the page itself — a shared-cached
     // copy would let the picker offer more units than are actually left.
-    await refreshProductStock(mount, handle);
+    // (A translated handle: the stock is the original product's.)
+    await refreshProductStock(mount, tables.product.toOrig.get(handle) ?? handle);
     const catalog = await shown();
     const product = catalog.productByHandle.get(handle);
     if (!product) return json({ error: "not_found" }, 404);
@@ -1419,7 +1564,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     // AI-rank the matches when a key is set; a slow/failed call (or no key)
     // transparently falls back to the keyword order inside aiRankSearch.
     const results = (await aiRankSearch(catalog, terms)).slice(0, 8);
-    return html(predictiveSearchHtml(results, mount, terms, locale), 200, undefined, shared);
+    return html(predictiveSearchHtml(results, linkMount, terms, locale), 200, undefined, shared);
   }
   // Product recommendations (Shopify's API): power "you may also like" and the
   // bundle widget with real, random products so no collection is required.
@@ -1466,7 +1611,10 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   if (path === "/checkout" || path === "/cart/checkout") {
     // /store/checkout reads the same sf_cart cookie server-side, so we can hand
     // straight over — no interstitial page copying the cart into localStorage.
-    if (!lines.length) return redirect(`${mount}/cart`);
+    if (!lines.length) return redirect(`${linkMount}/cart`);
+    // From a language subfolder, the checkout (a page of its own, which reads
+    // the cookie) opens in that language: the cookie follows the address.
+    if (ctx.prefix && localeCookie(req) !== language) return localeRedirect(language, "/store/checkout");
     return redirect("/store/checkout");
   }
 
@@ -1505,7 +1653,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // print a two-minute-old count. One indexed query puts this product's stock
   // right before the theme and the injected stock guard read it.
   if (stockSensitive) {
-    const stockHandle = productHandleOf(path);
+    const stockHandle = productHandleOf(origPath);
     if (stockHandle) await refreshProductStock(mount, stockHandle);
   }
 
@@ -1520,7 +1668,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     const title = (locale === "ar" && WIDGET_PAGES_AR[path]) || WIDGET_PAGES[path];
     customPage = {
       title,
-      body: widgetPageBody(widgetSrc(originOf(req), path, mount), title),
+      body: widgetPageBody(widgetSrc(originOf(req), path, linkMount), title),
     };
   } else {
     /*
@@ -1547,12 +1695,16 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     customPage,
     locale,
     language,
+    links: ctx.links,
   });
   // Inject the language toggle + Arabic translation, plus a stock guard that
   // caps every quantity stepper to live stock, on every page.
-  const stockGuard = await stockGuardScript(mount, path, renderLines);
+  const stockGuard = await stockGuardScript(mount, origPath, renderLines, language);
   // Product pages only: swap the gallery when the shopper picks a variant.
-  const variantGallery = await variantGalleryScript(mount, path);
+  const variantGallery = await variantGalleryScript(mount, origPath);
+  // The same page in every published language (localized URLs): the language
+  // switcher goes there, and the SEO head lists them as hreflang alternates.
+  const alts = config.localizedUrls ? languageAlternates(origPath, mount, languages, ctx.handles) : null;
   // Catalogue pages are rendered cart-LESS so they can be shared-cached; re-sync
   // the cart badge from /cart.js so a returning shopper still sees their real
   // item count. Only on the public storefront (the admin preview isn't cached).
@@ -1597,7 +1749,7 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     for (const t of res.translated ?? []) if (/[A-Za-z]/.test(t)) keepAsIs.push(t.trim());
   }
   const machineOn = machineTranslationAllowed(path) && mode !== "off";
-  const inject = `${mountPathScript(mount)}${stockGuard}${variantGallery}${localizationScript(mount, keepAsIs, machineOn, publishedLanguages(languages).map((l) => l.code), defaultLanguage(languages))}${cartSync}${accountLinkScript(mount)}${alsoLikeScript(mount)}${navLinksScript(mount)}${nudge}${counter}`;
+  const inject = `${mountPathScript(linkMount)}${stockGuard}${variantGallery}${localizationScript(linkMount, keepAsIs, machineOn, publishedLanguages(languages).map((l) => l.code), defaultLanguage(languages), { language, alternates: alts, base: config.mount })}${cartSync}${accountLinkScript(linkMount)}${alsoLikeScript(linkMount)}${navLinksScript(linkMount, language)}${nudge}${counter}`;
   const withLoc = res.html.includes("</body>")
     ? res.html.replace(/<\/body>/i, `${inject}</body>`)
     : res.html + inject;
@@ -1620,12 +1772,17 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     try {
       const seo = await readSeoSettings();
       const seoCatalog = await shown();
+      const origin = originOf(req);
       finalHtml = injectSeoHead(clean, {
-        origin: originOf(req),
-        mount,
+        origin,
+        mount: linkMount,
         path,
         seo,
         catalog: seoCatalog,
+        // Localized URLs: the page's own address in its language (a cookie-
+        // Arabic visit to a plain address names the /ar/ one), and the others.
+        canonical: alts ? `${origin}${urlIn(language, origPath, mount, languages, ctx.handles)}` : undefined,
+        alternates: alts ? Object.fromEntries(Object.entries(alts).map(([k, v]) => [k, `${origin}${v}`])) : undefined,
       });
     } catch {
       finalHtml = clean;
@@ -1672,7 +1829,10 @@ export async function handleStorefrontPost(
 
 async function storefrontPost(req: Request, config: MountConfig): Promise<Response> {
   const { mount } = config;
-  const { path } = pathAndQuery(req, mount);
+  // Under a language subfolder too (/shop/ar/cart/add): the same endpoints,
+  // and the redirects back stay in that language.
+  const { ctx, path } = await requestLanguage(req, pathAndQuery(req, mount).path, config);
+  const { linkMount } = ctx;
 
   // On-the-fly translation proxy for the injected Arabic translator. Only
   // for this store's own pages, rate-limited per IP, and text that may be a
@@ -1693,11 +1853,12 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     try { payload = (await req.json()) as { q?: unknown }; } catch {}
     const q = Array.isArray(payload.q) ? payload.q.filter((s): s is string => typeof s === "string").slice(0, 60) : [];
     // Machine translation switched off in Settings → Languages: nothing is sent.
-    if ((await machineMode()) === "off") return json({ t: q });
-    const send = q.filter(translatable);
-    const done = await translateBatch(send, "ar");
-    const got = new Map(send.map((s, i) => [s, done[i]]));
-    return json({ t: q.map((s) => got.get(s) ?? s) });
+    // A string Google did not translate is null (the page keeps it, doesn't
+    // store it, and asks again in a minute); X-Translate-Failed counts them.
+    const result = await translator.respond(q, "ar", await machineMode());
+    const res = json(result);
+    res.headers.set("X-Translate-Failed", String(result.failed));
+    return res;
   }
   // Where the hesitation tracker reports. Fire-and-forget: it is analytics
   // riding on a shopper's page and must never delay or interrupt them.
@@ -1737,16 +1898,28 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
   if (path === "/localization" || localizationAtRoot) {
     const fd = await req.formData().catch(() => null);
     const code = String(fd?.get("locale_code") ?? fd?.get("locale") ?? "").toLowerCase();
-    const languages = await getStoreLanguages();
+    const languages = ctx.languages;
     const loc = publishedCode(code, languages) ?? defaultLanguage(languages);
     const wanted = String(fd?.get("return_to") ?? req.headers.get("referer") ?? `${mount}/`);
     // Only back to a page of this site (security 2.3): an absolute or "//host" address would
     // make this an open redirect to any website. Compared by host, because behind the proxy
-    // the request itself may say http while the page said https.
+    // the request itself may say http while the page said https, and against every name the
+    // store is reached by: a theme menu sends no return_to, so the page comes as the
+    // browser's Referer (the public address), while the request URL is the proxy's internal one.
     let back = `${mount}/`;
     try {
       const u = new URL(wanted, req.url);
-      if (u.host === new URL(req.url).host) back = `${u.pathname}${u.search}${u.hash}`;
+      if (u.host === new URL(req.url).host || isOwnHost(u.host, req.headers, req.url, process.env.NEXT_PUBLIC_SITE_URL)) {
+        let pathname = u.pathname;
+        try {
+          pathname = decodeURIComponent(pathname);
+        } catch {
+          /* as sent */
+        }
+        // Localized URLs: the same page's address in the chosen language.
+        const moved = config.localizedUrls ? switchLanguagePath(pathname, loc, mount, languages, ctx.handles) : pathname;
+        back = `${encodeURI(moved)}${u.search}${u.hash}`;
+      }
     } catch {
       /* keep the shop home */
     }
@@ -1786,6 +1959,11 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
   let next = lines;
 
   const catalogFor = async () => getStorefrontCatalog(mount);
+  // The cart JSON a theme draws its drawer from, in the shopper's language
+  // (stored translations of titles and option values), so the drawer never
+  // shows text the page itself shows translated - and never sends it to the
+  // in-browser translator. Stock and pricing read the plain catalogue.
+  const shownFor = async () => getShownCatalog(mount, ctx.locale, ctx.links);
 
   if (base === "/cart/add") {
     // Shopify takes either a single {id, quantity} or a multi-line
@@ -1815,7 +1993,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
       const cookie = cartCookie(next);
-      const cart = cartJson(await buildPricedCart(next, catalog, mount));
+      const cart = cartJson(await buildPricedCart(next, await shownFor(), mount));
       const inCart = new Map((cart.items as any[]).map((i) => [String(i.id), i]));
       const added = requested.map((r) => inCart.get(r.id)).filter(Boolean);
 
@@ -1858,7 +2036,7 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       // shopper is most impatient about.
       return redirect("/store/checkout", [cookie, metaCookie]);
     }
-    return redirect(`${mount}/cart`, [cookie, metaCookie]);
+    return redirect(`${linkMount}/cart`, [cookie, metaCookie]);
   }
 
   if (base === "/cart/change") {
@@ -1870,19 +2048,19 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
       const cookie = cartCookie(next);
-      return json(cartJson(await buildPricedCart(next, catalog, mount)), 200, cookie);
+      return json(cartJson(await buildPricedCart(next, await shownFor(), mount)), 200, cookie);
     }
     next = await clampLinesToStockDirect(next);
-    return redirect(`${mount}/cart`, cartCookie(next));
+    return redirect(`${linkMount}/cart`, cartCookie(next));
   }
 
   if (base === "/cart/clear") {
     const cookie = cartCookie([]);
     if (ajax) {
       const catalog = await catalogFor();
-      return json(cartJson(await buildPricedCart([], catalog, mount)), 200, cookie);
+      return json(cartJson(await buildPricedCart([], await shownFor(), mount)), 200, cookie);
     }
-    return redirect(`${mount}/cart`, cookie);
+    return redirect(`${linkMount}/cart`, cookie);
   }
 
   // /cart/update and the cart page's own form (updates[] + checkout/update button)
@@ -1903,16 +2081,16 @@ async function storefrontPost(req: Request, config: MountConfig): Promise<Respon
     if (ajax) {
       const catalog = await catalogFor();
       next = clampLinesToStock(catalog, next);
-      return json(cartJson(await buildPricedCart(next, catalog, mount)), 200, cartCookie(next));
+      return json(cartJson(await buildPricedCart(next, await shownFor(), mount)), 200, cartCookie(next));
     }
     next = await clampLinesToStockDirect(next);
     const cookie = cartCookie(next);
     // The cart page's Checkout button — same shortcut as "Buy it now", rather
     // than bouncing through {mount}/checkout.
     if (body.checkout !== undefined) return redirect("/store/checkout", cookie);
-    return redirect(`${mount}/cart`, cookie);
+    return redirect(`${linkMount}/cart`, cookie);
   }
 
   // Any other posted form (newsletter, contact, …) — acknowledge and go back.
-  return redirect(`${mount}${path === "/" ? "/" : path}`);
+  return redirect(`${linkMount}${path === "/" ? "/" : path}`);
 }

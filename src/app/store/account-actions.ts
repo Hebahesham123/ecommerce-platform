@@ -56,6 +56,8 @@ export type MyOrder = {
   paymentMethod: string;
   items: MyOrderLine[];
   fulfillments: MyFulfillment[];
+  /** The language the order was placed in (0101); null for an older order. */
+  language: string | null;
 };
 
 /** One of the shopper's own orders, in full — verified to belong to them. */
@@ -104,6 +106,7 @@ export async function getMyOrder(orderNumber: string): Promise<ActionResult<MyOr
       ok: true,
       data: {
         orderNumber: s(order.order_number),
+        language: sn(order.language),
         createdAt: s(order.created_at),
         lifecycle: s(order.lifecycle) || "placed",
         paymentStatus: s(order.payment_status) || "pending",

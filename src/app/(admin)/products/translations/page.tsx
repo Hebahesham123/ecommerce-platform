@@ -39,8 +39,8 @@ const editorHref = (kind: Kind, it: { id: string; handle: string }) =>
 
 function errorText(e: string, ar: boolean): string {
   const m: Record<string, [string, string]> = {
-    ai_off: ["الذكاء الاصطناعي غير مفعّل: أضيفي مفتاح ANTHROPIC_API_KEY على الخادم.", "AI is off: set ANTHROPIC_API_KEY on the server."],
-    migration_missing: ["عمود الترجمات غير موجود: طبّقي migration 0088 أولاً.", "The translations column is missing: apply migration 0088 first."],
+    ai_off: ["الذكاء الاصطناعي غير مفعّل: يلزم إضافة مفتاح ANTHROPIC_API_KEY على الخادم.", "AI is off: set ANTHROPIC_API_KEY on the server."],
+    migration_missing: ["عمود الترجمات غير موجود: يلزم تطبيق migration 0088 أولاً.", "The translations column is missing: apply migration 0088 first."],
     not_configured: ["قاعدة البيانات غير متصلة.", "The database is not configured."],
     nothing_to_change: ["لا يوجد ما يتغيّر في هذه المجموعة.", "Nothing in this group would change."],
     already_undone: ["تم التراجع عن هذا الإصلاح من قبل.", "This fix was already undone."],
@@ -70,11 +70,11 @@ function reasonText(r: string | undefined, ar: boolean): string {
       "Not saved: its variants differ from the product, and saving would replace their description. Needs migration 0089.",
     ],
     variants_differ_title: [
-      "العنوان لم يتغيّر: تنويعاته تختلف عن بيانات المنتج (الماركة/النوع/الحالة/الوسوم/الاسم)، وحفظ العنوان كان سينسخها عليها. صحّحي العنوان من المحرر.",
+      "العنوان لم يتغيّر: تنويعاته تختلف عن بيانات المنتج (الماركة/النوع/الحالة/الوسوم/الاسم)، وحفظ العنوان كان سينسخها عليها. يلزم تصحيح العنوان من المحرر.",
       "Title kept: its variants differ from the product (vendor/type/status/tags/name), and saving the title would copy those onto them. Fix the title in the editor.",
     ],
     too_much: [
-      "لم يُحذف: الجملة التي فيها القوس أكثر من 60% من الوصف. عدّليه يدوياً.",
+      "لم يُحذف: الجملة التي فيها القوس أكثر من 60% من الوصف. يلزم تعديله يدوياً.",
       "Not deleted: the sentence holding the bracket is more than 60% of the description. Edit it by hand.",
     ],
   };
@@ -305,11 +305,11 @@ export default function TranslationsPage() {
   return (
     <div>
       <PageHeader
-        title={ar ? "الترجمات" : "Translations"}
+        title={ar ? "فحص نصوص المنتجات" : "Product text checks"}
         subtitle={
           ar
-            ? "ترجمة المنتجات والمجموعات التي ليس لها نص باللغة الأخرى. لا يُستبدل أي نص مترجم موجود."
-            : "Translate products and collections that have no text in the other language. An existing translation is never replaced."
+            ? "مشكلات في النص الأصلي للمنتجات تمنع ترجمتها. الترجمة نفسها انتقلت إلى «الترجمة والتكييف»."
+            : "Problems in the products' original text that keep them from being translated. Translating itself has moved to Translate & Adapt."
         }
         actions={
           <Link href="/products" className="btn-outline">
@@ -317,18 +317,28 @@ export default function TranslationsPage() {
           </Link>
         }
       />
+      {/* Products and collections are translated in the hub now (0096, one
+          row per field). The old translate / re-translate / description
+          buttons and the old automatic sweep wrote products.translations
+          directly, so they are no longer shown: the hub writes that column. */}
+      <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+        <span>
+          {ar
+            ? "ترجمة المنتجات والمجموعات (والترجمة الآلية عند الحفظ) أصبحت في «الترجمة والتكييف»، مع حالة كل حقل."
+            : "Translating products and collections (and auto-translate on save) is now in Translate & Adapt, with each field's status."}
+        </span>
+        <Link href="/online-store/translate?type=products" className="btn-primary">
+          {ar ? "فتح الترجمة والتكييف" : "Open Translate & Adapt"}
+        </Link>
+      </Card>
       {error && <Card className="mb-4 p-4 text-sm text-red-700">{errorText(error, ar)}</Card>}
       {loading && !report && <Card className="p-6 text-sm text-ink-soft">{ar ? "جارٍ التحميل…" : "Loading…"}</Card>}
-      {report && !report.aiEnabled && <Card className="mb-4 p-4 text-sm text-amber-800">{errorText("ai_off", ar)}</Card>}
-      {report && <AutoTranslateCard ar={ar} />}
-      {report && (
-        <div className="space-y-6">
-          <Section kind="products" data={report.products} aiOn={report.aiEnabled} ar={ar} onChanged={load} />
-          {report.products.flagged.length > 0 && <FixPanel ar={ar} onChanged={load} />}
-          <NoDescription data={report.products} aiOn={report.aiEnabled} ar={ar} onChanged={load} />
-          <Section kind="collections" data={report.collections} aiOn={report.aiEnabled} ar={ar} onChanged={load} />
-        </div>
-      )}
+      {report &&
+        (report.products.flagged.length > 0 ? (
+          <FixPanel ar={ar} onChanged={load} />
+        ) : (
+          <Card className="p-4 text-sm text-ink-soft">{ar ? "لا توجد مشكلات في النص الأصلي." : "No problems found in the original text."}</Card>
+        ))}
     </div>
   );
 }
@@ -442,7 +452,7 @@ function Section({ kind, data, aiOn, ar, onChanged }: { kind: Kind; data: Sectio
         <details className="mb-4 text-sm">
           <summary className="cursor-pointer text-xs text-ink-soft">
             {ar
-              ? `${data.staleEdited.length} ترجمة قديمة اتعدّلت يدوياً: مش هتتغيّر تلقائياً، راجعيها من المحرر`
+              ? `${data.staleEdited.length} ترجمة قديمة اتعدّلت يدوياً: مش هتتغيّر تلقائياً، والمراجعة من المحرر`
               : `${data.staleEdited.length} out-of-date translation(s) edited by hand: never replaced, review them in the editor`}
           </summary>
           <ul className="mt-1 max-h-48 overflow-auto ps-4">
@@ -894,7 +904,7 @@ function NoDescription({ data, aiOn, ar, onChanged }: { data: SectionReport; aiO
       </h2>
       <p className="mb-3 text-xs text-ink-soft">
         {ar
-          ? "منتجات ليس لها وصف في أي تنويعة. «اكتب الأوصاف» يكتب الوصف بلغة المنتج (الإنجليزية عادةً) والترجمة بالأخرى، ولا يستبدل وصفاً موجوداً."
+          ? "منتجات ليس لها وصف في أي تنويعة. «كتابة الأوصاف» تكتب الوصف بلغة المنتج (الإنجليزية عادةً) والترجمة بالأخرى، ولا يستبدل وصفاً موجوداً."
           : "Products with no description in any variant. “Write descriptions” writes the description in the product's language (usually English) and the translation in the other, and never replaces an existing description."}
       </p>
       <div className="mb-3 flex flex-wrap gap-3">
@@ -903,7 +913,7 @@ function NoDescription({ data, aiOn, ar, onChanged }: { data: SectionReport; aiO
           disabled={s.running || !aiOn || !data.noDescription.length}
           onClick={() => run(false, (exclude) => nextWithoutDescription(exclude), (it) => writeDescriptionOne(it.id), onChanged)}
         >
-          {ar ? "اكتب الأوصاف (الـ 10 التالية)" : "Write descriptions (next 10)"}
+          {ar ? "كتابة الأوصاف (الـ 10 التالية)" : "Write descriptions (next 10)"}
         </button>
       </div>
       <Progress s={s} ar={ar} />

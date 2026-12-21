@@ -5,6 +5,8 @@ import { useI18n } from "@/lib/i18n";
 import { formatBytes } from "@/lib/content";
 import type { Theme } from "@/lib/themes";
 import { listThemeFiles, type ThemeFile } from "@/app/(admin)/online-store/themes/actions";
+import { readThemeFile } from "@/app/(admin)/online-store/themes/[id]/code/actions";
+import { isPublicThemeFile } from "@/lib/themes";
 import { IcX, IcFile, IcChevron, IcSearch, IcLink, IcAlert } from "@/components/icons";
 
 type FileClass = "image" | "video" | "audio" | "html" | "code" | "binary";
@@ -109,23 +111,34 @@ function TreeItem({
   );
 }
 
-function Viewer({ node }: { node: TreeNode | null }) {
+function Viewer({ themeId, node }: { themeId: string; node: TreeNode | null }) {
   const { t, lang } = useI18n();
   const [text, setText] = useState<string | null>(null);
   const [loadingText, setLoadingText] = useState(false);
   const cls = node ? classify(node.path) : "binary";
 
+  // Text through the dashboard (signed in), not the file's public URL: a
+  // theme's sources (Liquid, JSON, HTML) answer 404 there.
   useEffect(() => {
     setText(null);
-    if (!node || cls !== "code") return;
+    if (!node || (cls !== "code" && cls !== "html")) return;
     if (node.size > 1_000_000) return; // skip very large files
+    let live = true;
     setLoadingText(true);
-    fetch(node.url)
-      .then((r) => r.text())
-      .then((tx) => setText(tx))
-      .catch(() => setText(null))
-      .finally(() => setLoadingText(false));
-  }, [node, cls]);
+    readThemeFile(themeId, node.path)
+      .then((r) => { if (live) setText(r.ok && r.data.editable ? r.data.content : null); })
+      .catch(() => { if (live) setText(null); })
+      .finally(() => { if (live) setLoadingText(false); });
+    return () => { live = false; };
+  }, [themeId, node, cls]);
+
+  // An HTML file is shown from its text with no scripts at all: srcDoc runs
+  // on the dashboard's own address. Relative images and styles still load
+  // (they are public), from the file's folder.
+  const htmlDoc =
+    node && cls === "html" && text !== null
+      ? `<base href="${node.url.slice(0, node.url.lastIndexOf("/") + 1).replace(/"/g, "&quot;")}">${text}`
+      : null;
 
   if (!node) {
     return (
@@ -142,9 +155,11 @@ function Viewer({ node }: { node: TreeNode | null }) {
           <div className="truncate text-sm font-semibold text-ink" dir="ltr">{node.path}</div>
           <div className="text-[11px] text-ink-soft">{formatBytes(node.size, lang)}</div>
         </div>
-        <a href={node.url} target="_blank" rel="noreferrer" className="btn-outline h-8 shrink-0 gap-1.5 px-3 text-xs">
-          <IcLink className="h-3.5 w-3.5" /> {t("open_file")}
-        </a>
+        {isPublicThemeFile(node.path) && (
+          <a href={node.url} target="_blank" rel="noreferrer" className="btn-outline h-8 shrink-0 gap-1.5 px-3 text-xs">
+            <IcLink className="h-3.5 w-3.5" /> {t("open_file")}
+          </a>
+        )}
       </div>
 
       <div className="flex-1 overflow-auto bg-surface-page p-4">
@@ -154,14 +169,17 @@ function Viewer({ node }: { node: TreeNode | null }) {
         )}
         {cls === "video" && <video src={node.url} controls className="mx-auto max-h-full max-w-full rounded-lg" />}
         {cls === "audio" && <audio src={node.url} controls className="mx-auto mt-6 w-full max-w-md" />}
-        {cls === "html" && (
-          <iframe
-            src={node.url}
-            title={node.name}
-            className="h-full min-h-[60vh] w-full rounded-lg border border-line bg-white"
-            sandbox="allow-scripts allow-same-origin"
-          />
-        )}
+        {cls === "html" &&
+          (htmlDoc !== null ? (
+            <iframe
+              srcDoc={htmlDoc}
+              title={node.name}
+              className="h-full min-h-[60vh] w-full rounded-lg border border-line bg-white"
+              sandbox=""
+            />
+          ) : (
+            <div className="text-sm text-ink-soft">{loadingText ? t("loading") : t("binary_no_preview")}</div>
+          ))}
         {cls === "code" &&
           (loadingText ? (
             <div className="text-sm text-ink-soft">{t("loading")}</div>
@@ -261,7 +279,7 @@ export function ThemeInspector({ theme, onClose }: { theme: Theme; onClose: () =
 
         {/* Viewer */}
         <div className="min-h-0 overflow-hidden">
-          <Viewer node={selected} />
+          <Viewer themeId={theme.id} node={selected} />
         </div>
       </div>
     </div>
