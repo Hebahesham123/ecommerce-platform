@@ -198,6 +198,17 @@ ok("there is no kind column, so /policies cannot be served from here",
 ok("and the self-test fails if one is ever added back",
    /column_name = 'kind'/.test(mig) && /Settings > Policies/.test(mig));
 /*
+ * The touch trigger is proved by the trigger overwriting a stale value, never
+ * by the clock. A migration is applied with `psql -1` -- one transaction, in
+ * which now() never changes -- so "updated_at is later than before" can never
+ * be true in here, and the first version of this file FAILED ON APPLY every
+ * time because of it. Caught by whoever actually ran it (ef5465f).
+ */
+ok("the touch test does not wait on a clock that cannot move",
+   !/pg_sleep/.test(mig) && !/v_touched <= v_before/.test(mig));
+ok("it proves the trigger by overwriting a stale updated_at instead",
+   /updated_at = v_before/.test(mig) && /is not distinct from v_before/.test(mig));
+/*
  * RLS, not a revoke, is the lock that lasts: 02-after-restore.sql grants all
  * on all tables to service_role and the dump restores --no-privileges, so a
  * REVOKE is gone after the next rebuild. RLS is schema.
