@@ -6,25 +6,22 @@ import { PageHeader } from "@/components/page-header";
 import { Card, Badge } from "@/components/ui";
 import { IcFile, IcTrash, IcEye, IcAlert, IcLink } from "@/components/icons";
 import {
-  KIND_PREFIX,
   SUGGESTED,
   normalizeHandle,
   pagePath,
-  type PageKind,
   type StorePage,
 } from "@/lib/store-pages";
 import { listPages, savePage, deletePage, setPagePublished } from "./actions";
 
 type Draft = {
   id?: string;
-  kind: PageKind;
   handle: string;
   title: string;
   body: string;
   published: boolean;
 };
 
-const BLANK: Draft = { kind: "page", handle: "", title: "", body: "", published: true };
+const BLANK: Draft = { handle: "", title: "", body: "", published: true };
 
 /** Refusals from pageProblem and the actions, in words. */
 const ERRORS: Record<string, string> = {
@@ -32,7 +29,7 @@ const ERRORS: Record<string, string> = {
   handle_required: "Give the page an address.",
   handle_reserved: "That address is already one of the shop's own pages.",
   handle_taken: "Another page already uses that address.",
-  migration_missing: "Run migration 0100 on the server, then reload.",
+  migration_missing: "Run migration 0102 on the server, then reload.",
   not_configured: "The database is not configured.",
 };
 
@@ -74,7 +71,7 @@ export default function PagesScreen() {
   }
 
   async function remove(p: StorePage) {
-    if (!confirm(`Delete "${p.title}"? The shop will show Page not found at ${pagePath(p.kind, p.handle)}.`))
+    if (!confirm(`Delete "${p.title}"? The shop will show Page not found at ${pagePath(p.handle)}.`))
       return;
     setBusy(true);
     const res = await deletePage(p.id);
@@ -91,8 +88,8 @@ export default function PagesScreen() {
     await load();
   }
 
-  const taken = new Set(pages.map((p) => `${p.kind}:${p.handle}`));
-  const missing = SUGGESTED.filter((s) => !taken.has(`${s.kind}:${s.handle}`));
+  const taken = new Set(pages.map((p) => p.handle));
+  const missing = SUGGESTED.filter((s) => !taken.has(s.handle));
 
   return (
     <div className="space-y-4">
@@ -131,16 +128,14 @@ export default function PagesScreen() {
           <div className="flex flex-wrap gap-2">
             {missing.map((s) => (
               <button
-                key={`${s.kind}:${s.handle}`}
+                key={s.handle}
                 type="button"
                 className="btn btn-ghost text-xs"
-                onClick={() =>
-                  setDraft({ ...BLANK, kind: s.kind, handle: s.handle, title: s.title })
-                }
+                onClick={() => setDraft({ ...BLANK, handle: s.handle, title: s.title })}
               >
                 <IcLink className="mr-1 h-3 w-3" />
                 {s.title}
-                <span className="ml-1 text-ink-soft">{pagePath(s.kind, s.handle)}</span>
+                <span className="ml-1 text-ink-soft">{pagePath(s.handle)}</span>
               </button>
             ))}
           </div>
@@ -152,7 +147,8 @@ export default function PagesScreen() {
       ) : pages.length === 0 ? (
         <Card className="p-6 text-center text-sm text-ink-soft">
           No pages yet. Until you add one, your theme&apos;s links to
-          {" "}<code>/pages/…</code> and <code>/policies/…</code> show Page not found.
+          {" "}<code>/pages/…</code> show Page not found. Refund, shipping, privacy and
+          terms live in Settings → Policies.
         </Card>
       ) : (
         <Card className="divide-y">
@@ -166,7 +162,7 @@ export default function PagesScreen() {
                     {p.published ? "Live" : "Hidden"}
                   </Badge>
                 </div>
-                <code className="text-xs text-ink-soft">{pagePath(p.kind, p.handle)}</code>
+                <code className="text-xs text-ink-soft">{pagePath(p.handle)}</code>
               </div>
               <button type="button" className="btn btn-ghost text-xs" disabled={busy}
                 onClick={() => setDraft({ ...p })}>
@@ -196,37 +192,24 @@ export default function PagesScreen() {
               className="input w-full"
               value={draft.title}
               onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              placeholder="Refund policy"
+              placeholder="About us"
             />
           </label>
 
-          <div className="flex gap-3">
-            <label className="block text-sm">
-              <span className="mb-1 block text-ink-soft">Section</span>
-              <select
-                className="input"
-                value={draft.kind}
-                onChange={(e) => setDraft({ ...draft, kind: e.target.value as PageKind })}
-              >
-                <option value="page">{KIND_PREFIX.page}</option>
-                <option value="policy">{KIND_PREFIX.policy}</option>
-              </select>
-            </label>
-            <label className="block flex-1 text-sm">
-              <span className="mb-1 block text-ink-soft">Address</span>
-              <input
-                className="input w-full"
-                value={draft.handle}
-                onChange={(e) => setDraft({ ...draft, handle: e.target.value })}
-                onBlur={(e) => setDraft({ ...draft, handle: normalizeHandle(e.target.value) })}
-                placeholder="refund-policy"
-              />
-            </label>
-          </div>
+          <label className="block text-sm">
+            <span className="mb-1 block text-ink-soft">Address</span>
+            <input
+              className="input w-full"
+              value={draft.handle}
+              onChange={(e) => setDraft({ ...draft, handle: e.target.value })}
+              onBlur={(e) => setDraft({ ...draft, handle: normalizeHandle(e.target.value) })}
+              placeholder="about"
+            />
+          </label>
 
           <p className="text-xs text-ink-soft">
             The shop will serve it at{" "}
-            <code>{pagePath(draft.kind, draft.handle || normalizeHandle(draft.title))}</code>.
+            <code>{pagePath(draft.handle || normalizeHandle(draft.title))}</code>.
             This has to match what your theme links to.
           </p>
 
@@ -236,7 +219,7 @@ export default function PagesScreen() {
               className="input min-h-[220px] w-full font-mono text-xs"
               value={draft.body}
               onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-              placeholder="<p>We accept returns within 14 days…</p>"
+              placeholder="<p>We have been selling watches in Cairo since…</p>"
             />
           </label>
 

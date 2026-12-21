@@ -1,24 +1,31 @@
--- 0100: pages the merchant writes -- About, Contact, Refund policy.
+-- 0102: pages the merchant writes -- About, Contact, FAQ.
 --
--- Every Shopify theme links to /pages/<handle> and /policies/<handle> from its
--- footer and its menus. This platform had no such route and no table behind
--- one, so an uploaded theme answered most of its own footer links with the 404
--- template. The links were correct; there was nothing to serve.
+-- Every Shopify theme links to /pages/<handle> from its footer and its menus.
+-- This platform had no such route and no table behind one, so an uploaded theme
+-- answered those links with the 404 template. The links were correct; there was
+-- nothing to serve.
 --
--- Only three pages existed before this, and none of them is content: /reviews,
+-- POLICIES ARE NOT THIS. Settings > Policies (b3b2123) owns the five policy
+-- documents, stores them in store_settings data.policies, translates them in
+-- Translate & Adapt, and serves /policies/<handle> from theme-render-service.
+-- This table deliberately cannot take that route: store_pages has no "kind"
+-- column, parsePagePath accepts only /pages/..., and a second source for the
+-- same URL would shadow the one the merchant actually edits.
+--
+-- Only three paths existed before this and none of them is content: /reviews,
 -- /requests and /happy-customers are widgets the handler builds. Those stay
 -- exactly as they are -- store_pages cannot take one of their handles, because
 -- a page saved there would never be reached (the handler answers long before
 -- any lookup) and a row that silently never appears is worse than a refusal.
 --
--- Nothing is seeded. A refund policy nobody wrote is worse than a missing one;
--- the dashboard offers the usual handles as one-click starting points instead.
+-- Nothing is seeded. The dashboard offers the usual handles as one-click
+-- starting points instead, with no body: the address is what the theme needs,
+-- the words are the merchant's.
 
 begin;
 
 create table if not exists public.store_pages (
   id uuid primary key default gen_random_uuid(),
-  kind text not null default 'page',
   handle text not null,
   title text not null,
   body text not null default '',
@@ -27,21 +34,9 @@ create table if not exists public.store_pages (
   updated_at timestamptz not null default now()
 );
 
-do $do$
-begin
-  if not exists (
-    select 1 from pg_constraint where conname = 'store_pages_kind_check'
-  ) then
-    alter table public.store_pages
-      add constraint store_pages_kind_check check (kind in ('page', 'policy'));
-  end if;
-end
-$do$;
-
--- One page per handle per kind. /pages/about and /policies/about are different
--- addresses, so the pair is the key, not the handle on its own.
-create unique index if not exists store_pages_kind_handle_idx
-  on public.store_pages (kind, handle);
+-- One page per handle: the handle IS the address, /pages/<handle>.
+create unique index if not exists store_pages_handle_idx
+  on public.store_pages (handle);
 
 -- Reading the storefront is "the published ones, by handle" on every request.
 create index if not exists store_pages_published_idx
@@ -71,48 +66,43 @@ grant select, insert, update, delete on table public.store_pages to service_role
 -- Self-test
 --
 -- Runs as the owner, for whom RLS and grants do not apply, so this checks the
--- SHAPE only. scripts/migration-test/0100/after.sql checks the lock, as the
+-- SHAPE only. scripts/migration-test/0102/after.sql checks the lock, as the
 -- roles the app actually connects as.
 do $test$
 declare
   v_id uuid;
-  v_other uuid;
   n int;
   v_touched timestamptz;
   v_before timestamptz;
 begin
-  insert into public.store_pages (kind, handle, title, body)
-    values ('page', 'about', 'About us', '<p>Hello</p>')
+  insert into public.store_pages (handle, title, body)
+    values ('about', 'About us', '<p>Hello</p>')
     returning id into v_id;
 
-  -- Same handle, other kind: a different address, so it must be allowed.
-  insert into public.store_pages (kind, handle, title)
-    values ('policy', 'about', 'About, the policy')
-    returning id into v_other;
-
-  -- Same handle AND kind: must not be.
+  -- Same handle twice: one address, one page.
   begin
-    insert into public.store_pages (kind, handle, title)
-      values ('page', 'about', 'Second about');
-    raise exception '__0100_fail__ two pages share /pages/about';
+    insert into public.store_pages (handle, title)
+      values ('about', 'Second about');
+    raise exception '__0102_fail__ two pages share /pages/about';
   exception
     when unique_violation then null;
   end;
 
-  -- Only the two kinds the storefront can route.
-  begin
-    insert into public.store_pages (kind, handle, title)
-      values ('blog', 'news', 'News');
-    raise exception '__0100_fail__ kind "blog" was accepted but nothing serves it';
-  exception
-    when check_violation then null;
-  end;
+  -- No kind column: policies live in Settings > Policies, not here. If one is
+  -- ever added back, this fails and whoever adds it has to answer for the two
+  -- sources /policies/<handle> would then have.
+  select count(*) into n
+    from information_schema.columns
+   where table_schema = 'public' and table_name = 'store_pages' and column_name = 'kind';
+  if n <> 0 then
+    raise exception '__0102_fail__ store_pages has a kind column; /policies is Settings > Policies';
+  end if;
 
   -- Defaults: a new page is published, so writing one makes it appear.
   select count(*) into n
     from public.store_pages where id = v_id and published;
   if n <> 1 then
-    raise exception '__0100_fail__ a new page is not published by default';
+    raise exception '__0102_fail__ a new page is not published by default';
   end if;
 
   -- updated_at moves on its own, which is what the storefront cache keys on.
@@ -121,7 +111,7 @@ begin
   update public.store_pages set title = 'About us, again' where id = v_id;
   select updated_at into v_touched from public.store_pages where id = v_id;
   if v_touched <= v_before then
-    raise exception '__0100_fail__ updated_at did not move on update';
+    raise exception '__0102_fail__ updated_at did not move on update';
   end if;
 
   -- RLS is on. This is the half that survives a restore.
@@ -130,20 +120,20 @@ begin
     join pg_namespace ns on ns.oid = c.relnamespace
    where ns.nspname = 'public' and c.relname = 'store_pages' and c.relrowsecurity;
   if n <> 1 then
-    raise exception '__0100_fail__ row level security is not enabled';
+    raise exception '__0102_fail__ row level security is not enabled';
   end if;
 
   -- ...and with no policies, so being signed in is not a way in.
   select count(*) into n from pg_policies
    where schemaname = 'public' and tablename = 'store_pages';
   if n <> 0 then
-    raise exception '__0100_fail__ store_pages has % polic(ies); it should have none', n;
+    raise exception '__0102_fail__ store_pages has % polic(ies); it should have none', n;
   end if;
 
-  raise exception '__0100_rollback__';
+  raise exception '__0102_rollback__';
 exception
   when others then
-    if sqlerrm = '__0100_rollback__' then
+    if sqlerrm = '__0102_rollback__' then
       return;
     end if;
     raise;

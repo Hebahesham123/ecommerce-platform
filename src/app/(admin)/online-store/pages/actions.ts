@@ -4,12 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin-guard";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { invalidateStorePages, safeBody } from "@/lib/store-pages-server";
-import {
-  normalizeHandle,
-  pageProblem,
-  type PageKind,
-  type StorePage,
-} from "@/lib/store-pages";
+import { normalizeHandle, pageProblem, type StorePage } from "@/lib/store-pages";
 
 export type PageResult<T = void> =
   | { ok: true; data: T }
@@ -24,7 +19,6 @@ function mapError(message: string): string {
 function rowToPage(r: Record<string, unknown>): StorePage {
   return {
     id: String(r.id ?? ""),
-    kind: (r.kind === "policy" ? "policy" : "page") as PageKind,
     handle: normalizeHandle(r.handle),
     title: String(r.title ?? ""),
     body: String(r.body ?? ""),
@@ -40,8 +34,7 @@ export async function listPages(): Promise<PageResult<StorePage[]>> {
     const supabase = getServerSupabase();
     const { data, error } = await supabase
       .from("store_pages")
-      .select("id, kind, handle, title, body, published, updated_at")
-      .order("kind", { ascending: true })
+      .select("id, handle, title, body, published, updated_at")
       .order("handle", { ascending: true });
     if (error) return { ok: false, error: mapError(error.message) };
     return { ok: true, data: (data ?? []).map((r) => rowToPage(r as Record<string, unknown>)) };
@@ -51,14 +44,13 @@ export async function listPages(): Promise<PageResult<StorePage[]>> {
 }
 
 /** Everything already taken, so pageProblem can see a clash before the index does. */
-async function others(): Promise<{ id: string; kind: PageKind; handle: string }[]> {
+async function others(): Promise<{ id: string; handle: string }[]> {
   const res = await listPages();
-  return res.ok ? res.data.map((p) => ({ id: p.id, kind: p.kind, handle: p.handle })) : [];
+  return res.ok ? res.data.map((p) => ({ id: p.id, handle: p.handle })) : [];
 }
 
 export async function savePage(input: {
   id?: string;
-  kind: PageKind;
   handle: string;
   title: string;
   body: string;
@@ -68,17 +60,12 @@ export async function savePage(input: {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 
   const handle = normalizeHandle(input.handle || input.title);
-  const problem = pageProblem(
-    { kind: input.kind, handle, title: input.title },
-    await others(),
-    input.id,
-  );
+  const problem = pageProblem({ handle, title: input.title }, await others(), input.id);
   if (problem) return { ok: false, error: problem };
 
   try {
     const supabase = getServerSupabase();
     const row = {
-      kind: input.kind,
       handle,
       title: String(input.title).trim(),
       // Sanitized on the way in as well as on the way out: the stored row is

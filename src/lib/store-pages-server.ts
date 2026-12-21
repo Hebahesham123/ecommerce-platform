@@ -5,7 +5,6 @@ import {
   findPage,
   normalizeHandle,
   parsePagePath,
-  type PageKind,
   type StorePage,
 } from "@/lib/store-pages";
 
@@ -20,7 +19,7 @@ export function invalidateStorePages(): void {
 }
 
 /**
- * The table lands with 0100. Until it is applied, every lookup here must
+ * The table lands with 0102. Until it is applied, every lookup here must
  * answer "no pages" rather than throw -- a deploy that reaches the server
  * before the migration does must not take the shop down, and the storefront's
  * own 404 for /pages/about is exactly what it did before this existed.
@@ -37,7 +36,6 @@ function notMigrated(error: { message?: string; code?: string } | null): boolean
 function rowToPage(r: Record<string, unknown>): StorePage {
   return {
     id: String(r.id ?? ""),
-    kind: (r.kind === "policy" ? "policy" : "page") as PageKind,
     handle: normalizeHandle(r.handle),
     title: String(r.title ?? ""),
     body: String(r.body ?? ""),
@@ -57,8 +55,7 @@ export async function listStorePages(): Promise<StorePage[]> {
       const supabase = getServerSupabase();
       const { data, error } = await supabase
         .from("store_pages")
-        .select("id, kind, handle, title, body, published, updated_at")
-        .order("kind", { ascending: true })
+        .select("id, handle, title, body, published, updated_at")
         .order("handle", { ascending: true });
       if (error) {
         // Only a missing table is cached as "no pages". Anything else -- a
@@ -113,8 +110,11 @@ export function safeBody(html: unknown): string {
 }
 
 /**
- * The page behind "/pages/about" or "/policies/refund-policy", ready for the
- * theme's layout, or null when there is none and the caller should 404.
+ * The page behind "/pages/about", ready for the theme's layout, or null when
+ * there is none and the caller should carry on to the route it had before.
+ *
+ * "/policies/<handle>" returns null here by design: Settings > Policies serves
+ * that route, and this is checked first.
  */
 export async function pageForPath(
   path: string,

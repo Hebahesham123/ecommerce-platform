@@ -1672,12 +1672,17 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
     };
   } else {
     /*
-     * Pages the merchant wrote: /pages/<handle> and /policies/<handle> (0100).
+     * Pages the merchant wrote: /pages/<handle> (0102).
      *
      * Last, so it can never shadow the widgets above -- store_pages refuses
      * their handles too, but the order is what actually guarantees it. A miss
-     * returns null and the path falls through to the renderer's own 404,
-     * which is what every one of these links did before the table existed.
+     * returns null and the path falls through to the route it would have
+     * taken before the table existed.
+     *
+     * /policies/<handle> is NOT read here. Settings > Policies owns that URL
+     * and theme-render-service serves it, but req.customPage is checked
+     * BEFORE the policies branch there -- so a page answering that prefix
+     * would silently shadow the text she edits. parsePagePath refuses it.
      */
     const written = await pageForPath(path);
     if (written) customPage = written;
