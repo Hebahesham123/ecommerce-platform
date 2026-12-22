@@ -252,8 +252,11 @@ ok("createTheme takes a preset", /createTheme\([\s\S]{0,220}?preset\?: PresetKey
 ok("a preset wins over copying the live theme in createBrand",
    /let source: AppTheme \| null = preset;/.test(service) &&
    /if \(!source\) \{[\s\S]{0,220}?await readTheme\(sourceId\)/.test(service));
+// `given` is an imported theme file, which beats a preset in turn -- a caller
+// holding an actual theme has already decided what the row should be. The
+// preset still beats copying the live theme, which is what this guards.
 ok("and over copying in createTheme",
-   /const source = preset \?\? \(sourceId \? await readTheme\(sourceId\) : null\)/.test(service));
+   /const source = given \?\? preset \?\? \(sourceId \? await readTheme\(sourceId\) : null\)/.test(service));
 ok("a preset theme is named after the preset, not after what it did not copy",
    /APP_PRESETS\[opts\?\.preset as PresetKey\]\?\.en/.test(service));
 
