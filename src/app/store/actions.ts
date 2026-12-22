@@ -7,6 +7,8 @@ import { headers } from "next/headers";
 import { phoneFromToken } from "@/lib/api/token";
 import { shopperLanguage } from "@/lib/store-locale";
 import { redeemGiftCardForOrder } from "@/lib/gift-card-redeem";
+import { createPaymobIntention } from "@/lib/paymob-server";
+import { ONLINE_CARD_ID } from "@/lib/payments";
 import {
   getSessionPhone,
   setSession,
@@ -576,6 +578,9 @@ export async function placeOrder(
     orderNumber: string;
     giftCard?: { last4: string; taken: number; remaining: number } | null;
     giftCardError?: string | null;
+    /** Paymob's page, when the shopper chose to pay by card now. */
+    payUrl?: string | null;
+    payError?: string | null;
   }>
 > {
   // The language is the storefront's (sf_locale, which a language subfolder's
@@ -594,17 +599,107 @@ export async function placeOrder(
   await grantOrderView(res.data.orderNumber);
 
   const code = String(opts.giftCardCode ?? "").trim();
-  if (!code) return { ok: true, data: { orderNumber: res.data.orderNumber, giftCard: null } };
+  const spent = code ? await redeemGiftCardForOrder(res.data.orderNumber, code) : null;
 
-  const spent = await redeemGiftCardForOrder(res.data.orderNumber, code);
+  // Card now: the payment is opened after the gift card, so Paymob is asked
+  // only for what is left. The order already exists; if Paymob cannot be
+  // reached, the order page offers the payment again.
+  let payUrl: string | null = null;
+  let payError: string | null = null;
+  if (payload.paymentMethod === ONLINE_CARD_ID) {
+    const opened = await openCardPayment(res.data.orderNumber);
+    if (opened.ok) payUrl = opened.data.url;
+    else if (opened.error !== "already_paid") payError = opened.error;
+  }
+
   return {
     ok: true,
     data: {
       orderNumber: res.data.orderNumber,
-      giftCard: spent.ok ? spent.data : null,
-      giftCardError: spent.ok ? null : spent.error,
+      giftCard: spent?.ok ? spent.data : null,
+      giftCardError: spent && !spent.ok ? spent.error : null,
+      payUrl,
+      payError,
     },
   };
+}
+
+/**
+ * Open a Paymob payment for what is still owed on a card order and return
+ * the page to send the shopper to. The webhook records the money when it
+ * clears; nothing here marks anything paid.
+ */
+async function openCardPayment(orderNumber: string): Promise<ActionResult<{ url: string }>> {
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  try {
+    const supabase = getServerSupabase();
+    const { data: order, error } = await supabase
+      .from("store_orders")
+      .select("order_number,customer_name,phone,address,city,governorate,total,amount_paid,payment_method")
+      .eq("order_number", orderNumber)
+      .maybeSingle();
+    if (error) return { ok: false, error: error.message };
+    if (!order) return { ok: false, error: "order_not_found" };
+    if (String(order.payment_method ?? "") !== "card") return { ok: false, error: "not_card_order" };
+
+    const owed = Math.round(Math.max(0, Number(order.total ?? 0) - Number(order.amount_paid ?? 0)) * 100) / 100;
+    if (owed <= 0) return { ok: false, error: "already_paid" };
+
+    let email = "";
+    try {
+      const { data: cust } = await supabase
+        .from("store_customers")
+        .select("email")
+        .in("phone", phoneVariants(String(order.phone ?? "")))
+        .limit(1)
+        .maybeSingle();
+      email = String(cust?.email ?? "");
+    } catch {
+      /* Paymob accepts a placeholder */
+    }
+
+    const specialReference = `${orderNumber}-${Date.now()}`;
+    const { error: insErr } = await supabase
+      .from("paymob_payments")
+      .insert({ special_reference: specialReference, order_number: orderNumber, amount: owed, status: "pending" });
+    if (insErr) return { ok: false, error: insErr.message };
+
+    const intention = await createPaymobIntention({
+      amountEGP: owed,
+      orderNumber,
+      specialReference,
+      customer: {
+        name: String(order.customer_name ?? ""),
+        email,
+        phone: String(order.phone ?? ""),
+        address: String(order.address ?? ""),
+        city: String(order.city ?? ""),
+        governorate: String(order.governorate ?? ""),
+      },
+    });
+    if (!intention.ok) {
+      await supabase.from("paymob_payments").delete().eq("special_reference", specialReference);
+      console.error(`[checkout] ${orderNumber}: could not open a Paymob payment - ${intention.error}`);
+      return { ok: false, error: "card_unavailable" };
+    }
+    return { ok: true, data: { url: intention.url } };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** "Pay now" on the order page: the same payment, for the order's own shopper only. */
+export async function payOrderByCard(orderNumber: string): Promise<ActionResult<{ url: string }>> {
+  if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
+  const { data } = await getServerSupabase()
+    .from("store_orders")
+    .select("phone")
+    .eq("order_number", orderNumber)
+    .maybeSingle();
+  if (!data || !(await ownsOrder(String(data.phone ?? ""), orderNumber))) {
+    return { ok: false, error: "order_not_found" };
+  }
+  return openCardPayment(orderNumber);
 }
 
 /**

@@ -3,7 +3,7 @@
 import { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useI18n, storeEgp, num } from "@/lib/i18n";
-import { getOrderByNumber, setOrderExperience } from "../../actions";
+import { getOrderByNumber, setOrderExperience, payOrderByCard } from "../../actions";
 import { DELIVERY_SLOTS } from "@/lib/offers";
 import { STOREFRONT_HOME } from "@/lib/storefront";
 import { metaTrack } from "@/lib/meta-client";
@@ -28,6 +28,15 @@ export default function OrderClient({ params }: { params: Promise<{ number: stri
   const [rating, setRating] = useState(0);
   const [hover, setHover] = useState(0);
   const [rSaved, setRSaved] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [payErr, setPayErr] = useState(false);
+  // What Paymob said on the way back (?success=true|false), or that the
+  // payment could not be opened at checkout (?pay=unavailable).
+  const [back, setBack] = useState<{ success: string | null; unavailable: boolean }>({ success: null, unavailable: false });
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    setBack({ success: q.get("success"), unavailable: q.get("pay") === "unavailable" });
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -59,6 +68,40 @@ export default function OrderClient({ params }: { params: Promise<{ number: stri
   const firstName = fullName.trim().split(/\s+/)[0] || "";
   const displayName = firstName ? firstName.charAt(0).toUpperCase() + firstName.slice(1) : (ar ? "عزيزتي" : "there");
   const phone = String(order?.phone ?? "");
+  const isCard = String(order?.payment_method ?? "") === "card";
+  const paid = total > 0 && Number(order?.amount_paid ?? 0) >= total - 0.009;
+  const awaitingCard = Boolean(order) && isCard && !paid;
+
+  // Paymob reports the payment to the server a moment after it sends the
+  // shopper back, so a successful return is re-read until it shows up.
+  useEffect(() => {
+    if (!awaitingCard || back.success !== "true") return;
+    let tries = 0;
+    const id = window.setInterval(async () => {
+      tries += 1;
+      const res = await getOrderByNumber(number);
+      if (res.ok) setOrder(res.data);
+      if (tries >= 10) window.clearInterval(id);
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [awaitingCard, back.success, number]);
+
+  async function payNow() {
+    setPaying(true);
+    setPayErr(false);
+    const res = await payOrderByCard(number);
+    if (res.ok) {
+      window.location.assign(res.data.url);
+      return;
+    }
+    setPaying(false);
+    if (res.error === "already_paid") {
+      const again = await getOrderByNumber(number);
+      if (again.ok) setOrder(again.data);
+      return;
+    }
+    setPayErr(true);
+  }
 
   const delivery = useMemo(() => {
     const created = order?.created_at ? new Date(String(order.created_at)) : new Date();
@@ -110,6 +153,42 @@ export default function OrderClient({ params }: { params: Promise<{ number: stri
           </div>
         </div>
       </div>
+
+      {/* Card payment still owed */}
+      {awaitingCard && (
+        <div className="mt-4 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm">
+          {back.success === "true" ? (
+            <p className="text-sm font-semibold text-slate-700">
+              {ar ? "جارٍ تأكيد الدفع… ثوانٍ وتظهر هنا." : "Confirming your payment… it will show here in a few seconds."}
+            </p>
+          ) : (
+            <>
+              <h2 className="text-base font-bold text-slate-900">
+                💳 {ar ? "الدفع بالبطاقة لم يكتمل بعد" : "Your card payment isn't complete yet"}
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                {back.success === "false"
+                  ? ar ? "لم تتم عملية الدفع. يمكنك المحاولة مرة أخرى." : "The payment didn't go through. You can try again."
+                  : back.unavailable
+                    ? ar ? "تعذّر فتح صفحة الدفع وقت الطلب. جرّبي الآن." : "The payment page couldn't open when you ordered. Try again now."
+                    : ar ? "طلبك محفوظ، ويتم تجهيزه بعد الدفع." : "Your order is saved and will be prepared once it's paid."}
+              </p>
+              <button
+                onClick={payNow}
+                disabled={paying}
+                className="mt-4 w-full rounded-xl bg-indigo-700 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-800 disabled:opacity-50"
+              >
+                {paying ? (ar ? "جارٍ الفتح…" : "Opening…") : ar ? `ادفعي ${storeEgp(Math.max(0, total - Number(order?.amount_paid ?? 0)), lang)} بالبطاقة` : `Pay ${storeEgp(Math.max(0, total - Number(order?.amount_paid ?? 0)), lang)} by card`}
+              </button>
+              {payErr && (
+                <p className="mt-2 text-center text-sm text-rose-600">
+                  {ar ? "الدفع بالبطاقة غير متاح حالياً. تواصلي معنا لإتمام الطلب." : "Card payment isn't available right now. Please contact us to complete your order."}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* Preferred delivery date & time */}
       <div className="mt-4 rounded-2xl border border-rose-100 bg-white p-5 shadow-sm">
@@ -207,7 +286,7 @@ export default function OrderClient({ params }: { params: Promise<{ number: stri
             {discount > 0 && <div className="flex justify-between text-emerald-600"><span>{ar ? "الخصم" : "Discount"}</span><span>−{storeEgp(discount, lang)}</span></div>}
             <div className="flex justify-between text-slate-600"><span>{ar ? "الشحن" : "Shipping"}</span><span className="font-medium uppercase text-emerald-600">{ar ? "مجاني" : "Free"}</span></div>
             <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900"><span>{ar ? "الإجمالي" : "Total"}</span><span>{storeEgp(total, lang)}</span></div>
-            <div className="flex justify-between pt-1 text-xs text-slate-400"><span>{ar ? "الدفع" : "Payment"}</span><span>💵 {ar ? "عند الاستلام" : "Cash on delivery"}</span></div>
+            <div className="flex justify-between pt-1 text-xs text-slate-400"><span>{ar ? "الدفع" : "Payment"}</span><span>{isCard ? (paid ? `💳 ${ar ? "مدفوع بالبطاقة" : "Paid by card"}` : `💳 ${ar ? "بطاقة — بانتظار الدفع" : "Card — awaiting payment"}`) : `💵 ${ar ? "عند الاستلام" : "Cash on delivery"}`}</span></div>
           </div>
           <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
             <span className="font-medium text-slate-900">{fullName}</span> · <span dir="ltr">{phone}</span>

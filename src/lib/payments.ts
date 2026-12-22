@@ -14,7 +14,8 @@
  * they have already paid.
  */
 
-export type PaymentKind = "cod" | "instalment" | "wallet" | "transfer";
+/** "online" is a card charged at checkout through Paymob - the only kind that takes money there. */
+export type PaymentKind = "cod" | "instalment" | "wallet" | "transfer" | "online";
 
 export type PaymentMethod = {
   id: string;
@@ -161,6 +162,24 @@ export const DEFAULT_METHODS: PaymentMethod[] = [
   },
 ];
 
+/**
+ * Paying by card at checkout, through Paymob. Never in the saved list: it is
+ * offered by the website checkout only, and only while the store's Paymob
+ * keys are set, so it cannot be switched on without a way to take the money.
+ */
+export const ONLINE_CARD_ID = "card_online";
+export const ONLINE_CARD: PaymentMethod = {
+  id: ONLINE_CARD_ID,
+  name: "Pay now by card",
+  nameAr: "ادفعي الآن بالبطاقة",
+  kind: "online",
+  note: "You'll go to Paymob's secure page to pay by Visa, Mastercard or Meeza. Your order is confirmed once the payment goes through.",
+  noteAr: "هتنتقلي لصفحة Paymob الآمنة للدفع بفيزا أو ماستركارد أو ميزة. طلبك يتأكد أول ما الدفع يتم.",
+  color: "#1a1f71",
+  logo: "/img/payments/card.png",
+  enabled: true,
+};
+
 /** The two defaults their own switch on the Payments screen can withdraw. */
 const CARD_ID = "card";
 const WALLET_ID = "instapay";
@@ -229,6 +248,7 @@ export const payNote = (m: PaymentMethod, ar: boolean) => (ar && m.noteAr ? m.no
  */
 export function orderLine(m: PaymentMethod | null | undefined): string {
   if (!m) return "";
+  if (m.kind === "online") return "الدفع: بطاقة أونلاين (Paymob) — يُشحن بعد تأكيد الدفع";
   const kind =
     m.kind === "cod" ? "دفع عند الاستلام" : m.kind === "instalment" ? "تقسيط" : m.kind === "wallet" ? "محفظة" : "تحويل";
   const name = m.nameAr || m.name;

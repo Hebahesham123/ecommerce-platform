@@ -720,7 +720,15 @@ export default function CheckoutClient({
     if (initialItems.length > 0) {
       try { await fetch("/shop/cart/clear", { method: "POST" }); } catch {}
     }
-    router.push(`/store/order/${res.data.orderNumber}`);
+    // Paying by card now: off to Paymob's page, which brings the shopper back
+    // to the order. A full navigation, because it is another site.
+    if (res.data.payUrl) {
+      window.location.assign(res.data.payUrl);
+      return true;
+    }
+    router.push(
+      `/store/order/${res.data.orderNumber}${res.data.payError ? "?pay=unavailable" : ""}`,
+    );
     return true;
   }
 
