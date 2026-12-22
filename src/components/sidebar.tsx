@@ -322,7 +322,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         className="-mx-3 flex h-[70px] shrink-0 items-center justify-center gap-2.5 border-b border-white/10"
       >
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white shadow-[0_0_14px_rgb(var(--brand-600)/0.7)]">
-          B
+          {(t("brand").trim().charAt(0) || "S").toUpperCase()}
         </span>
         <span className="text-lg font-bold tracking-tight text-white">{t("brand")}</span>
       </Link>

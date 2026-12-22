@@ -34,7 +34,7 @@ export default async function CheckoutPage() {
     readThemeCartItems(),
     getCheckoutIdentity(),
     getPageCopy(PAGE_COPY["web-checkout"].section),
-    getPaymentMethods(),
+    getPaymentMethods({ online: true }),
     // Costs nothing for a guest: it returns before touching the database when
     // there is no session, and a shop without a loyalty programme fails soft.
     getMyLoyalty(),

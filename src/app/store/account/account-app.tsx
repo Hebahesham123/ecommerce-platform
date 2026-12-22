@@ -192,7 +192,7 @@ export default function AccountApp({
   /** The merchant's wording for this page, from the Pages screen. */
   copy?: Copy;
 }) {
-  const { lang, setLang } = useI18n();
+  const { lang, setLang, t } = useI18n();
   const ar = lang === "ar";
   const router = useRouter();
   const money = (n: number) => storeEgp(n, lang);
@@ -268,7 +268,7 @@ export default function AccountApp({
       ["addresses", "My Addresses", "عناويني"],
       ["payment", "Payment & Wallet", "الدفع والمحفظة"],
     ]},
-    ...(loyalty ? [{ title: "Beauty Bar Society", society: true, items: [
+    ...(loyalty ? [{ title: t("nav_loyalty"), society: true, items: [
       ["vault", "The Vault", "الفولت"],
       ["rewards", "My Rewards", "مكافآتي"],
       ["levels", "The Levels", "المستويات"],

@@ -10,7 +10,7 @@ import { IcSignature, IcCustomers, IcStar, IcAlert, IcEye, IcRefresh } from "@/c
 import { getLoyaltyOverview, setLevelColor, setLevelThreshold, type LoyaltyOverview } from "./actions";
 
 export default function LoyaltyOverviewPage() {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const ar = lang === "ar";
   const [data, setData] = useState<LoyaltyOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +32,7 @@ export default function LoyaltyOverviewPage() {
   return (
     <>
       <PageHeader
-        title="Beauty Bar Society"
+        title={t("nav_loyalty")}
         subtitle={ar ? "برنامج الولاء — التواقيع، المستويات، الخزائن والمكافآت" : "Loyalty — signatures, levels, vaults & rewards"}
         actions={
           <>

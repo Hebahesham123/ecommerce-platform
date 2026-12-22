@@ -1,5 +1,6 @@
 "use server";
 
+import { forgetPaymentMethods } from "@/lib/payments-server";
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { phoneVariants } from "@/lib/phone";
@@ -43,6 +44,8 @@ export async function savePaymentIntegration(config: PaymobConfig): Promise<Acti
     };
     const { error } = await supabase.from("store_settings").upsert({ id: "default", data: merged }, { onConflict: "id" });
     if (error) return { ok: false, error: error.message };
+    // Checkout offers card payment only while the keys are set, so it is told now.
+    forgetPaymentMethods();
     revalidatePath("/payments");
     return { ok: true, data: undefined };
   } catch (e) {

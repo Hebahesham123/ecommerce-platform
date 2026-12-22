@@ -5,6 +5,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { handleize, invalidateCatalog } from "@/lib/storefront-data";
 import { bundleStock } from "@/lib/bundles";
 import { writeAudit } from "@/lib/audit";
+import { getStoreName } from "@/lib/store-name-server";
 
 /**
  * Products → Bundles: make a product out of other products.
@@ -171,7 +172,8 @@ export async function saveBundle(input: BundleInput): Promise<R<{ itemId: string
     if (!productId) {
       const { data: p, error: pErr } = await sb
         .from("products")
-        .insert({ handle, title, description, status: input.status, product_type: "Bundle", vendor: "Beauty Bar" })
+        // The shop itself is a bundle's vendor (Settings → General): one build serves every store.
+        .insert({ handle, title, description, status: input.status, product_type: "Bundle", vendor: (await getStoreName()) || null })
         .select("id")
         .single();
       if (pErr) return { ok: false, error: pErr.message };

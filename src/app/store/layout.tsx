@@ -4,6 +4,7 @@ import StoreChrome from "./store-chrome";
 import { getStoreLanguages } from "@/lib/theme-i18n-server";
 import { publishedLanguages } from "@/lib/theme-i18n";
 import { languageMount } from "@/lib/localized-urls";
+import { getStoreName } from "@/lib/store-name-server";
 
 /**
  * The shopper-facing half of the app, and its titles.
@@ -18,12 +19,11 @@ import { languageMount } from "@/lib/localized-urls";
  * name is appended once, here. `default` catches the pages that say nothing,
  * so the worst case is the shop's name rather than the dashboard's.
  */
-export const metadata: Metadata = {
-  title: {
-    default: "Beauty Bar",
-    template: "%s · Beauty Bar",
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  // This store's name (Settings → General): one build serves every store.
+  const name = (await getStoreName()) || "Shop";
+  return { title: { default: name, template: `%s · ${name}` } };
+}
 
 export default async function StoreLayout({ children }: { children: React.ReactNode }) {
   // Localized URLs: the shop's home in each published language ("/shop",

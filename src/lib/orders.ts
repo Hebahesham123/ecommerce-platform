@@ -347,7 +347,9 @@ export async function placeOrderCore(
     // Which method they picked, needed before the total because paying cash
     // on delivery can carry a fee.
     const picked = payload.paymentMethod
-      ? (await getPaymentMethods()).find((m) => m.id === payload.paymentMethod) ?? null
+      ? (await getPaymentMethods({ online: opts.channel === "web" && !opts.manual })).find(
+          (m) => m.id === payload.paymentMethod,
+        ) ?? null
       : null;
 
     const goods = Math.max(0, subtotal - discount);
@@ -492,6 +494,9 @@ export async function placeOrderCore(
     // Channel and discount are stamped after the fact so the stock function's
     // signature stays the one thing that never changes.
     const patch: Row = { channel: opts.channel };
+    // A card paid at checkout is recorded as a card order from the start; the
+    // payment itself lands on it when Paymob confirms it.
+    if (picked?.kind === "online") patch.payment_method = "card";
     if (discountCode && discount > 0) {
       patch.discount_code = discountCode;
       patch.discount_amount = discount;

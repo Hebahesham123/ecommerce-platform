@@ -25,6 +25,12 @@ function writeLocaleCookie(l: Lang) {
   document.cookie = `${LOCALE_COOKIE}=${l};path=/;max-age=31536000;samesite=lax`;
 }
 
+/** The shop's own name (Settings → General) in the footer: one build serves every store. */
+function StoreFooterName() {
+  const { t } = useI18n();
+  return <>{t("brand")} — © {new Date().getFullYear()}</>;
+}
+
 export default function StoreChrome({ children, shopRoots = {} }: { children: ReactNode; shopRoots?: Record<string, string> }) {
   const pathname = usePathname();
   // The language itself is resolved on the server (root layout reads the
@@ -81,7 +87,7 @@ export default function StoreChrome({ children, shopRoots = {} }: { children: Re
         <StoreHeader shopRoots={shopRoots} />
         <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
         <footer className="border-t border-line py-8 text-center text-sm text-ink-soft">
-          BeautyBar · بيوتي بار — © 2026
+          <StoreFooterName />
         </footer>
         <CartDrawer />
       </div>
