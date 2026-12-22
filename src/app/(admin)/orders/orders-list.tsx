@@ -9,6 +9,7 @@ import {
   type PayMethod,
 } from "@/lib/data";
 import { listStoreOrders } from "./actions";
+import { createDraftOrder } from "../draft-orders/actions";
 import {
   getOrderDetail,
   getOrderTimeline,
@@ -105,6 +106,21 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
   const [language, setLanguage] = useState<string>("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pop, setPop] = useState<Pop | null>(null);
+  // "Create order" works like Shopify's: it opens a new draft order, where
+  // the products and customer are picked and the draft is turned into an order.
+  const [creating, setCreating] = useState(false);
+  const [createErr, setCreateErr] = useState<string | null>(null);
+  async function startOrder() {
+    setCreating(true);
+    setCreateErr(null);
+    const res = await createDraftOrder({});
+    setCreating(false);
+    if (!res.ok) {
+      setCreateErr(res.error);
+      return;
+    }
+    router.push(`/draft-orders/${res.data.id}`);
+  }
   const [placed, setPlaced] = useState<Row[]>([]);
   // order number -> the note and comment count the row draws beside the number.
   const [marks, setMarks] = useState<Record<string, OrderListMarks>>({});
@@ -508,8 +524,13 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
               : "Manage & track orders"
         }
         actions={<button className="btn-outline h-10">{t("export")}</button>}
-        primary={{ label: ar ? "إنشاء طلب" : "Create order" }}
+        primary={{
+          label: creating ? (ar ? "جاري الإنشاء…" : "Starting…") : ar ? "إنشاء طلب" : "Create order",
+          onClick: () => void startOrder(),
+          disabled: creating,
+        }}
       />
+      {createErr && <p className="mb-3 text-sm text-rose-600">{createErr}</p>}
 
       {/* At a glance. Each card is also a shortcut to the tab it counts. */}
       <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">

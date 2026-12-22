@@ -127,7 +127,7 @@ export const SECTIONS: Section[] = [
     fields: [
       { key: "cod_enabled", label: { ar: "الدفع عند الاستلام", en: "Cash on delivery (COD)" }, type: "toggle" },
       { key: "cod_fee", label: { ar: "رسوم الدفع عند الاستلام", en: "COD fee" }, type: "number", half: true },
-      { key: "card_enabled", label: { ar: "الدفع بالبطاقة", en: "Card payments" }, type: "toggle" },
+      { key: "card_enabled", label: { ar: "الدفع بالبطاقة عند الاستلام (ماكينة المندوب)", en: "Card on delivery (courier's card machine)" }, type: "toggle" },
       { key: "wallet_enabled", label: { ar: "المحافظ الإلكترونية", en: "Wallets (InstaPay / Vodafone Cash)" }, type: "toggle" },
       { key: "capture", label: { ar: "تحصيل الدفع", en: "Payment capture" }, type: "select", half: true,
         options: sel(["automatic","تلقائي","Automatic"],["manual","يدوي","Manual"]) },
@@ -135,7 +135,7 @@ export const SECTIONS: Section[] = [
     lists: [
       // What both checkouts offer. Leave it empty and they show the store's
       // own set: cash on delivery, ValU, Sympl and Halan.
-      { key: "methods", label: { ar: "طرق الدفع في صفحة الدفع", en: "Methods offered at checkout" }, addLabel: { ar: "إضافة طريقة", en: "Add a method" },
+      { key: "methods", label: { ar: "طرق الدفع في صفحة الدفع — لو فاضية تظهر القائمة الافتراضية (كاش، ڤاليو، سيمبل، حالًا…)", en: "Methods offered at checkout — when empty, the default list shows (COD, ValU, Sympl, Halan…)" }, addLabel: { ar: "إضافة طريقة", en: "Add a method" },
         itemFields: [
           { key: "name", label: { ar: "الاسم (إنجليزي)", en: "Name (English)" }, type: "text", half: true },
           { key: "name_ar", label: { ar: "الاسم (عربي)", en: "Name (Arabic)" }, type: "text", half: true },
