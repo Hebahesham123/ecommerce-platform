@@ -6,6 +6,7 @@ import { queuePendingEntry } from "@/lib/accounting/post-order";
 import { logCourierAction } from "@/lib/courier-log";
 import { COLLECTED_STATUSES, type Courier, type Shipment, type ShipmentPayment, type ShipmentStatus } from "@/lib/courier";
 import { requireAdmin } from "@/lib/admin-guard";
+import { notifyOrderLater } from "@/lib/order-notifications-server";
 
 export type ActionResult<T = void> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -226,6 +227,7 @@ export async function assignOrderToCourier(orderNumber: string, courierId: strin
     if (error) return { ok: false, error: error.message };
     await logOrderEvent(supabase, s(order.id), "courier", `Assigned to courier ${s(courier.name)} · fee ${Math.max(0, fee)}`);
     await logCourierAction({ actor: "staff", action: "assign", targetType: "shipment", orderNumber, detail: `${s(courier.name)} · fee ${Math.max(0, fee)}` });
+    notifyOrderLater("out_for_delivery", orderNumber);
     return { ok: true, data: undefined };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -399,6 +401,7 @@ export async function confirmCourierReport(orderNumber: string): Promise<ActionR
     if (fulfillTarget) {
       await supabase.from("store_orders").update({ fulfillment_status: fulfillTarget }).eq("order_number", orderNumber);
     }
+    if (newStatus === "delivered") notifyOrderLater("delivered", orderNumber);
 
     if (collected) {
       const { data: order } = await supabase.from("store_orders").select("total,amount_paid").eq("order_number", orderNumber).maybeSingle();

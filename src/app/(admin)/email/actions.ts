@@ -37,6 +37,7 @@ import {
   type CampaignStats,
 } from "@/lib/email-campaigns";
 import { writeAudit } from "@/lib/audit";
+import { cleanSmtpPassword } from "@/lib/smtp-password";
 import {
   checkSesDomain,
   cleanDomain,
@@ -51,6 +52,7 @@ import {
   sesAllowance,
   sesReady,
   sendStoreMail,
+  sendWithSmtp,
   setupSesDomain,
   campaignTransport,
   testTransport,
@@ -704,45 +706,88 @@ export async function getSenderAction(): Promise<R<SenderView>> {
   };
 }
 
-export async function saveSenderAction(input: { host: string; port: number; user: string; pass: string; fromEmail: string; fromName: string }): Promise<R> {
-  await requireAdmin();
-  if (!isSupabaseConfigured()) return notReady;
+type SenderInput = { host: string; port: number; user: string; pass: string; fromEmail: string; fromName: string };
+
+/**
+ * The Sender form's values as a mailbox, checked the same way for Save and
+ * Test. The password is cleaned of what a paste adds (lib/smtp-password:
+ * invisible characters, ends, the spaces of a 4×4 app password) and an empty
+ * field means the saved one. Never logged, never returned to the page.
+ */
+function senderFromInput(input: SenderInput, savedPass: unknown) {
   const host = String(input.host ?? "").trim();
   const user = String(input.user ?? "").trim();
   const fromEmail = String(input.fromEmail ?? "").trim() || user;
-  if (!host || !/^[a-z0-9.-]+$/i.test(host)) return { ok: false, error: "bad_host" };
-  if (user && !isEmail(user) && !/^[\w.@+-]{3,}$/.test(user)) return { ok: false, error: "bad_user" };
-  if (fromEmail && !isEmail(fromEmail)) return { ok: false, error: "bad_from_email" };
+  if (!host || !/^[a-z0-9.-]+$/i.test(host)) return { ok: false as const, error: "bad_host" };
+  if (user && !isEmail(user) && !/^[\w.@+-]{3,}$/.test(user)) return { ok: false as const, error: "bad_user" };
+  if (fromEmail && !isEmail(fromEmail)) return { ok: false as const, error: "bad_from_email" };
   const port = Math.round(Number(input.port) || 587);
-  if (![25, 465, 587, 2525].includes(port)) return { ok: false, error: "bad_port" };
-  const { all, smtp } = await smtpRow();
-  const next = {
-    host,
-    port,
-    user,
-    // An empty password field keeps the saved one.
-    pass: String(input.pass ?? "") || String(smtp.pass ?? ""),
-    fromEmail,
-    fromName: String(input.fromName ?? "").trim().slice(0, 100),
+  if (![25, 465, 587, 2525].includes(port)) return { ok: false as const, error: "bad_port" };
+  const typed = cleanSmtpPassword(input.pass);
+  return {
+    ok: true as const,
+    typedPassword: Boolean(typed),
+    smtp: { host, port, user, pass: typed || cleanSmtpPassword(savedPass), fromEmail, fromName: String(input.fromName ?? "").trim().slice(0, 100) },
   };
+}
+
+export async function saveSenderAction(input: SenderInput): Promise<R> {
+  await requireAdmin();
+  if (!isSupabaseConfigured()) return notReady;
+  const { all, smtp } = await smtpRow();
+  const parsed = senderFromInput(input, smtp.pass);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  // An empty password field keeps the saved one (senderFromInput).
+  const next = parsed.smtp;
+  const { host, port, fromEmail } = next;
   const { error } = await getServerSupabase().from("store_settings").upsert({ id: "default", data: { ...all, smtp: next } }, { onConflict: "id" });
   if (error) return { ok: false, error: error.message };
   await writeAudit({ action: "email.sender_update", subject: fromEmail, summary: `Email sender set to ${fromEmail} via ${host}:${port}` }).catch(() => {});
   return { ok: true, data: undefined };
 }
 
-export async function testSenderAction(to: string): Promise<R> {
+/**
+ * The Sender tab's Test. With the form's values (`input`) it tests exactly
+ * what is on screen, saved or not (an empty password field: the saved one),
+ * and saves nothing; without them, the saved mailbox. A refused login comes
+ * back as smtp_auth, an unreachable server as smtp_connection, so the page
+ * can say what to check; the password never appears in either.
+ */
+export async function testSenderAction(to: string, input?: SenderInput | null): Promise<R<{ unsaved: boolean }>> {
   await requireAdmin();
   if (!isEmail(to)) return { ok: false, error: "bad_email" };
   const name = await shopName();
   const shop = name.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const r = await sendStoreMail({
+  const message = {
     to: to.trim(),
     subject: name ? `${name}: test email` : "Test email",
     html: `<p style="font-family:sans-serif">This is a test${shop ? ` from ${shop}` : ""}. Your sending mailbox works.</p><p dir="rtl" style="font-family:sans-serif">هذه رسالة تجريبية${shop ? ` من ${shop}` : ""}. بريد الإرسال يعمل.</p>`,
     text: `This is a test${name ? ` from ${name}` : ""}. Your sending mailbox works.`,
-  });
-  return r.ok ? { ok: true, data: undefined } : { ok: false, error: r.error ?? "send_failed" };
+  };
+  let unsaved = false;
+  let r: { ok: boolean; error?: string; code?: string };
+  if (input) {
+    if (!isSupabaseConfigured()) return notReady;
+    const { smtp } = await smtpRow();
+    const parsed = senderFromInput(input, smtp.pass);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    const c = parsed.smtp;
+    if (!c.user || !c.pass) return { ok: false, error: "smtp_not_configured" };
+    // Compared as Save would store them (an empty From address is the user name).
+    const saved = { host: String(smtp.host ?? ""), user: String(smtp.user ?? ""), fromEmail: String(smtp.fromEmail ?? "") || String(smtp.user ?? ""), fromName: String(smtp.fromName ?? "") };
+    unsaved =
+      parsed.typedPassword ||
+      saved.host !== c.host ||
+      saved.user !== c.user ||
+      saved.fromEmail !== c.fromEmail ||
+      saved.fromName !== c.fromName ||
+      (Number(smtp.port) || 587) !== c.port;
+    r = await sendWithSmtp({ host: c.host, port: c.port, secure: c.port === 465, user: c.user, pass: c.pass, fromEmail: c.fromEmail || c.user, fromName: c.fromName }, message);
+  } else r = await sendStoreMail(message);
+  if (r.ok) return { ok: true, data: { unsaved } };
+  if (r.code === "EAUTH") return { ok: false, error: "smtp_auth" };
+  if (["ECONNECTION", "ETIMEDOUT", "ESOCKET", "EDNS", "ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH"].includes(String(r.code ?? ""))) return { ok: false, error: "smtp_connection" };
+  return { ok: false, error: r.error ?? "send_failed" };
 }
 
 // ---- Sending provider (Sender tab) --------------------------------------------------

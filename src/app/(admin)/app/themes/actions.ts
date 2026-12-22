@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin-guard";
 import type { ActionResult } from "@/lib/orders";
 import type { Brand, ThemeRow } from "@/lib/app-brands";
+import type { PresetKey } from "@/lib/app-theme-presets";
 import {
   createBrand,
   createTheme,
@@ -44,9 +45,12 @@ export async function loadAppThemes(): Promise<ActionResult<AppThemesData>> {
   }
 }
 
-export async function addBrand(name: string): Promise<ActionResult<{ brandId: string }>> {
+export async function addBrand(
+  name: string,
+  preset?: PresetKey | null,
+): Promise<ActionResult<{ brandId: string }>> {
   await requireAdmin();
-  const res = await createBrand(name);
+  const res = await createBrand(name, { preset: preset ?? null });
   if (!res.ok) return res;
   revalidatePath("/app/themes");
   return { ok: true, data: { brandId: res.data.brandId } };
@@ -84,9 +88,12 @@ export async function removeBrand(id: string): Promise<ActionResult> {
   return { ok: true, data: undefined };
 }
 
-export async function addTheme(appId: string): Promise<ActionResult<{ themeId: string }>> {
+export async function addTheme(
+  appId: string,
+  preset?: PresetKey | null,
+): Promise<ActionResult<{ themeId: string }>> {
   await requireAdmin();
-  const res = await createTheme(appId);
+  const res = await createTheme(appId, { preset: preset ?? null });
   if (!res.ok) return res;
   revalidatePath("/app/themes");
   return { ok: true, data: { themeId: res.data.themeId } };

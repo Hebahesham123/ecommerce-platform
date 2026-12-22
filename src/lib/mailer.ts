@@ -2,6 +2,7 @@ import "server-only";
 
 import nodemailer from "nodemailer";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { cleanSmtpPassword } from "@/lib/smtp-password";
 
 /**
  * Transactional email over SMTP — used to send an order's invoice from the
@@ -47,7 +48,7 @@ export async function readSmtp(): Promise<SmtpConfig | null> {
   const host = s(cfg.host) || env.SMTP_HOST || "smtp.office365.com";
   const port = Number(s(cfg.port) || env.SMTP_PORT || 587);
   const user = s(cfg.user) || env.SMTP_USER || "";
-  const pass = s(cfg.pass) || env.SMTP_PASS || "";
+  const pass = cleanSmtpPassword(s(cfg.pass) || env.SMTP_PASS || "");
   const fromEmail = s(cfg.fromEmail) || env.SMTP_FROM || user;
   const fromName = s(cfg.fromName) || env.SMTP_FROM_NAME || "";
   if (!user || !pass) return null; // not set up yet
@@ -60,6 +61,31 @@ export async function isMailerReady(): Promise<boolean> {
   return (await readSmtp()) != null;
 }
 
+/** What the mailbox still lacks ("user", "pass"), names only, never a value. Empty when it is ready. */
+export async function smtpMissing(): Promise<("user" | "pass")[]> {
+  const env = process.env;
+  let cfg: Record<string, unknown> = {};
+  if (isSupabaseConfigured()) {
+    try {
+      const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
+      cfg = ((data?.data as Record<string, unknown>)?.smtp as Record<string, unknown>) ?? {};
+    } catch {
+      /* env only */
+    }
+  }
+  const out: ("user" | "pass")[] = [];
+  if (!(s(cfg.user) || env.SMTP_USER)) out.push("user");
+  if (!cleanSmtpPassword(s(cfg.pass) || env.SMTP_PASS || "")) out.push("pass");
+  return out;
+}
+
+/** A provider's error without the mailbox's user name or password in it (some servers echo the login). */
+function scrub(message: string, cfg: SmtpConfig): string {
+  let m = String(message ?? "");
+  for (const secret of [cfg.pass, cfg.user]) if (secret && secret.length >= 3) m = m.split(secret).join("***");
+  return m.slice(0, 300);
+}
+
 export async function sendMail(opts: {
   to: string;
   subject: string;
@@ -67,9 +93,9 @@ export async function sendMail(opts: {
   text?: string;
   replyTo?: string;
   headers?: Record<string, string>;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; code?: string }> {
   const cfg = await readSmtp();
-  if (!cfg) return { ok: false, error: "smtp_not_configured" };
+  if (!cfg) return { ok: false, error: "smtp_not_configured", code: "NOT_CONFIGURED" };
   try {
     const transport = nodemailer.createTransport({
       host: cfg.host,
@@ -89,7 +115,8 @@ export async function sendMail(opts: {
     });
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    const err = e as Error & { code?: string };
+    return { ok: false, error: scrub(err.message, cfg), code: typeof err.code === "string" ? err.code : undefined };
   }
 }
 

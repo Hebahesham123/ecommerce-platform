@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { policyLinkTargets } from "@/lib/shop-policies-server";
 import { getCatalog, invalidateCatalog } from "@/lib/storefront-data";
 import { buildTree, flattenTree, type Menu, type NavItem } from "@/lib/navigation";
 import type { LinkTargets } from "@/components/link-picker";
@@ -75,6 +76,8 @@ export async function loadNavigation(): Promise<ActionResult<NavigationData>> {
             handle: p.handle,
             title: String(p.title),
           })),
+          // Policies with text (Settings → Policies), as Shopify's link picker offers them.
+          policies: await policyLinkTargets(),
         },
       },
     };

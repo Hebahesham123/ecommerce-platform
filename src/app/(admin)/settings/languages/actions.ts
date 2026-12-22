@@ -3,6 +3,7 @@
 import { requireAdmin } from "@/lib/admin-guard";
 import { writeAudit } from "@/lib/audit";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
+import { writeSettingKey } from "@/lib/store-settings-keys";
 import {
   MACHINE_MODE_ROW,
   THEME_SETTING,
@@ -203,10 +204,7 @@ export async function setMachineTranslation(mode: string): Promise<R<{ mode: Mac
   try {
     const before = await machineMode();
     const next = cleanMachineMode({ mode });
-    const { error } = await getServerSupabase()
-      .from("store_settings")
-      .upsert({ id: MACHINE_MODE_ROW, data: { mode: next } }, { onConflict: "id" });
-    if (error) throw error;
+    await writeSettingKey(getServerSupabase(), MACHINE_MODE_ROW, { mode: next });
     invalidateThemeTranslations();
     await writeAudit({
       action: "languages.machine_translation",

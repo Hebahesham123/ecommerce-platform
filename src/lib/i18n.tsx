@@ -322,6 +322,12 @@ const dict = {
   group_online_store: { ar: "المتجر الإلكتروني", en: "Online Store" },
   nav_online_store: { ar: "المتجر الإلكتروني", en: "Online Store" },
   nav_pages: { ar: "الصفحات", en: "Pages" },
+  nav_store_pages: { ar: "صفحات المتجر", en: "Shop pages" },
+  store_pages_title: { ar: "صفحات المتجر", en: "Shop pages" },
+  store_pages_subtitle: {
+    ar: "صفحات تكتبينها: من نحن، اتصل بنا، الأسئلة الشائعة. القوالب تربط بها عبر العنوان، فالعنوان هو المهم. أما سياسات الاسترجاع والشحن والخصوصية فمكانها الإعدادات ← السياسات.",
+    en: "Pages you write: About, Contact, FAQ. Themes link to them by address, so the address is what matters. Refund, shipping and privacy live in Settings → Policies.",
+  },
   nav_blog: { ar: "المدونة", en: "Blog" },
   nav_themes: { ar: "القوالب", en: "Themes" },
   nav_translate_adapt: { ar: "الترجمة والتكييف", en: "Translate & Adapt" },
@@ -381,6 +387,10 @@ const dict = {
   app_brands: { ar: "التطبيقات", en: "Apps" },
   add_app: { ar: "إضافة تطبيق", en: "Add app" },
   add_app_theme: { ar: "إضافة مظهر", en: "Add theme" },
+  app_preset_hint: {
+    ar: "يبدأ بألوان هذه الماركة وأقسامها، بدل نسخة من المظهر الحالي",
+    en: "Starts with this brand's own colours and sections, instead of a copy of the current theme",
+  },
   app_default_brand: { ar: "الافتراضي", en: "Default" },
   app_make_default: { ar: "اجعله الافتراضي", en: "Make default" },
   app_bundle_id: { ar: "معرّف الحزمة", en: "Bundle id" },

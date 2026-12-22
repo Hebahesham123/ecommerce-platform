@@ -7,6 +7,7 @@ import {
   type VariantDrop,
 } from "@/lib/storefront-data";
 import { pickText, isArabicText, type Locale, type ProductTranslations } from "@/lib/content-translations";
+import { localizePath, type HandleTable } from "@/lib/localized-urls";
 
 /**
  * The catalogue in one language: product and collection titles, descriptions
@@ -34,16 +35,57 @@ const LIVE_FIELDS = [
   "quantity_available",
 ] as const;
 
-function liveCopy(base: ProductDrop, patch: Record<string, unknown>): ProductDrop {
+function liveCopy(base: ProductDrop, patch: Record<string, unknown>, variant?: (v: VariantDrop) => VariantDrop): ProductDrop {
   const copy = { ...base, ...patch } as ProductDrop;
   for (const k of LIVE_FIELDS) {
+    // With translated variants, the product's variant mirrors are the
+    // translated copies of whatever the original points at right now.
+    const mapped = variant && k !== "available" && k !== "quantity_available";
     Object.defineProperty(copy, k, {
-      get: () => (base as Record<string, unknown>)[k],
+      get: () => {
+        const v = (base as Record<string, unknown>)[k];
+        return mapped && v ? variant!(v as VariantDrop) : v;
+      },
       enumerable: true,
       configurable: true,
     });
   }
   return copy;
+}
+
+/** Variant fields refreshProductStock rewrites in place: read through to the original. */
+const LIVE_VARIANT_FIELDS = ["available", "inventory_quantity"] as const;
+
+/**
+ * A product's variants with their option values (the variant titles) in one
+ * language, from the stored option map (Translate & Adapt). Same copies every
+ * time for the same variant, stock read through to the original.
+ */
+function variantTranslator(options: Record<string, string> | undefined) {
+  if (!options || !Object.keys(options).length) return null;
+  const done = new Map<VariantDrop, VariantDrop>();
+  return (v: VariantDrop): VariantDrop => {
+    const hit = done.get(v);
+    if (hit) return hit;
+    const title = String(v.title ?? "");
+    const t = options[title];
+    if (!t) {
+      done.set(v, v);
+      return v;
+    }
+    const copy = { ...v, title: t, option1: t, options: [t] } as VariantDrop;
+    const name = String((v as Record<string, unknown>).name ?? "");
+    if (name.endsWith(` - ${title}`)) (copy as Record<string, unknown>).name = name.slice(0, -title.length) + t;
+    for (const k of LIVE_VARIANT_FIELDS) {
+      Object.defineProperty(copy, k, {
+        get: () => (v as Record<string, unknown>)[k],
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    done.set(v, copy);
+    return copy;
+  };
 }
 
 export function localizeCatalog(catalog: Catalog, locale: Locale): Catalog {
@@ -76,6 +118,19 @@ export function localizeCatalog(catalog: Catalog, locale: Locale): Catalog {
       return p;
     }
     const patch: Record<string, unknown> = {};
+    const variant = variantTranslator(t?.[locale]?.options);
+    if (variant) {
+      const opts = t![locale]!.options!;
+      patch.variants = p.variants.map(variant);
+      const owv = (p.options_with_values as { name?: string; values?: string[]; selected_value?: string }[] | undefined) ?? [];
+      patch.options_with_values = owv.map((o) => ({
+        ...o,
+        name: opts[String(o.name ?? "")] ?? o.name,
+        values: (o.values ?? []).map((x) => opts[x] ?? x),
+        selected_value: o.selected_value ? (opts[o.selected_value] ?? o.selected_value) : o.selected_value,
+      }));
+      patch.options = ((p.options as string[] | undefined) ?? []).map((n) => opts[n] ?? n);
+    }
     if (t) {
       const title = pickText(t, locale, "title", String(p.title ?? ""));
       patch.title = title;
@@ -89,7 +144,7 @@ export function localizeCatalog(catalog: Catalog, locale: Locale): Catalog {
         l.handle && collectionTitle.has(l.handle) ? { ...l, title: collectionTitle.get(l.handle) } : l,
       );
     }
-    const copy = liveCopy(p, patch);
+    const copy = liveCopy(p, patch, variant ?? undefined);
     swapped.set(p, copy);
     return copy;
   };
@@ -113,7 +168,13 @@ export function localizeCatalog(catalog: Catalog, locale: Locale): Catalog {
   for (const [h, p] of catalog.productByHandle) productByHandle.set(h, localize(p));
   const collectionByHandle = new Map(localizedCollections.map((c) => [c.handle, c]));
   const variantById = new Map<string, { variant: VariantDrop; product: ProductDrop }>();
-  for (const [id, hit] of catalog.variantById) variantById.set(id, { variant: hit.variant, product: localize(hit.product) });
+  for (const [id, hit] of catalog.variantById) {
+    const product = localize(hit.product);
+    // The translated copy of this variant, when its product has one.
+    const i = hit.product.variants.indexOf(hit.variant);
+    const variant = product !== hit.product && i >= 0 ? (product.variants[i] ?? hit.variant) : hit.variant;
+    variantById.set(id, { variant, product });
+  }
 
   const out: Catalog = {
     ...catalog,
@@ -181,6 +242,7 @@ export function latinArabicStrings(catalog: Catalog, limit = 2000): string[] {
   for (const t of catalog.productText?.values() ?? []) {
     add(t.ar?.title);
     add(t.ar?.description);
+    for (const v of Object.values(t.ar?.options ?? {})) add(v);
     if (out.size >= limit) break;
   }
   for (const t of catalog.collectionText?.values() ?? []) {
@@ -188,4 +250,108 @@ export function latinArabicStrings(catalog: Catalog, limit = 2000): string[] {
     add(t.ar?.description);
   }
   return [...out];
+}
+
+// =============================================================================
+// Localized URLs: the catalogue's addresses in one language
+// =============================================================================
+
+const relinked = new WeakMap<Catalog, Map<string, Catalog>>();
+
+/**
+ * The catalogue with its addresses in one language (localized URLs): every
+ * product, variant and collection url under `to` (the language's mount,
+ * "/shop/ar") with the translated handle where there is one, and the lookups
+ * answering to the translated handles as well as the original ones. Handles
+ * themselves stay the originals (themes key collections['bags'] by them).
+ * Same copies for the same catalogue and key; stock read through to the
+ * cached drops, as localizeCatalog's copies do. Nothing to change → the
+ * catalogue itself.
+ */
+export function relinkCatalog(
+  catalog: Catalog,
+  from: string,
+  to: string,
+  t: { product: HandleTable; collection: HandleTable },
+  key: string,
+): Catalog {
+  if (from === to && !t.product.toLocal.size && !t.collection.toLocal.size) return catalog;
+  let byKey = relinked.get(catalog);
+  const known = byKey?.get(key);
+  if (known) return known;
+
+  const path = (u: unknown): string => {
+    const s = String(u ?? "");
+    return s === from || s.startsWith(`${from}/`) || s.startsWith(`${from}?`) ? s.slice(from.length) || "/" : "";
+  };
+  const relink = (u: unknown): string => {
+    const p = path(u);
+    if (!p) return String(u ?? "");
+    const local = localizePath(p, t);
+    return local === "/" ? `${to}/` : `${to}${local}`;
+  };
+
+  const collectionUrl = new Map<string, string>();
+  for (const c of catalog.collections) collectionUrl.set(c.handle, relink(c.url));
+
+  const done = new Map<ProductDrop, ProductDrop>();
+  const copyProduct = (p: ProductDrop): ProductDrop => {
+    const hit = done.get(p);
+    if (hit) return hit;
+    const url = relink(p.url);
+    const variants = new Map<VariantDrop, VariantDrop>();
+    const variant = (v: VariantDrop): VariantDrop => {
+      let out = variants.get(v);
+      if (!out) {
+        out = { ...v, url: relink((v as Record<string, unknown>).url) } as VariantDrop;
+        for (const k of LIVE_VARIANT_FIELDS) {
+          Object.defineProperty(out, k, { get: () => (v as Record<string, unknown>)[k], enumerable: true, configurable: true });
+        }
+        variants.set(v, out);
+      }
+      return out;
+    };
+    const links = (p.collections as { handle?: string; url?: string }[] | undefined) ?? [];
+    const copy = liveCopy(
+      p,
+      {
+        url,
+        variants: p.variants.map(variant),
+        collections: links.map((l) => (l.handle && collectionUrl.has(l.handle) ? { ...l, url: collectionUrl.get(l.handle) } : l)),
+      },
+      variant,
+    );
+    done.set(p, copy);
+    return copy;
+  };
+
+  const products = catalog.products.map(copyProduct);
+  const collections: CollectionDrop[] = catalog.collections.map((c) => ({
+    ...c,
+    url: collectionUrl.get(c.handle) ?? c.url,
+    products: c.products.map(copyProduct),
+  }));
+  const productByHandle = new Map<string, ProductDrop>();
+  for (const [h, p] of catalog.productByHandle) {
+    const copy = copyProduct(p);
+    productByHandle.set(h, copy);
+    const local = t.product.toLocal.get(h);
+    if (local && !catalog.productByHandle.has(local)) productByHandle.set(local, copy);
+  }
+  const collectionByHandle = new Map<string, CollectionDrop>();
+  for (const c of collections) {
+    collectionByHandle.set(c.handle, c);
+    const local = t.collection.toLocal.get(c.handle);
+    if (local && !catalog.collectionByHandle.has(local)) collectionByHandle.set(local, c);
+  }
+  const variantById = new Map<string, { variant: VariantDrop; product: ProductDrop }>();
+  for (const [id, hit] of catalog.variantById) {
+    const product = copyProduct(hit.product);
+    const i = hit.product.variants.indexOf(hit.variant);
+    variantById.set(id, { variant: i >= 0 ? (product.variants[i] ?? hit.variant) : hit.variant, product });
+  }
+  const out: Catalog = { ...catalog, products, collections, productByHandle, collectionByHandle, variantById };
+  if (!byKey) relinked.set(catalog, (byKey = new Map()));
+  byKey.set(key, out);
+  return out;
 }

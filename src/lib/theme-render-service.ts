@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
 import { getStoreLanguages, renderTextFor, themeTranslationsFor } from "@/lib/theme-i18n-server";
-import { byHash } from "@/lib/theme-i18n";
+import { byHash, hasStored } from "@/lib/theme-i18n";
+import { policyRoute, type PolicyDrop } from "@/lib/shop-policies";
+import { localizedPolicies } from "@/lib/shop-policies-server";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import * as storage from "@/lib/storage";
 import { renderThemePage, type FileMap, type RenderRoute } from "@/lib/liquid-render";
@@ -14,7 +16,8 @@ import {
 } from "@/lib/storefront-data";
 import { aiRankSearch } from "@/lib/ai-search";
 import { buildPricedCart, type CartLine } from "@/lib/storefront-cart";
-import { localizeCatalog, localizedDescription } from "@/lib/catalog-locale";
+import { localizeCatalog, localizedDescription, relinkCatalog } from "@/lib/catalog-locale";
+import { localizePath, type HandleTable } from "@/lib/localized-urls";
 import type { Locale } from "@/lib/content-translations";
 import { getDomainVerificationCode, getPixelSnippet, invalidatePixelSnippet } from "@/lib/meta-pixel";
 import { pixelEventScript } from "@/lib/meta";
@@ -61,7 +64,9 @@ export function invalidateCustomization(id?: string): void {
   else customizationCache.clear();
 }
 
-type StoredFile = { path: string; url: string; mtime?: string };
+/** path: relative to the theme's folder; storagePath: in the bucket (absent in
+ *  bundles cached before it existed: then taken from the public URL). */
+type StoredFile = { path: string; url: string; mtime?: string; storagePath?: string };
 
 // ---- Theme bundle (sources + asset base), cached in memory ------------------
 type LiquidBundle = {
@@ -153,31 +158,33 @@ async function listAll(prefix: string): Promise<StoredFile[]> {
   const files = await storage.listAll(BUCKET, prefix);
   return files.map((f) => ({
     path: f.path.slice(prefix.length + 1),
+    storagePath: f.path,
     url: storage.publicUrl(BUCKET, f.path),
     mtime: f.updatedAt,
   }));
 }
 
-/**
- * The URL to read one file's CURRENT bytes.
- *
- * purgeThemeBundle already drops the assembled bundle, so a code-editor save
- * made the renderer rebuild from storage immediately - and it still served the
- * old theme for the best part of an hour. The reason is one layer further
- * down: files are uploaded with `cacheControl: 31536000` and fetched by their
- * public URL, and `cache: "no-store"` governs Next's own cache, not the CDN in
- * front of storage. The rebuild was fetching a year-old promise.
- *
- * A per-file token derived from its mtime makes the URL change whenever the
- * file does, so the fetch cannot be answered from the edge with the previous
- * bytes - and files that have NOT changed are still cached, which is the
- * reason the long header is there.
- */
-function versionedFileUrl(f: StoredFile): string {
-  const t = f.mtime ? Date.parse(f.mtime) : NaN;
-  if (!Number.isFinite(t)) return f.url;
-  const token = Math.floor(t / 1000).toString(36);
-  return f.url + (f.url.includes("?") ? "&" : "?") + "v=" + token;
+/** A theme source file's current text, read through the file store's API
+ *  (the public /media URL answers 404 for sources). "" when it is missing.
+ *  Always the current bytes: the public URL sat behind a year-long cache, so a
+ *  code-editor save used to need a per-file ?v= token to be seen at all. */
+async function readSource(f: StoredFile): Promise<string> {
+  const where = f.storagePath ?? storagePathOfUrl(f.url);
+  if (!where) return "";
+  const { data, error } = await storage.download(BUCKET, where);
+  if (error || !data) return "";
+  return data.text();
+}
+
+/** ".../themes/<id>/sections/x.liquid?v=1" -> "<id>/sections/x.liquid". */
+export function storagePathOfUrl(url: string): string | null {
+  try {
+    const p = new URL(url).pathname;
+    const i = p.indexOf(`/${BUCKET}/`);
+    return i < 0 ? null : decodeURIComponent(p.slice(i + BUCKET.length + 2));
+  } catch {
+    return null;
+  }
 }
 
 /** A short cache-busting token for a theme's assets: the newest file mtime.
@@ -256,8 +263,10 @@ async function loadBundle(
     const entries = await Promise.all(
       textFiles.map(async (f) => {
         try {
-          const r = await fetch(versionedFileUrl(f), { cache: "no-store" });
-          return [rel(f.path), r.ok ? await r.text() : ""] as const;
+          // Through the file store's API, not the public URL: theme sources
+          // are not public (Caddy @theme_source), and this read is never
+          // answered from a cache with an older copy either.
+          return [rel(f.path), await readSource(f)] as const;
         } catch {
           return [rel(f.path), ""] as const;
         }
@@ -471,7 +480,31 @@ export type StorefrontRequest = {
    * same as `locale`.
    */
   language?: string;
+  /**
+   * Localized URLs: where this language's pages live ("/shop/ar"; the mount
+   * itself for the default language) and its translated handles. Every link
+   * the page renders is built under it. Absent: the mount, original handles.
+   */
+  links?: StorefrontLinks;
 };
+
+/** Localized URLs for one request (storefront-handler builds it). */
+export type StorefrontLinks = {
+  mount: string;
+  tables: { product: HandleTable; collection: HandleTable };
+  /** Changes when the translated handles do (the relinked catalogue's cache key). */
+  version: number;
+};
+
+/**
+ * The catalogue as one shopper sees it: text in their language (0088 /
+ * Translate & Adapt) and, with `links`, every address in their language.
+ */
+export async function getShownCatalog(mount: string, locale: Locale, links?: StorefrontLinks) {
+  const base = mount.replace(/\/$/, "");
+  const catalog = localizeCatalog(await getCatalog(base), locale);
+  return links ? relinkCatalog(catalog, base, links.mount, links.tables, `${locale}|${links.mount}|${links.version}`) : catalog;
+}
 
 export type StorefrontResponse = {
   html: string;
@@ -526,8 +559,7 @@ export async function renderStorefront(
       : null;
     const target = match ?? bundle.entry;
     try {
-      const r = await fetch(target.url, { cache: "no-store" });
-      const html = await r.text();
+      const html = await readSource(target);
       const folder = target.url.slice(0, target.url.lastIndexOf("/") + 1);
       return { status: 200, html: injectHead(injectBase(html, folder), headSnippet) };
     } catch (e) {
@@ -538,8 +570,10 @@ export async function renderStorefront(
   // ---- Liquid themes: render against live catalog data ---------------------
   const mount = req.mount.replace(/\/$/, "");
   const locale: Locale = req.locale ?? "en";
+  // Localized URLs: links in this language's subfolder, with its handles.
+  const linkMount = req.links?.mount ?? mount;
+  const catalog = await getShownCatalog(mount, locale, req.links);
   const original = await getCatalog(mount);
-  const catalog = localizeCatalog(original, locale);
 
   const segments = req.path.split("/").filter(Boolean);
   const page = Math.max(1, parseInt(req.query.page ?? "1", 10) || 1);
@@ -560,10 +594,12 @@ export async function renderStorefront(
     // ones belonging to this product.
     // Read by the original drop: an old row without a product_id is found by
     // its name, and that is the original name, not the translation.
-    const detail = await loadProductDetail(original.productByHandle.get(handle) ?? product);
+    // (A translated handle in the address: the drop's own handle is the original.)
+    const own = String(product.handle ?? handle);
+    const detail = await loadProductDetail(original.productByHandle.get(own) ?? product);
     // The stored translation for this language when there is one; the
     // variants' own description otherwise.
-    const description = localizedDescription(catalog, handle, locale, detail.description);
+    const description = localizedDescription(catalog, own, locale, detail.description);
     const images = detail.images.length ? detail.images : (product.images as unknown[]);
 
     // A variant owns its own pictures now, so the one the shopper picked
@@ -631,6 +667,11 @@ export async function renderStorefront(
     return { type: "404", path: req.path, query: req.query, page };
   };
 
+  // The store's policies in the shopper's language (Settings > Policies,
+  // translated in Translate & Adapt): the /policies/<handle> pages and the
+  // theme's shop.policies.
+  const policies = await localizedPolicies(req.language ?? locale, linkMount).catch(() => [] as PolicyDrop[]);
+
   if (req.customPage) {
     route = {
       type: "page",
@@ -669,11 +710,13 @@ export async function renderStorefront(
     };
   } else if (segments[0] === "cart") {
     route = { type: "cart", path: "/cart", query: req.query, page };
+  } else if (segments[0] === "policies" && segments.length === 2) {
+    route = policyRoute(policies, segments[1], req.query, page) ?? notFound();
   } else {
     route = notFound();
   }
 
-  route.cart = await buildPricedCart(req.cartLines, catalog, mount);
+  route.cart = await buildPricedCart(req.cartLines, catalog, linkMount);
 
   try {
     // Unsaved edits win over what is in storage, so the preview shows the
@@ -696,7 +739,7 @@ export async function renderStorefront(
     const swap = (v: unknown): string => {
       const s = String(v ?? "");
       const t = byHash(text.store, s);
-      if (t !== s) used.add(t);
+      if (t !== s || hasStored(text.store, s)) used.add(t);
       return t;
     };
     const swapItems = (items: MenuItemDef[]): MenuItemDef[] =>
@@ -713,7 +756,9 @@ export async function renderStorefront(
       files,
       assetBase: bundle.assetBase,
       assetVersion: bundle.version,
-      mount,
+      mount: linkMount,
+      baseMount: mount,
+      localizePath: req.links ? (p: string) => localizePath(p, req.links!.tables) : undefined,
       catalog: localCatalog,
       route,
       cssAssets: bundle.cssAssets,
@@ -728,6 +773,7 @@ export async function renderStorefront(
       settingText: text.settings,
       storeText: text.store,
       usedTranslations: used,
+      policies,
     });
     // A product page tells Meta which product was viewed, by SKU (the catalog's id).
     const viewed = pixel && route.type === "product" ? productViewEvent(route) : "";

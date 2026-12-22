@@ -468,10 +468,10 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
 
   const handler = fs.readFileSync(path.join(ROOT, "src/lib/storefront-handler.ts"), "utf8");
   const tr = handler.slice(handler.indexOf('if (path === "/translate")'), handler.indexOf('if (path === "/nudge/event")'));
-  ok("translate: the handler checks the origin, then the limit, before translating", tr.indexOf("fromOwnPage(") >= 0 && tr.indexOf("fromOwnPage(") < tr.indexOf("translateLimiter.take(") && tr.indexOf("translateLimiter.take(") < tr.indexOf("translateBatch("));
+  ok("translate: the handler checks the origin, then the limit, before translating", tr.indexOf("fromOwnPage(") >= 0 && tr.indexOf("fromOwnPage(") < tr.indexOf("translateLimiter.take(") && tr.indexOf("translateLimiter.take(") < tr.indexOf("translator.respond("));
   ok("translate: 403 and 429", /403\)/.test(tr) && /429\)/.test(tr) && /Retry-After/.test(tr));
-  ok("translate: only translatable strings are sent, the rest come back as they were", /q\.filter\(translatable\)/.test(tr) && /got\.get\(s\) \?\? s/.test(tr));
-  ok("translate: the script is injected per page with machineTranslationAllowed(path) (and Settings → Languages can switch it off)", /const machineOn = machineTranslationAllowed\(path\) && mode !== "off";/.test(handler) && /localizationScript\(mount, keepAsIs, machineOn, publishedLanguages\(languages\)\.map\(\(l\) => l\.code\), defaultLanguage\(languages\)\)/.test(handler));
+  ok("translate: only translatable strings are sent, the rest come back as they were", /q\.filter\(translatable\)/.test(fs.readFileSync(path.join(ROOT, "src/lib/storefront-translate.ts"), "utf8")) && /translator\.respond\(q, "ar", await machineMode\(\)\)/.test(tr));
+  ok("translate: the script is injected per page with machineTranslationAllowed(path) (and Settings → Languages can switch it off)", /const machineOn = machineTranslationAllowed\(path\) && mode !== "off";/.test(handler) && /localizationScript\(linkMount, keepAsIs, machineOn, publishedLanguages\(languages\)\.map\(\(l\) => l\.code\), defaultLanguage\(languages\), \{ language, alternates: alts, base: config\.mount \}\)/.test(handler));
   ok("translate: without translation the script keeps language, RTL and prices, and sends nothing", /var TR=\$\{translate \? "true" : "false"\}/.test(handler) && /function queue\(ts\)\{if\(!TR\|\|/.test(handler));
 
   // Behind Caddy -> Varnish -> web, and under the configured store address (fix/lang-switch).
@@ -492,10 +492,10 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   const handler = fs.readFileSync(path.join(ROOT, "src/lib/storefront-handler.ts"), "utf8");
   const lr = fs.readFileSync(path.join(ROOT, "src/lib/liquid-render.ts"), "utf8");
   ok("language: {% form 'localization' %} posts to /localization", /kind === "localization"\s*\? routes\.localization_url/.test(lr) && /localization_url: `\$\{mount\}\/localization`/.test(lr));
-  ok("language: available_languages lists the store's published languages", /available_languages: availableLanguages,/.test(lr) && /publishedLanguages\(storeLanguages\)\.map\(\(l\) => languageDrop\(l\.code, storeLanguages, language, mount\)\)/.test(lr));
+  ok("language: available_languages lists the store's published languages", /available_languages: availableLanguages,/.test(lr) && /publishedLanguages\(storeLanguages\)\.map\(\(l\) => languageDrop\(l\.code, storeLanguages, language, baseMount\)\)/.test(lr));
   // Each language's fields (iso_code, endonym_name, name, primary, root_url) are built and tested in theme-i18n (check:translate-adapt).
   ok("language: languages come from theme-i18n's languageDrop", /import \{[^}]*languageDrop[^}]*\} from "@\/lib\/theme-i18n"/.test(lr));
-  ok("language: localization.language is the shopper's language", /availableLanguages\.find\(\(l\) => l\.iso_code === language\) \?\? languageDrop\(language, storeLanguages, language, mount\)/.test(lr));
+  ok("language: localization.language is the shopper's language", /availableLanguages\.find\(\(l\) => l\.iso_code === language\) \?\? languageDrop\(language, storeLanguages, language, baseMount\)/.test(lr));
   ok("language: localization.language and request.locale are the shopper's", /language: currentLanguage,/.test(lr) && /locale: currentLanguage,/.test(lr));
   ok("language: theme JS posting to /localization reaches the shop", /policies\|apps\|recommendations\|localization\)/.test(lr) && /blogs\|policies\|localization\)\(\?:/.test(lr));
   const post = handler.slice(handler.indexOf("const localizationAtRoot"), handler.indexOf("const lines = readCart(req);", handler.indexOf("const localizationAtRoot")));
@@ -504,7 +504,7 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   ok("language: <mount>/<code> sets a published language and stays in the shop", /path\.match\(\/\^\\\/\(\[a-z\]\{2,3\}\(\?:-\[a-z0-9\]\{2,8\}\)\?\)\(\\\/\.\*\)\?\$\/i\)/.test(handler) && /publishedLanguages\(languages\)\.find\(\(l\) => l\.code === langPrefix\[1\]\.toLowerCase\(\)\)/.test(handler) && /replace\(\/\^\[\\\\\/\]\+\/, "\/"\)/.test(handler));
   ok("language: the switch response is never cached", /function localeRedirect[^]*?"Cache-Control": "no-store"/.test(handler));
   ok("language: a theme selector is recognised by the localization form, <localization-form> or locale_code", /THEME_LANGUAGE_SELECTOR =\s*'form\.shopify-form--localization,localization-form,\[name="locale_code"\]/.test(handler));
-  ok("language: no floating toggle when the theme has a selector", /function toggle\(\)\{var b=document\.getElementById\('sf-lang-toggle'\);if\(document\.querySelector\(SEL\)\)\{if\(b\)b\.remove\(\);return\}/.test(handler));
+  ok("language: no floating toggle when the theme has a selector that offers a language (an empty one keeps it)", /function toggle\(\)\{var b=document\.getElementById\('sf-lang-toggle'\);if\(USABLE\(document,SEL,OPTS\)\)\{if\(b\)b\.remove\(\);return\}/.test(handler));
   ok("language: the fallback toggle moves above fixed bars at the bottom", /function place\(b\)/.test(handler) && /position;if\(p==='fixed'\|\|p==='sticky'\)/.test(handler) && /place\(b\);window\.addEventListener\('resize'/.test(handler));
   ok("language: clicking ar/en in the theme's selector switches", /closest\('\[data-value\],\[data-locale\],\[data-language\],\[hreflang\]'\)/.test(handler) && /if\(v!==L\)setLoc\(v\)/.test(handler));
 }
@@ -639,7 +639,7 @@ ok("writes check the text is still what was read", /\.eq\("title", from\.title\)
   const route = fs.readFileSync(path.join(ROOT, "src/app/api/translations/dispatch/route.ts"), "utf8");
   ok("sweep: ticks every 5 minutes, with its own key", /every\("\/api\/translations\/dispatch", key, 90_000, 5 \* 60_000\)/.test(inst) && /TRANSLATE_DISPATCH_KEY = key/.test(inst));
   ok("sweep: the route answers 404 without the key", /timingSafeEqual/.test(route) && /status: 404/.test(route));
-  ok("sweep: settings are stored in store_settings rows of its own", S.CONFIG_ROW === "translation_sweep" && S.STATUS_ROW === "translation_sweep_status");
+  ok("sweep: settings are keys of the store_settings default row (single_row)", S.CONFIG_ROW === "translation_sweep" && S.STATUS_ROW === "translation_sweep_status");
 }
 
 // ---- 14. money in the Liquid storefront (src/lib/money-format.ts) -------------------------

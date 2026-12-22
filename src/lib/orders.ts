@@ -1,5 +1,7 @@
 import { metaContentId } from "@/lib/meta-ids";
 import "server-only";
+import { orderLanguage, stampOrderLanguage } from "@/lib/order-language";
+import { notifyOrderLater } from "@/lib/order-notifications-server";
 import { cookies } from "next/headers";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { slotLabel, isBirthday } from "@/lib/offers";
@@ -70,6 +72,12 @@ export type OrderPayload = {
   giftMessage?: string | null;
   /** The id of the method the shopper picked, from the Payments settings. */
   paymentMethod?: string | null;
+  /**
+   * The storefront language the order is placed in (a store_locales code).
+   * Set by the server (the checkout's cookie, the app's ?lang), never trusted
+   * as given: orderLanguage() keeps it to a published language.
+   */
+  language?: string | null;
   items: CartLine[];
 };
 
@@ -551,6 +559,10 @@ export async function placeOrderCore(
       { onConflict: "phone" },
     );
 
+    // The shopper's language, on the order and as the customer's preferred one
+    // (0101): every message about this order goes out in it.
+    await stampOrderLanguage(supabase, orderNumber, ph, await orderLanguage(payload.language)).catch(() => {});
+
     let relayEmail = emailIn;
     if (!relayEmail) {
       const { data: prof } = await supabase
@@ -639,6 +651,10 @@ export async function placeOrderCore(
     // number), advance the vault and count the streak month. Never fails a
     // placed order — awardOrderSignatures catches its own errors.
     await awardOrderSignatures(ph, { orderNumber, total }).catch(() => {});
+
+    // The order confirmation, in the order's language (only when Settings →
+    // Notifications sends it automatically). Never waits on the mailbox.
+    notifyOrderLater("order_confirmation", orderNumber);
 
     return { ok: true, data: { orderNumber } };
   } catch (e) {

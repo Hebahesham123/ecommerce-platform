@@ -4,11 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { EditableType } from "@/lib/theme-schema";
 import { IcChevron, IcEdit } from "@/components/icons";
+import { decodeLinkValue as decode, encodeLinkValue as encode, type LinkKind as Kind } from "@/lib/link-value";
 
 /** Everything a link can point at, read from the live catalog. */
 export type LinkTargets = {
   collections: { handle: string; title: string; count: number }[];
   products: { handle: string; title: string }[];
+  /** The store's policies that have text (Settings → Policies). Absent = none offered. */
+  policies?: { handle: string; title: string; titleAr: string }[];
 };
 
 /**
@@ -19,7 +22,6 @@ export type LinkTargets = {
  * hides that and always shows the same destination list.
  */
 
-type Kind = "none" | "home" | "all" | "collection" | "product" | "cart" | "search" | "custom";
 
 const KINDS: { kind: Kind; ar: string; en: string }[] = [
   { kind: "none", ar: "— بدون —", en: "— None —" },
@@ -27,50 +29,11 @@ const KINDS: { kind: Kind; ar: string; en: string }[] = [
   { kind: "all", ar: "كل المنتجات", en: "All products" },
   { kind: "collection", ar: "تصنيف", en: "Collection" },
   { kind: "product", ar: "منتج", en: "Product" },
+  { kind: "policy", ar: "سياسة", en: "Policy" },
   { kind: "cart", ar: "السلة", en: "Cart" },
   { kind: "search", ar: "البحث", en: "Search" },
   { kind: "custom", ar: "رابط مخصص", en: "Custom URL" },
 ];
-
-/** Decode a stored value back into (kind, handle/custom text). */
-function decode(type: EditableType, value: unknown): { kind: Kind; target: string } {
-  const v = String(value ?? "").trim();
-  if (!v) return { kind: "none", target: "" };
-  if (type === "collection") return { kind: "collection", target: v };
-  if (type === "product") return { kind: "product", target: v };
-  if (v === "/" ) return { kind: "home", target: "" };
-  if (v === "/collections/all") return { kind: "all", target: "" };
-  if (v === "/cart") return { kind: "cart", target: "" };
-  if (v === "/search") return { kind: "search", target: "" };
-  const col = v.match(/^\/collections\/([^/?#]+)$/);
-  if (col) return { kind: "collection", target: decodeURIComponent(col[1]) };
-  const prod = v.match(/^\/products\/([^/?#]+)$/);
-  if (prod) return { kind: "product", target: decodeURIComponent(prod[1]) };
-  return { kind: "custom", target: v };
-}
-
-/** Encode (kind, handle) into what this setting type expects. */
-function encode(type: EditableType, kind: Kind, target: string): string {
-  const handleOnly = type === "collection" || type === "product";
-  switch (kind) {
-    case "none":
-      return "";
-    case "home":
-      return handleOnly ? "" : "/";
-    case "all":
-      return handleOnly ? "all" : "/collections/all";
-    case "cart":
-      return handleOnly ? "" : "/cart";
-    case "search":
-      return handleOnly ? "" : "/search";
-    case "collection":
-      return handleOnly ? target : target ? `/collections/${target}` : "";
-    case "product":
-      return handleOnly ? target : target ? `/products/${target}` : "";
-    case "custom":
-      return target;
-  }
-}
 
 const selectCls =
   "h-9 rounded-xl border border-line bg-surface-page px-2.5 text-sm text-ink outline-none focus:border-brand-600 focus:bg-surface";
@@ -325,6 +288,23 @@ export function LinkPicker({
             ar={ar}
             options={targets.products.map((p) => ({ value: p.handle, label: p.title }))}
             onChange={(v) => onChange(encode(type, "product", v))}
+          />
+        ))}
+
+      {kind === "policy" &&
+        (!targets.policies?.length ? (
+          <EmptyHint
+            text={ar ? "لا توجد سياسات مكتوبة بعد" : "No policies written yet"}
+            href="/settings/policies"
+            cta={ar ? "كتابة السياسات" : "Write policies"}
+          />
+        ) : (
+          <SearchableSelect
+            value={target}
+            placeholder={ar ? "اختيار سياسة…" : "Choose a policy…"}
+            ar={ar}
+            options={targets.policies.map((p) => ({ value: p.handle, label: ar ? p.titleAr : p.title }))}
+            onChange={(v) => onChange(encode(type, "policy", v))}
           />
         ))}
 

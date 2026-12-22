@@ -1,7 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { FALLBACK_LANGUAGES, byHash, isRtl, languageDrop, localeFileFor, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
+import { FALLBACK_LANGUAGES, byHash, hasStored, isRtl, languageDrop, localeFileFor, publishedLanguages, type LanguageRow } from "@/lib/theme-i18n";
 import { swapTextSettings } from "@/lib/theme-settings-text";
+import { liquidShopPolicies, type PolicyDrop } from "@/lib/shop-policies";
 import { formatAmount, formatMoney, moneyFormatString } from "@/lib/money-format";
+import { pickPlural, pluralCandidates, storefrontText } from "@/lib/storefront-text";
+import { withBlankComments } from "@/lib/liquid-comments";
 import "server-only";
 import { Liquid } from "liquidjs";
 import {
@@ -37,6 +40,7 @@ export type RouteType =
   | "search"
   | "cart"
   | "page"
+  | "policy"
   | "404";
 
 export type RenderRoute = {
@@ -51,8 +55,9 @@ export type RenderRoute = {
   searchTerms?: string;
   searchResults?: ProductDrop[];
   cart?: Record<string, unknown>;
-  /** For a custom "page" route: the <title> and the ready-made body HTML that
-   *  drops straight into the theme layout (header/footer come from the theme). */
+  /** For a custom "page" route (and a "policy" one): the <title> and the
+   *  ready-made body HTML that drops straight into the theme layout
+   *  (header/footer come from the theme). */
   pageTitle?: string;
   pageBody?: string;
 };
@@ -65,8 +70,13 @@ export type RenderInput = {
   /** Cache-busting token appended to theme-asset URLs (e.g. "?v=<token>"), so
    *  those URLs can be cached immutably for a year yet bust on any edit. */
   assetVersion?: string;
-  /** URL prefix the storefront is mounted at, e.g. "/shop" (no trailing slash). */
+  /** URL prefix every link is built under, e.g. "/shop", or "/shop/ar" for a
+   *  language with its own subfolder (localized URLs). No trailing slash. */
   mount: string;
+  /** The storefront's own mount when `mount` is a language subfolder ("/shop"). Default: `mount`. */
+  baseMount?: string;
+  /** A storefront path ("/products/x") with its handles in the page's language. */
+  localizePath?: (path: string) => string;
   catalog: Catalog;
   route: RenderRoute;
   /** CSS files force-linked into <head> — many themes load CSS ways we can't emit. */
@@ -106,6 +116,9 @@ export type RenderInput = {
   /** Phase 2: menus and shop text by hash, for what the renderer builds
    *  itself (the fallback menu's "Home" / "Shop all"). */
   storeText?: Record<string, string>;
+  /** The store's filled policies in this language (shop-policies): shop.policies,
+   *  shop.refund_policy, shop.shipping_policy, shop.privacy_policy, shop.terms_of_service. */
+  policies?: PolicyDrop[];
   /** Filled with every stored translation the page shows, so the in-browser
    *  machine translator can leave them alone (machine_translation: fallback). */
   usedTranslations?: Set<string>;
@@ -160,7 +173,7 @@ function withVersion(url: string, version: string): string {
   return url + (url.includes("?") ? "&" : "?") + "v=" + version;
 }
 
-function makeUrlResolver(assetBase: string, mount: string, version = "") {
+function makeUrlResolver(assetBase: string, mount: string, version = "", base = mount, localize: (p: string) => string = (p) => p) {
   return (raw: string): string => {
     let u = raw.trim();
     const shopImg = shopImageUrl(u);
@@ -173,7 +186,15 @@ function makeUrlResolver(assetBase: string, mount: string, version = "") {
       if (THEME_ASSET_RE.test(u)) return withVersion(assetBase + u.slice(1), version);
       if (mount && u.startsWith(`${mount}/`)) return u;
       if (u === "/") return mount ? `${mount}/` : u;
-      if (mount && STOREFRONT_RE.test(u)) return mount + u;
+      // The storefront's own mount written out ("/shop/products/x") on a
+      // language subfolder's page: the same page in this language.
+      if (base !== mount && base && (u === base || u.startsWith(`${base}/`))) {
+        const rest = u.slice(base.length) || "/";
+        if (rest === "/") return `${mount}/`;
+        if (STOREFRONT_RE.test(rest) || isBuiltinPagePath(rest)) return mount + localize(rest);
+        return u;
+      }
+      if (mount && STOREFRONT_RE.test(u)) return mount + localize(u);
       // The platform's own pages, which a collection link already got right.
       if (mount && isBuiltinPagePath(u)) return mount + u;
       return fromUri ?? raw;
@@ -188,8 +209,8 @@ const SRCSET_ATTR_RE =
   /\b(srcset|data-srcset|imagesrcset)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
 const CSS_URL_RE = /url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi;
 
-function rewriteUrls(html: string, assetBase: string, mount: string, version = ""): string {
-  const fix = makeUrlResolver(assetBase, mount, version);
+function rewriteUrls(html: string, assetBase: string, mount: string, version = "", base = mount, localize?: (p: string) => string): string {
+  const fix = makeUrlResolver(assetBase, mount, version, base, localize);
   // Protect <script> blocks: theme JS often builds markup like
   // `'<img src="' + img + '"'`, and rewriting that fragment as a real `src`
   // attribute injects the asset base into the JS string and breaks it.
@@ -496,6 +517,9 @@ const FALLBACK_CSS = `<style>
 table.sf-tb{width:100%;border-collapse:collapse}table.sf-tb td,table.sf-tb th{border-bottom:1px solid #e2e8f0;padding:10px;text-align:start}
 </style>`;
 
+/** The renderer's `t`: a key (and named values such as count) to text in the shopper's language. */
+type Translate = (key: string, named?: Record<string, unknown>) => string;
+
 function fbCard(p: ProductDrop, money: (v: unknown) => string): string {
   const img = p.featured_image ? String(p.featured_image) : "";
   return `<a class="sf-card" href="${escapeHtml(p.url)}">
@@ -510,8 +534,12 @@ function fallbackTemplate(
   catalog: Catalog,
   mount: string,
   money: (v: unknown) => string,
+  t: Translate,
 ): string {
   const wrap = (inner: string) => `${FALLBACK_CSS}<div class="sf-fb">${inner}</div>`;
+  // Every word here goes through `t` (theme locale / Translate & Adapt first,
+  // then the platform's own en/ar text): never English on an Arabic page.
+  const tx = (key: string, named?: Record<string, unknown>) => escapeHtml(t(key, named));
 
   if (route.type === "product" && route.product) {
     const p = route.product;
@@ -519,7 +547,7 @@ function fallbackTemplate(
     const opts = p.variants
       .map(
         (v) =>
-          `<option value="${escapeHtml(v.id)}"${v.available ? "" : " disabled"}>${escapeHtml(v.title)} — ${escapeHtml(money(v.price))}${v.available ? "" : " (sold out)"}</option>`,
+          `<option value="${escapeHtml(v.id)}"${v.available ? "" : " disabled"}>${escapeHtml(v.title)} — ${escapeHtml(money(v.price))}${v.available ? "" : ` (${tx("products.product.sold_out")})`}</option>`,
       )
       .join("");
     return wrap(`<div class="sf-row">
@@ -530,31 +558,31 @@ function fallbackTemplate(
       <form method="post" action="${mount}/cart/add" style="margin-top:16px">
         <select name="id" style="padding:10px;border-radius:10px;border:1px solid #cbd5e1">${opts}</select>
         <input type="hidden" name="quantity" value="1">
-        <button class="sf-btn sf-btn--alt" type="submit" name="add" value="1"${p.available ? "" : " disabled"}>${p.available ? "Add to cart" : "Sold out"}</button>
-        ${p.available ? `<button class="sf-btn" type="submit" name="checkout" value="1">Buy it now</button>` : ""}
+        <button class="sf-btn sf-btn--alt" type="submit" name="add" value="1"${p.available ? "" : " disabled"}>${p.available ? tx("products.product.add_to_cart") : tx("products.product.sold_out")}</button>
+        ${p.available ? `<button class="sf-btn" type="submit" name="checkout" value="1">${tx("products.product.buy_it_now")}</button>` : ""}
       </form></div></div>`);
   }
 
   if (route.type === "collection" && route.collection) {
     const c = route.collection;
-    return wrap(`<h1>${escapeHtml(c.title)}</h1><p class="sf-mut">${c.products_count} products</p>
+    return wrap(`<h1>${escapeHtml(c.title)}</h1><p class="sf-mut">${tx("templates.collection.products_count", { count: c.products_count })}</p>
       <div class="sf-grid">${c.products.map((p) => fbCard(p, money)).join("")}</div>`);
   }
 
   if (route.type === "list-collections") {
-    return wrap(`<h1>Collections</h1><div class="sf-grid">${catalog.collections
+    return wrap(`<h1>${tx("templates.list_collections.title")}</h1><div class="sf-grid">${catalog.collections
       .map(
         (c) =>
-          `<a class="sf-card" href="${escapeHtml(c.url)}"><div class="b"><h3 class="sf-t">${escapeHtml(c.title)}</h3><div class="sf-mut">${c.products_count} products</div></div></a>`,
+          `<a class="sf-card" href="${escapeHtml(c.url)}"><div class="b"><h3 class="sf-t">${escapeHtml(c.title)}</h3><div class="sf-mut">${tx("templates.collection.products_count", { count: c.products_count })}</div></div></a>`,
       )
       .join("")}</div>`);
   }
 
   if (route.type === "search") {
     const res = route.searchResults ?? [];
-    return wrap(`<h1>Search</h1>
-      <form action="${mount}/search" method="get"><input name="q" value="${escapeHtml(route.searchTerms ?? "")}" style="padding:10px;border-radius:10px;border:1px solid #cbd5e1"><button class="sf-btn">Search</button></form>
-      <p class="sf-mut">${res.length} results</p>
+    return wrap(`<h1>${tx("templates.search.title")}</h1>
+      <form action="${mount}/search" method="get"><input name="q" value="${escapeHtml(route.searchTerms ?? "")}" aria-label="${tx("general.search.search")}" style="padding:10px;border-radius:10px;border:1px solid #cbd5e1"><button class="sf-btn">${tx("general.search.search")}</button></form>
+      <p class="sf-mut">${tx("templates.search.results_with_count", { count: res.length })}</p>
       <div class="sf-grid">${res.map((p) => fbCard(p, money)).join("")}</div>`);
   }
 
@@ -562,8 +590,8 @@ function fallbackTemplate(
     const cart = (route.cart ?? {}) as any;
     const items = (cart.items ?? []) as any[];
     if (!items.length)
-      return wrap(`<h1>Your cart</h1><p class="sf-mut">Your cart is empty.</p><a class="sf-btn" href="${mount}/collections/all">Continue shopping</a>`);
-    return wrap(`<h1>Your cart</h1>
+      return wrap(`<h1>${tx("sections.cart.title")}</h1><p class="sf-mut">${tx("sections.cart.empty")}</p><a class="sf-btn" href="${mount}/collections/all">${tx("general.continue_shopping")}</a>`);
+    return wrap(`<h1>${tx("sections.cart.title")}</h1>
       <form method="post" action="${mount}/cart"><table class="sf-tb"><tbody>
       ${items
         .map(
@@ -574,29 +602,36 @@ function fallbackTemplate(
         )
         .join("")}
       </tbody></table>
-      <p class="sf-p">Subtotal: ${escapeHtml(money(cart.total_price))}</p>
-      <button class="sf-btn" name="update" value="1" type="submit">Update</button>
-      <button class="sf-btn" name="checkout" value="1" type="submit">Checkout</button>
+      <p class="sf-p">${tx("sections.cart.subtotal")}: ${escapeHtml(money(cart.total_price))}</p>
+      <button class="sf-btn" name="update" value="1" type="submit">${tx("sections.cart.update")}</button>
+      <button class="sf-btn" name="checkout" value="1" type="submit">${tx("sections.cart.checkout")}</button>
       </form>`);
   }
 
   if (route.type === "404") {
-    return wrap(`<h1>Page not found</h1><p class="sf-mut">The page <code>${escapeHtml(route.path)}</code> does not exist in this theme.</p>
-      <a class="sf-btn" href="${mount}/collections/all">Shop all products</a>`);
+    // No path, no "theme": one language, words a shopper understands.
+    return wrap(`<h1>${tx("templates.404.title")}</h1><p class="sf-mut">${tx("templates.404.not_found_text")}</p>
+      <a class="sf-btn" href="${mount}/collections/all">${tx("templates.404.all_products")}</a>`);
   }
 
   // index
   const featured = catalog.products.slice(0, 12);
   return wrap(`<h1>${escapeHtml(catalog.shop.name)}</h1>
-    <p class="sf-mut">${catalog.products.length} products · ${catalog.collections.length} collections</p>
+    <p class="sf-mut">${tx("templates.collection.products_count", { count: catalog.products.length })}</p>
     <div class="sf-grid">${featured.map((p) => fbCard(p, money)).join("")}</div>`);
 }
 
 // ---- Main renderer ----------------------------------------------------------
 export async function renderThemePage(input: RenderInput): Promise<string> {
-  const { files, catalog, route, cssAssets = [] } = input;
+  const { catalog, route, cssAssets = [] } = input;
+  // Comment bodies emptied first, as Shopify never parses them: nested
+  // comments and stray Liquid inside a comment would fail liquidjs
+  // (`tag "endcomment" not found`). Line numbers are kept.
+  const files = withBlankComments(input.files);
   const customization = input.customization ?? EMPTY_CUSTOMIZATION;
   const mount = input.mount.replace(/\/$/, "");
+  const baseMount = (input.baseMount ?? input.mount).replace(/\/$/, "");
+  const localizeLink = input.localizePath ?? ((p: string) => p);
   const assetBase = input.assetBase.endsWith("/") ? input.assetBase : `${input.assetBase}/`;
   const assetVersion = input.assetVersion ?? "";
   const currency = catalog.shop.currency || "EGP";
@@ -617,7 +652,10 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   const used = input.usedTranslations;
   const swapSetting = (text: string): string => {
     const t = byHash(input.settingText, text);
-    if (t !== text) used?.add(t);
+    // A translation kept exactly as the source ("Beauty", a brand name) is
+    // still a stored one: named, so the browser translator leaves it alone
+    // instead of turning the logo into «جمال حاجز».
+    if (t !== text || hasStored(input.settingText, text)) used?.add(t);
     return t;
   };
   const settings = swapTextSettings(
@@ -667,27 +705,35 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       if (Array.isArray(a) && a.length === 2 && typeof a[0] === "string") named[a[0]] = a[1];
       else if (a && typeof a === "object" && !Array.isArray(a)) Object.assign(named, a);
     }
-    // Shopify pluralises with a `count` argument (key.one / key.other).
+    // Shopify pluralises with a `count` argument: key.zero for 0 when there is
+    // one, then the language's own CLDR form (Arabic has zero/one/two/few/
+    // many/other), then key.other.
+    const hasCount = "count" in named;
     const n = Number(named.count);
-    const form = "count" in named ? (n === 0 ? "zero" : n === 1 ? "one" : "other") : "";
+    const textOf = (v: unknown): string | undefined =>
+      typeof v === "string" ? v : v && typeof v === "object" && hasCount ? pickPlural(v as Record<string, unknown>, language, n) : undefined;
     // 1. stored from the dashboard (flat keys; plural forms as "key.one").
-    let cur: any =
+    let out: string | undefined =
       typeof stored[k] === "string"
         ? stored[k]
-        : form
-          ? (stored[`${k}.${form}`] ?? (form === "zero" ? undefined : stored[`${k}.other`]))
+        : hasCount
+          ? pluralCandidates(language, n).map((f) => stored[`${k}.${f}`]).find((v) => typeof v === "string")
           : undefined;
-    // 2. the theme's own file for this language, 3. its default file.
-    if (typeof cur === "string") used?.add(cur);
-    if (cur === undefined) {
-      const fromOwn = localeOwn ? lookup(localeOwn, parts) : undefined;
-      cur = fromOwn !== undefined ? fromOwn : lookup(locale, parts);
+    if (out !== undefined) used?.add(out);
+    // 2. the theme's own file for this language, 3. the platform's own words
+    // in this language (storefront-text), 4. the theme's default file,
+    // 5. the platform's English, 6. the key itself.
+    const later: (() => unknown)[] = [
+      () => (localeOwn ? lookup(localeOwn, parts) : language === sourceLanguage ? lookup(locale, parts) : undefined),
+      () => storefrontText(language, k),
+      () => lookup(locale, parts),
+      () => storefrontText("en", k),
+    ];
+    for (const next of later) {
+      if (out !== undefined) break;
+      out = textOf(next());
     }
-    if (cur === undefined) return k;
-    let out = typeof cur === "string" ? cur : k;
-    if (form && cur && typeof cur === "object") {
-      out = String((cur as any)[form] ?? (cur as any).other ?? k);
-    }
+    if (out === undefined) return k;
     return out.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) =>
       // nil prints nothing, as {{ x }} does in Liquid.
       k in named ? String(named[k] ?? "") : m,
@@ -736,11 +782,10 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   /** A merchant menu item → Shopify's `link` drop, nested to any depth. */
   function toLink(item: { title: string; url: string; children: any[] }): any {
     const raw = String(item.url ?? "").trim() || "/";
-    const url = /^(https?:)?\/\//i.test(raw)
-      ? raw
-      : `${mount}${raw.startsWith("/") ? raw : `/${raw}`}`;
+    const local = localizeLink(raw.startsWith("/") ? raw : `/${raw}`);
+    const url = /^(https?:)?\/\//i.test(raw) ? raw : `${mount}${local}`;
     const links = (item.children ?? []).map(toLink);
-    const active = raw === currentPath;
+    const active = raw === currentPath || local === currentPath;
     const childActive = links.some((l: any) => l.active || l.child_active);
     const handle = raw.match(/^\/collections\/([^/?#]+)$/)?.[1];
     return {
@@ -902,10 +947,11 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       return seo || `${route.product.title} — ${shopName}`;
     }
     if (route.type === "collection" && route.collection) return `${route.collection.title} — ${shopName}`;
-    if (route.type === "search") return `Search — ${shopName}`;
-    if (route.type === "cart") return `Cart — ${shopName}`;
-    if (route.type === "404") return `Page not found — ${shopName}`;
-    if (route.type === "page" && route.pageTitle) return `${route.pageTitle} — ${shopName}`;
+    // In the shopper's language, through `t` like the theme's own text.
+    if (route.type === "search") return `${translate("templates.search.title")} — ${shopName}`;
+    if (route.type === "cart") return `${translate("templates.cart.cart")} — ${shopName}`;
+    if (route.type === "404") return `${translate("templates.404.title")} — ${shopName}`;
+    if ((route.type === "page" || route.type === "policy") && route.pageTitle) return `${route.pageTitle} — ${shopName}`;
     return shopName;
   };
 
@@ -943,9 +989,9 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   // The store's published languages (store_locales, 0095; English + Arabic
   // without it), as theme-i18n's languageDrop builds them.
   const storeLanguages = input.languages?.length ? input.languages : FALLBACK_LANGUAGES.map((l) => ({ ...l }));
-  const availableLanguages = publishedLanguages(storeLanguages).map((l) => languageDrop(l.code, storeLanguages, language, mount));
+  const availableLanguages = publishedLanguages(storeLanguages).map((l) => languageDrop(l.code, storeLanguages, language, baseMount));
   const currentLanguage =
-    availableLanguages.find((l) => l.iso_code === language) ?? languageDrop(language, storeLanguages, language, mount);
+    availableLanguages.find((l) => l.iso_code === language) ?? languageDrop(language, storeLanguages, language, baseMount);
 
   const globals: Record<string, unknown> = {
     // A global `link_list` / `collection` setting must reach the theme as the
@@ -972,8 +1018,13 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       collections_count: catalog.collections.length,
       customer_accounts_enabled: false,
       customer_accounts_optional: true,
-      policies: [],
+      ...liquidShopPolicies(input.policies ?? []),
       metafields: {},
+      // Shopify's shop.published_locales: one shop_locale per published store
+      // language (iso_code, name, endonym_name, primary, root_url), the same
+      // objects as localization.available_languages. Theme language menus
+      // loop over either.
+      published_locales: availableLanguages,
     },
     request: {
       design_mode: false,
@@ -1581,7 +1632,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       try {
         return await engine.parseAndRender(liquid, globals, { globals });
       } catch (e) {
-        return `<!-- template "${name}" failed: ${escapeHtml((e as Error).message)} -->${fallbackTemplate(route, catalog, mount, money)}`;
+        return `<!-- template "${name}" failed: ${escapeHtml((e as Error).message)} -->${fallbackTemplate(route, catalog, mount, money, translate)}`;
       }
     }
     return null;
@@ -1597,7 +1648,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   let content: string | null = null;
   // A custom page (e.g. Reviews / Requests) supplies its own body HTML, which we
   // drop straight into the theme layout so it inherits the store header & footer.
-  if (route.type === "page" && route.pageBody != null) {
+  if ((route.type === "page" || route.type === "policy") && route.pageBody != null) {
     content = route.pageBody;
   } else {
     for (const name of candidates) {
@@ -1605,7 +1656,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
       if (content != null) break;
     }
   }
-  if (content == null) content = fallbackTemplate(route, catalog, mount, money);
+  if (content == null) content = fallbackTemplate(route, catalog, mount, money, translate);
 
   // ---- Layout ---------------------------------------------------------------
   const layoutSrc = files["layout/theme.liquid"];
@@ -1629,7 +1680,7 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
   // values, so overrides stay valid whichever prefix the storefront is on.
   if (input.collectLinks) input.collectLinks(scanLinks(html));
   html = applyLinkOverrides(html, customization.links);
-  html = rewriteUrls(html, assetBase, mount, assetVersion);
+  html = rewriteUrls(html, assetBase, mount, assetVersion, baseMount, input.localizePath);
 
   const cssLinks = cssAssets
     .map((href) => `<link rel="stylesheet" href="${withVersion(href, assetVersion)}" media="all">`)
@@ -1643,9 +1694,47 @@ export async function renderThemePage(input: RenderInput): Promise<string> {
 
   // An Arabic page is right-to-left from its first byte, not after the
   // injected script flips it once the page has already been drawn.
-  if (isRtl(language)) html = rtlHtmlTag(html, language);
+  if (isRtl(language)) html = withRtlTypeShim(rtlHtmlTag(html, language));
 
   return html;
+}
+
+/**
+ * Right-to-left type fixes, for every theme, on RTL pages only (an English
+ * page does not get a byte of it).
+ *
+ * Themes write a heading as a word and an accent <em> with nothing between
+ * them, either on purpose or because {%- -%} ate the space:
+ *   {{ heading }}{%- if heading_italic != blank -%} <em>{{ heading_italic }}</em>
+ * renders "Shop<em>By Category</em>" (Dawn-style headers do the same with the
+ * logo, "Beauty<em>Bar</em>"). In Latin type the italic is what separates the
+ * two; in Arabic there is no italic, so the words simply run together
+ * ("التسوقحسب الفئة").
+ *
+ *  1. The accent inside a heading or a text logo is upright: Arabic has no
+ *     italic, and the slant browsers fake for it looks broken. Colour and
+ *     weight stay the theme's (the !important beats the theme's own
+ *     `#section .x-em { font-style: italic }`, nothing else is touched).
+ *  2. A space before the accent. Generated as ::before content, so it is a
+ *     real collapsible space: where the theme already has one the two collapse
+ *     into one, and at the start of a line (an accent on a line of its own)
+ *     it disappears. Nothing is added where a space is already shown.
+ *  3. A text logo takes its direction from its own letters (plaintext): a
+ *     Latin name stays left-to-right, its order and spacing untouched by the
+ *     page's direction; an Arabic name stays right-to-left. Kept on one
+ *     line: the space from (2) must not let a header wrap "BEAUTY / BAR".
+ */
+export const RTL_TYPE_SHIM_CSS = [
+  'html[dir="rtl"] :is(h1,h2,h3,h4,h5,h6,[class$="__logo"],[class*="__logo "],[class~="logo"]) :is(em,i){font-style:normal!important}',
+  'html[dir="rtl"] :is(h1,h2,h3,h4,h5,h6,[class$="__logo"],[class*="__logo "],[class~="logo"]) em::before{content:" "}',
+  'html[dir="rtl"] :is([class$="__logo"],[class*="__logo "],[class~="logo"]):not(:has(img,svg,picture)){unicode-bidi:plaintext;white-space:nowrap}',
+].join("");
+
+/** The shim as the last thing in <head>, so it comes after the theme's own CSS. */
+export function withRtlTypeShim(html: string): string {
+  const tag = `<style id="rtl-type-shim">${RTL_TYPE_SHIM_CSS}</style>`;
+  if (html.includes('id="rtl-type-shim"')) return html;
+  return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${tag}</head>`) : tag + html;
 }
 
 /** <html ...> with lang="<code>" dir="rtl", whatever the theme wrote there. */

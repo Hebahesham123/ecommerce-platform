@@ -17,7 +17,7 @@ import { StatusPill, type PillTone } from "@/components/dashboard-ui";
 import { Modal, Field, fieldClass } from "@/components/modal";
 import { IcCash, IcCourier, IcEdit, IcChevron } from "@/components/icons";
 import { collectPayment, refundPayment, fulfillOrder, updateOrderEvent, type TimelineEntry } from "./actions";
-import { isEditableEntry, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
+import { isEditableEntry, isEditableType, TIMELINE_EDITING_ENABLED } from "@/lib/order-timeline";
 
 export type StatusMeta = { tone: PillTone; hollow: boolean; ar: string; en: string };
 
@@ -82,7 +82,7 @@ export function orderErrorText(code: string, ar: boolean): string {
     replacement_out_of_stock: { ar: "البديل غير متوفر بالمخزون.", en: "That replacement is out of stock." },
     paymob_not_configured: { ar: "أضيفي مفاتيح باي موب في «تكامل الدفع» أولاً.", en: "Set up Paymob keys in Payment integration first." },
     paymob_no_client_secret: { ar: "لم يرد باي موب برمز الدفع. راجعي المفاتيح.", en: "Paymob didn't return a checkout secret — check the keys." },
-    smtp_not_configured: { ar: "أضيفي بيانات البريد (Outlook) أولاً.", en: "Set up the email (Outlook) mailbox first." },
+    smtp_not_configured: { ar: "يلزم إعداد بريد الإرسال أولاً من «التسويق ← البريد ← المُرسِل».", en: "Set up the sending mailbox first, in Marketing → Email → Sender." },
     no_customer_email: { ar: "لا يوجد بريد لهذا العميل لإرسال الفاتورة.", en: "This customer has no email to send the invoice to." },
     send_failed: { ar: "تعذّر إرسال البريد.", en: "Couldn't send the email." },
     comment_locked: {
@@ -141,7 +141,11 @@ export function TimelineRow({ orderNumber, ar, entry, onChanged, fmtTime }: {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const editable = isEditableEntry(entry.id);
+  // Both: a row of its own to edit, and a line somebody actually wrote. The
+  // id test alone would offer a pencil on rows nobody typed — "Cancelled", the
+  // exchange line, a courier's report — which carry ordinary uuids.
+  // updateOrderEvent refuses either way; this is the signpost, not the rule.
+  const editable = isEditableEntry(entry.id) && isEditableType(entry.type);
   // A note change carries its wording and an order edit carries its changes;
   // everything else is just the one line.
   const note = entry.note;

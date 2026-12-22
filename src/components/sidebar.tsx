@@ -76,7 +76,7 @@ const groups: Group[] = [
       { href: "/products/bundles", key: "nav_bundles", icon: IcProducts },
       { href: "/inventory", key: "nav_inventory", icon: IcInventory },
       { href: "/inventory/locations", key: "nav_locations", icon: IcLocation },
-      { href: "/products/translations", key: "nav_translations", icon: IcGlobe },
+      { href: "/online-store/translate?type=products", key: "nav_translations", icon: IcGlobe },
       { href: "/gift-cards", key: "nav_gift_cards", icon: IcGift },
     ],
   },
@@ -128,6 +128,7 @@ const groups: Group[] = [
     items: [
       { href: "/online-store/themes", key: "nav_themes", icon: IcTheme },
       { href: "/online-store/translate", key: "nav_translate_adapt", icon: IcGlobe },
+      { href: "/online-store/pages", key: "nav_store_pages", icon: IcFile },
       { href: "/pages", key: "nav_pages", icon: IcEye },
       { href: "/blog", key: "nav_blog", icon: IcContent },
       { href: "/navigation", key: "nav_navigation", icon: IcMenu },

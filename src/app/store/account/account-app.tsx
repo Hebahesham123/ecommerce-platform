@@ -192,10 +192,21 @@ export default function AccountApp({
   /** The merchant's wording for this page, from the Pages screen. */
   copy?: Copy;
 }) {
-  const { lang } = useI18n();
+  const { lang, setLang } = useI18n();
   const ar = lang === "ar";
   const router = useRouter();
   const money = (n: number) => storeEgp(n, lang);
+
+  // No language chosen in this browser (no sf_locale): the account opens in
+  // the language of the customer's latest order (0101 preferred_language).
+  useEffect(() => {
+    const pref = String(account.preferredLanguage ?? "").toLowerCase().split("-")[0];
+    if ((pref !== "ar" && pref !== "en") || pref === lang) return;
+    if (/(?:^|;\s*)sf_locale=/.test(document.cookie)) return;
+    setLang(pref);
+    // Once, on arrival: a switch made on the page afterwards wins.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account.preferredLanguage]);
 
   const [loyalty, setLoyalty] = useState<LoyaltySummary | null>(initialLoyalty);
   const [avatar, setAvatar] = useState<string | null>(account.avatarUrl);
@@ -1229,8 +1240,12 @@ function Field({ k, v }: { k: string; v: string }) {
 
 // ---- Order detail -----------------------------------------------------------
 const LIFECYCLE_ORDER = ["placed", "confirmed", "packed", "shipped", "completed"];
-function OrderDetail({ orderNumber, ar, money, onBack }: { orderNumber: string; ar: boolean; money: (n: number) => string; onBack: () => void }) {
+function OrderDetail({ orderNumber, ar: viewerAr, money: viewerMoney, onBack }: { orderNumber: string; ar: boolean; money: (n: number) => string; onBack: () => void }) {
   const [o, setO] = useState<MyOrder | null>(null);
+  // An order is shown in the language it was placed in (0101); an older order, in the page's.
+  const own = String(o?.language ?? "").toLowerCase().split("-")[0];
+  const ar = own === "ar" ? true : own === "en" ? false : viewerAr;
+  const money = own === "ar" || own === "en" ? (n: number) => storeEgp(n, own as "ar" | "en") : viewerMoney;
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -1251,7 +1266,7 @@ function OrderDetail({ orderNumber, ar, money, onBack }: { orderNumber: string; 
   };
 
   return (
-    <>
+    <div dir={ar ? "rtl" : "ltr"} lang={ar ? "ar" : "en"} data-order-language={own || undefined}>
       <button onClick={onBack} className="mb-3 text-[11px] uppercase tracking-[0.16em] text-[#A46C3C]">{ar ? "→ رجوع للطلبات" : "← Back to orders"}</button>
       {loading ? (
         <Card><div className="py-8 text-center text-sm text-[#A08972]">{ar ? "جارٍ التحميل…" : "Loading…"}</div></Card>
@@ -1333,7 +1348,7 @@ function OrderDetail({ orderNumber, ar, money, onBack }: { orderNumber: string; 
           </div>
         </>
       )}
-    </>
+    </div>
   );
 }
 function Sum({ k, v, muted }: { k: string; v: string; muted?: boolean }) {

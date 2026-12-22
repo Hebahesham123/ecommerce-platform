@@ -99,6 +99,21 @@
 	handle_path /media/* {
 		@notread not method GET HEAD
 		respond @notread "read only" 405
+		# Security: a theme's source is not public. Liquid, JSON (settings,
+		# translations, templates), HTML and the assembled bundle in
+		# themes/_bundles/ were readable by anyone with the link. The website
+		# reads them through the file store's API (storage.download), so only
+		# what a browser loads stays here: styles, scripts, images, fonts and
+		# media, by type (an HTML theme keeps its images in any folder). The
+		# same list is PUBLIC_THEME_FILE in src/lib/themes.ts.
+		# Caddy runs rewrite before respond whatever the order here, so the
+		# matcher sees /store-media/themes/...; both forms, and doubled
+		# slashes, are covered.
+		@theme_source {
+			path_regexp ^/+(?:store-media/+)?themes/
+			not path_regexp (?i)\.(css|js|mjs|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp4|webm|mov|m4v|mp3)$
+		}
+		respond @theme_source "Not found" 404
 		rewrite * /store-media{path}
 		# The dashboard password (step 1.1 above) made every product image fail
 		# for whoever was logged in. A browser that has authenticated to an

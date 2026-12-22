@@ -18,6 +18,7 @@ import {
   type CollectionTranslations,
   type ProductTranslations,
 } from "@/lib/content-translations";
+import { descriptionHtml } from "@/lib/description-html";
 
 /**
  * Turns the dashboard's inventory into the Shopify-shaped drops a Liquid theme
@@ -447,6 +448,21 @@ export function invalidateCatalog(): void {
   cache.clear();
 }
 
+// Catalogs that stand in for one that could not be read: no database is
+// configured (as during `next build`, which gets no secrets), or a query
+// failed. They are empty or partial, so they are never cached, and callers
+// that publish the catalog (the sitemap) must not treat them as the store.
+const failedCatalogs = new WeakSet<Catalog>();
+const failedRead = (c: Catalog): Catalog => {
+  failedCatalogs.add(c);
+  return c;
+};
+
+/** True when `c` is an empty/partial stand-in for a catalog that could not be read. */
+export function catalogReadFailed(c: Catalog): boolean {
+  return failedCatalogs.has(c);
+}
+
 /** A collection defined in the dashboard (see 0010_collections.sql). */
 export type CollectionDef = {
   handle: string;
@@ -517,48 +533,8 @@ export function isPreviewMount(mount: string): boolean {
   return mount.startsWith("/online-store/themes/");
 }
 
-/**
- * A plain-text description as HTML. Every description in the store is plain
- * text, and a theme prints it as HTML, which runs paragraphs and "•" lists
- * together into one block. Text that already holds tags is left alone.
- */
-export function descriptionHtml(text: string): string {
-  const t = text.trim();
-  if (!t || /<[a-z][\s\S]*>/i.test(t) || !t.includes("\n")) return t;
-  const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return t
-    .split(/\n\s*\n/)
-    .map((block) => {
-      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
-      const bullets = lines.filter((l) => /^[•\-*]\s+/.test(l));
-      if (bullets.length && bullets.length === lines.length)
-        return "<ul>" + lines.map((l) => "<li>" + esc(l.replace(/^[•\-*]\s+/, "")) + "</li>").join("") + "</ul>";
-      const out: string[] = [];
-      let list: string[] = [];
-      const flush = () => {
-        if (list.length) out.push("<ul>" + list.map((l) => "<li>" + esc(l) + "</li>").join("") + "</ul>");
-        list = [];
-      };
-      const para: string[] = [];
-      const flushPara = () => {
-        if (para.length) out.push("<p>" + para.map(esc).join("<br>") + "</p>");
-        para.length = 0;
-      };
-      for (const l of lines) {
-        if (/^[•\-*]\s+/.test(l)) {
-          flushPara();
-          list.push(l.replace(/^[•\-*]\s+/, ""));
-        } else {
-          flush();
-          para.push(l);
-        }
-      }
-      flushPara();
-      flush();
-      return out.join("");
-    })
-    .join("");
-}
+/** Plain-text descriptions as HTML: lib/description-html.ts (pure, shared with Translate & Adapt). */
+export { descriptionHtml };
 
 export function buildCatalog(
   rows: Row[],
@@ -715,7 +691,8 @@ export function buildCatalog(
  * Read the merchant's published collections. Returns [] when the Collections
  * migration has not been applied yet, so the storefront keeps working.
  */
-async function loadCollectionDefs(): Promise<CollectionDef[]> {
+/** Published collections; null when they could not be read (not "there are none"). */
+async function loadCollectionDefs(): Promise<CollectionDef[] | null> {
   try {
     const supabase = getServerSupabase();
     const { data, error } = await supabase
@@ -724,7 +701,7 @@ async function loadCollectionDefs(): Promise<CollectionDef[]> {
       .eq("is_published", true)
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true });
-    if (error || !data) return [];
+    if (error || !data) return null;
     return (data as Row[]).map((r) => ({
       handle: String(r.handle ?? ""),
       title: String(r.title ?? ""),
@@ -751,7 +728,7 @@ async function loadCollectionDefs(): Promise<CollectionDef[]> {
       translations: cleanCollectionTranslations(r.translations),
     }));
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -861,7 +838,7 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
   const hit = cache.get(mount);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
 
-  if (!isSupabaseConfigured()) return buildCatalog([], EMPTY_SHOP, mount);
+  if (!isSupabaseConfigured()) return failedRead(buildCatalog([], EMPTY_SHOP, mount));
   const shop = await loadShop();
 
   let rows: Row[] = [];
@@ -920,12 +897,15 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
     }
   } catch {
     // The storefront must still render (empty) if the catalog query fails.
-    return buildCatalog([], shop, mount);
+    return failedRead(buildCatalog([], shop, mount));
   }
 
   const [collectionDefs, menus, sold, bundles] = await Promise.all([loadCollectionDefs(), loadMenus(), loadSoldByTitle(), bundleStock()]);
   // A bundle can be sold as many times as its scarcest component allows.
   applyBundleStock(rows, bundles);
+  // Collections that could not be read: render the products without them,
+  // but don't cache that or let it pass for the store's real collections.
+  if (!collectionDefs) return failedRead(buildCatalog(rows, shop, mount, [], menus, sold));
   const value = buildCatalog(rows, shop, mount, collectionDefs, menus, sold);
   cache.set(mount, { at: Date.now(), value });
   return value;

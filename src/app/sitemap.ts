@@ -1,15 +1,21 @@
 import type { MetadataRoute } from "next";
 import { getStorefrontCatalog } from "@/lib/theme-render-service";
+import { catalogReadFailed } from "@/lib/storefront-data";
 import { listPublishedPosts } from "@/lib/blog";
+import { filledPolicies } from "@/lib/shop-policies";
+import { loadPolicies } from "@/lib/shop-policies-server";
+import { chooseSitemap, sitemapEntries, type SitemapInput, type SitemapMemo } from "@/lib/sitemap-entries";
+import { getStoreLanguages } from "@/lib/theme-i18n-server";
+import { getLocalizedHandles } from "@/lib/localized-handles-server";
 
-// Built per request, never at build time: one build serves every store on the
-// platform, and a sitemap made during the build would hold no store's products
-// and no store's address. Crawlers read it rarely; the page cache keeps it cheap.
+// Built on each request, never at build time: one build serves every store on
+// the platform, and `next build` runs without the database secrets, so a
+// prerendered sitemap held no store's products and no store's address. The
+// catalog itself is cached in memory (storefront-data), so a crawler's request
+// costs little.
 export const dynamic = "force-dynamic";
 
 const MOUNT = "/shop";
-// A few thousand URLs is plenty for a sitemap; past ~50k Google wants an index.
-const MAX_URLS = 5000;
 
 /** Request-independent site origin, no trailing slash. "" when none is known. */
 function baseUrl(): string {
@@ -21,65 +27,56 @@ function baseUrl(): string {
   return "";
 }
 
+// The last sitemap built from a catalog that was read in full, served when
+// the database can't be read. A partial one is never remembered.
+const memoHolder = globalThis as { __sitemapMemo?: SitemapMemo | null };
+
 /**
- * The storefront sitemap: the home page, every collection and product, and the
- * public custom pages. Handles come from the same catalog the storefront
- * renders from, so the sitemap can never drift from what is actually served.
+ * The storefront sitemap: the home page, every published collection and
+ * product, the public custom pages, the policies that have text and the blog.
+ * Handles come from the same catalog the storefront renders from, so the
+ * sitemap can never drift from what is actually served.
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const BASE = baseUrl();
-  const out: MetadataRoute.Sitemap = [];
-  const seen = new Set<string>();
-  const push = (url: string, extra: Omit<MetadataRoute.Sitemap[number], "url"> = {}) => {
-    if (out.length >= MAX_URLS || seen.has(url)) return;
-    seen.add(url);
-    out.push({ url, ...extra });
-  };
-
+  // A catalog that could not be read in full (catalogReadFailed) still lends
+  // what it has, but the result is not remembered as the store's sitemap.
+  let catalog: SitemapInput["catalog"] = null;
+  let catalogRead = false;
   try {
-    const now = new Date();
-    push(`${BASE}${MOUNT}`, { lastModified: now, changeFrequency: "daily", priority: 1 });
-
-    const catalog = await getStorefrontCatalog(MOUNT);
-
-    // Collections (c.url already carries the mount, e.g. "/shop/collections/x").
-    for (const c of catalog.collections) {
-      if (!c.handle) continue;
-      push(`${BASE}${c.url}`, { changeFrequency: "weekly", priority: 0.7 });
-    }
-
-    // Products.
-    for (const p of catalog.productByHandle.values()) {
-      if (!p.handle) continue;
-      push(`${BASE}${p.url}`, { changeFrequency: "weekly", priority: 0.8 });
-    }
-
-    // Public custom pages served through the theme. (Requests is intentionally
-    // excluded: it shows the signed-in shopper their own orders.)
-    for (const page of ["/reviews", "/happy-customers"]) {
-      push(`${BASE}${MOUNT}${page}`, { changeFrequency: "monthly", priority: 0.4 });
-    }
+    const c = await getStorefrontCatalog(MOUNT);
+    catalogRead = !catalogReadFailed(c);
+    catalog = {
+      collections: c.collections.map((x) => ({ handle: x.handle, url: x.url })),
+      products: [...c.productByHandle.values()].map((p) => ({ handle: p.handle, url: p.url })),
+    };
   } catch {
-    // Never serve an empty sitemap on a catalog error — at least the home URL.
+    catalog = null;
   }
 
-  // The native blog: its index and each published article. Kept in its own
-  // try/catch so a blog table that was never migrated can't drop the catalog
-  // entries above.
+  // The store's policies that have text (Settings > Policies); an empty one is
+  // a 404 on the storefront, so it is left out here too.
+  let policies: string[] | null = null;
   try {
-    push(`${BASE}/store/blog`, { changeFrequency: "weekly", priority: 0.5 });
-    for (const post of await listPublishedPosts()) {
-      if (!post.slug) continue;
-      push(`${BASE}/store/blog/${post.slug}`, {
-        lastModified: post.updatedAt ? new Date(post.updatedAt) : undefined,
-        changeFrequency: "monthly",
-        priority: 0.6,
-      });
-    }
+    policies = filledPolicies(await loadPolicies()).map((d) => d.handle);
   } catch {
-    // Blog is optional; ignore any failure.
+    policies = null;
   }
 
-  if (!out.length) out.push({ url: `${BASE}${MOUNT}` });
-  return out;
+  // The native blog. A blog table that was never migrated just leaves it out.
+  let posts: SitemapInput["posts"] = null;
+  try {
+    posts = (await listPublishedPosts()).map((p) => ({ slug: p.slug, updatedAt: p.updatedAt }));
+  } catch {
+    posts = null;
+  }
+
+  // Localized URLs: every page in every published language, with alternates.
+  // Either read failing leaves the sitemap in one language, as before.
+  const languages = await getStoreLanguages().catch(() => undefined);
+  const handles = await getLocalizedHandles().catch(() => null);
+
+  const fresh = sitemapEntries({ base: baseUrl(), mount: MOUNT, now: new Date(), catalog, policies, posts, languages, handles });
+  const chosen = chooseSitemap(fresh, catalogRead, memoHolder.__sitemapMemo ?? null, Date.now());
+  memoHolder.__sitemapMemo = chosen.memo;
+  return chosen.entries;
 }

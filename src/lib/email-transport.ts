@@ -14,6 +14,7 @@ import {
   SendEmailCommand,
 } from "@aws-sdk/client-sesv2";
 import type { SmtpConfig } from "@/lib/mailer";
+import { cleanSmtpPassword } from "@/lib/smtp-password";
 import { sesMock } from "@/lib/email-ses-mock";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { DEFAULT_TIMEZONE, epochToWall, wallTimeToEpoch } from "@/lib/email";
@@ -318,23 +319,35 @@ export async function readStoreSmtp(): Promise<SmtpConfig | null> {
   }
   const t = (v: unknown) => (v == null ? "" : String(v).trim());
   const host = t(cfg.host), user = t(cfg.user);
-  // The pass is kept as typed (spaces can be part of it).
-  const pass = cfg.pass == null ? "" : String(cfg.pass);
+  // The pass as typed, less what a paste adds (lib/smtp-password); inner spaces are kept.
+  const pass = cleanSmtpPassword(cfg.pass);
   if (!host || !user || !pass) return null;
   const port = Number(cfg.port) || 587;
   return { host, port, secure: port === 465, user, pass, fromEmail: t(cfg.fromEmail) || user, fromName: t(cfg.fromName) };
 }
 
 /** One email from the store's own mailbox (the Sender tab's "Send test"). */
-export async function sendStoreMail(m: { to: string; subject: string; html: string; text?: string }): Promise<{ ok: boolean; error?: string }> {
+export async function sendStoreMail(m: { to: string; subject: string; html: string; text?: string }): Promise<{ ok: boolean; error?: string; code?: string }> {
   const cfg = await readStoreSmtp();
   if (!cfg) return { ok: false, error: "smtp_not_configured" };
+  return sendWithSmtp(cfg, m);
+}
+
+/**
+ * One email through a given mailbox (the Sender tab's Test with the values
+ * on screen, saved or not). The error carries nodemailer's code (EAUTH…) and
+ * never the mailbox's user name or password, even when the server echoes them.
+ */
+export async function sendWithSmtp(cfg: SmtpConfig, m: { to: string; subject: string; html: string; text?: string }): Promise<{ ok: boolean; error?: string; code?: string }> {
   const transport = nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.secure, auth: { user: cfg.user, pass: cfg.pass } });
   try {
     await transport.sendMail({ from: fromHeader(cfg.fromName, cfg.fromEmail), to: m.to, subject: m.subject, html: m.html, text: m.text });
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    const err = e as Error & { code?: unknown };
+    let message = String(err.message ?? "");
+    for (const secret of [cfg.pass, cfg.user]) if (secret && secret.length >= 3) message = message.split(secret).join("***");
+    return { ok: false, error: message.slice(0, 300), code: typeof err.code === "string" ? err.code : undefined };
   } finally {
     transport.close();
   }
