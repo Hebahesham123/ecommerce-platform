@@ -22,6 +22,7 @@ import {
   createItem,
   createItems,
   updateItem,
+  deleteItems,
   setLevel,
   setVariantImages,
   renameProduct,
@@ -44,6 +45,10 @@ type TFn = ReturnType<typeof useI18n>["t"];
 type ProductOption = { name: string; values: string[] };
 /** `compare` is the variant's own "before" price; empty means it takes the product's. */
 type Override = { sku: string; price: string; compare: string; qty: string };
+/** A variant being added to a product that already exists. */
+type NewVariant = { key: string; title: string; sku: string; price: string; compare: string; qty: string };
+/** Changes to another existing variant of the product, kept as typed. */
+type VariantEdit = { title: string; sku: string; price: string; compare: string };
 
 const MAX_OPTIONS = 3;
 
@@ -222,23 +227,77 @@ export function ProductEditor({
   ];
   const aiReady = aiInputs.filter((c) => c.required).every((c) => c.ok);
 
+  // ---- variants of a product that already exists ----------------------------
+  // The variants it has (the inventory page opens one without its family, so
+  // the edited one stands alone there), the ones being added, the ones marked
+  // for removal, and changes typed into the others. Nothing is written until
+  // Save.
+  const existing = useMemo(
+    () => (isNew ? [] : family.length ? family : [item]),
+    [isNew, family, item],
+  );
+  const [added, setAdded] = useState<NewVariant[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [edits, setEdits] = useState<Record<string, VariantEdit>>({});
+  const live = existing.filter((s) => !removed.includes(s.id));
+  function editOf(s: InventoryItem): VariantEdit {
+    return (
+      edits[s.id] ?? {
+        title: s.variantTitle ?? "",
+        sku: s.sku ?? "",
+        price: s.price != null ? String(s.price) : "",
+        compare: s.compareAtPrice != null ? String(s.compareAtPrice) : "",
+      }
+    );
+  }
+  function setEdit(s: InventoryItem, patch: Partial<VariantEdit>) {
+    setEdits((e) => ({ ...e, [s.id]: { ...editOf(s), ...patch } }));
+  }
+  /** The title a variant will have once saved. */
+  function titleOf(s: InventoryItem): string {
+    return (s.id === draft.id ? draft.variantTitle ?? "" : editOf(s).title).trim();
+  }
+  function addVariant() {
+    const key = `new:${Date.now()}:${added.length}`;
+    setAdded((a) => [...a, { key, title: "", sku: "", price: "", compare: "", qty: "" }]);
+    // A new variant starts with every picture of the product ticked, so it is
+    // never left without one; untick what it should not show.
+    setAssigned((a) => {
+      const next = { ...a };
+      for (const u of draft.images) if (next[u]) next[u] = [...next[u], key];
+      return next;
+    });
+  }
+  function setAdd(key: string, patch: Partial<NewVariant>) {
+    setAdded((a) => a.map((v) => (v.key === key ? { ...v, ...patch } : v)));
+  }
+
   // ---- which variants show which picture ------------------------------------
   // Two shapes of the same question. A product being created has no variant
   // ids yet, so its combinations stand in for them; an existing product has
-  // its variants. One variant means there is nothing to ask.
+  // its variants, plus any being added. One variant means there is nothing to
+  // ask.
+  const existingTargets = [
+    ...live.map((s) => ({
+      key: s.id,
+      label: titleOf(s) || (ar ? "افتراضي" : "Default"),
+    })),
+    ...added.map((v) => ({
+      key: v.key,
+      label: v.title.trim() || (ar ? "تنويعة جديدة" : "New variant"),
+    })),
+  ];
   const targets: { key: string; label: string }[] =
     isNew && combos.length > 1
       ? combos.map((c) => ({ key: c.join(" / "), label: c.join(" / ") }))
-      : family.length > 1
-        ? family.map((s) => ({
-            key: s.id,
-            label: s.variantTitle?.trim() || (ar ? "افتراضي" : "Default"),
-          }))
+      : !isNew && existingTargets.length > 1
+        ? existingTargets
         : [];
 
   const [assigned, setAssigned] = useState<Record<string, string[]>>(() => {
     const out: Record<string, string[]> = {};
-    for (const s of family) for (const u of s.images ?? []) out[u] = [...(out[u] ?? []), s.id];
+    for (const s of isNew ? [] : family.length ? family : [item])
+      for (const u of s.images ?? []) out[u] = [...(out[u] ?? []), s.id];
     return out;
   });
 
@@ -397,6 +456,13 @@ export function ProductEditor({
       ]);
       if (!linked.ok) return fail(linked.error);
     } else {
+      // Every variant needs a name the shopper can pick, and two with the
+      // same name could not be told apart on the product page.
+      const names = [...live.map((s) => titleOf(s)), ...added.map((v) => v.title.trim())];
+      if (names.length > 1 && names.some((n) => !n || n.toLowerCase() === "default title"))
+        return fail("variant_title_required");
+      const lower = names.map((n) => n.toLowerCase());
+      if (new Set(lower).size !== lower.length) return fail("variant_title_duplicate");
       // The name belongs to the product, not to this variant. Renaming it
       // here moves the title and the address together and the database keeps
       // the rest in step: every variant takes the new name, and the old
@@ -420,11 +486,75 @@ export function ProductEditor({
       });
       if (!res.ok) return fail(res.error);
 
+      // The other variants' own changes. They carry the product's current
+      // name, so the update cannot read as a move to another product.
+      const productName = newName || item.productName;
+      for (const s of live) {
+        if (s.id === draft.id || !edits[s.id]) continue;
+        const e = edits[s.id];
+        const price = e.price.trim() === "" ? null : Number(e.price);
+        const compare = e.compare.trim() === "" ? null : Number(e.compare);
+        if (
+          e.title.trim() === (s.variantTitle ?? "").trim() &&
+          e.sku.trim() === (s.sku ?? "").trim() &&
+          price === s.price &&
+          compare === s.compareAtPrice
+        )
+          continue;
+        const u = await updateItem(s.id, {
+          ...s,
+          productName,
+          variantTitle: e.title.trim() || null,
+          sku: e.sku.trim() || null,
+          price,
+          compareAtPrice: compare,
+        });
+        if (!u.ok) return fail(u.error);
+      }
+
+      // Variants taken off. Orders keep their own copy of what was sold.
+      if (removed.length) {
+        const d = await deleteItems(removed);
+        if (!d.ok) return fail(d.error);
+      }
+
+      // Variants added, pinned to this product, with the pictures ticked for
+      // them and their opening stock at the default location.
+      if (added.length) {
+        const rows: InventoryItem[] = added.map((v, i) => {
+          const pics = imagesFor(v.key);
+          const qty = Math.max(0, Math.round(Number(v.qty) || 0));
+          return {
+            ...withMedia,
+            productId: draft.productId,
+            productName,
+            images: pics,
+            imageUrl: pics[0] ?? "",
+            variantTitle: v.title.trim(),
+            sku: v.sku.trim() || (draft.sku?.trim() ? `${draft.sku.trim()}-${live.length + i + 1}` : null),
+            price: v.price.trim() ? Number(v.price) : draft.price,
+            compareAtPrice: v.compare.trim() ? Number(v.compare) : draft.compareAtPrice,
+            levels:
+              qty > 0 && defaultLoc
+                ? [{ locationId: defaultLoc.id, onHand: qty, committed: 0, incoming: 0, available: qty }]
+                : [],
+          };
+        });
+        const c = await createItems(rows);
+        if (!c.ok) return fail(c.error);
+        const l = await setVariantImages(
+          c.data.ids.map((id, i) => ({ itemId: id, urls: rows[i].images })),
+        );
+        if (!l.ok) return fail(l.error);
+      }
+
       // Every variant of the product, because a tick moved on this screen
       // changes which pictures another variant shows. Only the ones that
       // actually differ are sent.
       const moved = (targets.length
-        ? targets.map((v) => ({ itemId: v.key, urls: imagesFor(v.key) }))
+        ? targets
+            .filter((v) => live.some((s) => s.id === v.key))
+            .map((v) => ({ itemId: v.key, urls: imagesFor(v.key) }))
         : [{ itemId: draft.id, urls: own }]
       ).filter((a) => {
         const before = family.find((s) => s.id === a.itemId)?.images ?? item.images ?? [];
@@ -747,13 +877,156 @@ export function ProductEditor({
                     )}
                   </>
                 ) : (
-                  <Field label={t("fld_variant")}>
-                    <input
-                      value={draft.variantTitle ?? ""}
-                      onChange={(e) => set("variantTitle", e.target.value)}
-                      className="inp"
-                    />
-                  </Field>
+                  <div className="space-y-3">
+                    <p className="text-xs text-ink-soft">
+                      {ar
+                        ? "كل تنويعة لها اسمها وسعرها وصورها. اختاري صور كل تنويعة من علامات الصح تحت كل صورة في قسم الوسائط."
+                        : "Each variant has its own name, price and pictures. Pick each variant's pictures with the ticks under every picture in Media."}
+                    </p>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[560px] text-sm">
+                        <thead>
+                          <tr className="text-xs text-ink-soft">
+                            <th className="px-2 py-2 text-start font-medium">{t("variant_col")}</th>
+                            <th className="px-2 py-2 text-start font-medium">{t("col_sku")}</th>
+                            <th className="px-2 py-2 text-end font-medium">{t("fld_price")}</th>
+                            <th className="px-2 py-2 text-end font-medium">{t("fld_compare_at")}</th>
+                            <th className="px-2 py-2 text-end font-medium">{t("col_on_hand")}</th>
+                            <th className="w-8" />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {live.map((s) => {
+                            const mine = s.id === draft.id;
+                            const e = editOf(s);
+                            const pics = imagesFor(s.id).length;
+                            const onHand = s.levels.reduce((n, l) => n + l.onHand, 0);
+                            return (
+                              <tr key={s.id} className="border-t border-line align-middle">
+                                <td className="px-2 py-2">
+                                  <input
+                                    value={mine ? draft.variantTitle ?? "" : e.title}
+                                    onChange={(ev) =>
+                                      mine ? set("variantTitle", ev.target.value) : setEdit(s, { title: ev.target.value })
+                                    }
+                                    placeholder={ar ? "مثل: أحمر / M" : "e.g. Red / M"}
+                                    className="inp h-8"
+                                  />
+                                  <div className="mt-1 text-[11px] text-ink-soft">
+                                    {mine ? (ar ? "التنويعة المفتوحة · " : "Open variant · ") : ""}
+                                    {ar ? `${num(pics, lang)} صورة` : `${pics} picture${pics === 1 ? "" : "s"}`}
+                                  </div>
+                                </td>
+                                {mine ? (
+                                  <>
+                                    <td className="px-2 py-2 text-ink-soft" dir="ltr">{draft.sku || "—"}</td>
+                                    <td className="px-2 py-2 text-end text-ink-soft">{draft.price ?? "—"}</td>
+                                    <td className="px-2 py-2 text-end text-ink-soft">{draft.compareAtPrice ?? "—"}</td>
+                                    <td className="px-2 py-2 text-end text-ink-soft">
+                                      {num(draft.levels.reduce((n, l) => n + l.onHand, 0), lang)}
+                                    </td>
+                                    <td />
+                                  </>
+                                ) : (
+                                  <>
+                                    <td className="px-2 py-2">
+                                      <input value={e.sku} onChange={(ev) => setEdit(s, { sku: ev.target.value })} className="inp h-8" dir="ltr" />
+                                    </td>
+                                    <td className="px-2 py-2">
+                                      <input type="number" min={0} value={e.price} onChange={(ev) => setEdit(s, { price: ev.target.value })} className="inp h-8 w-20 text-end" />
+                                    </td>
+                                    <td className="px-2 py-2">
+                                      <input type="number" min={0} value={e.compare} onChange={(ev) => setEdit(s, { compare: ev.target.value })} className="inp h-8 w-20 text-end" />
+                                    </td>
+                                    <td className="px-2 py-2 text-end text-ink-soft">{num(onHand, lang)}</td>
+                                    <td className="px-1 py-2 text-end">
+                                      <button
+                                        type="button"
+                                        title={ar ? "حذف التنويعة" : "Remove variant"}
+                                        onClick={() => {
+                                          const name = titleOf(s) || (ar ? "هذه التنويعة" : "this variant");
+                                          if (window.confirm(ar ? `حذف "${name}" عند الحفظ؟` : `Remove "${name}" when you save?`))
+                                            setRemoved((r) => [...r, s.id]);
+                                        }}
+                                        className="btn-ghost h-8 w-8 p-0 text-rose-600"
+                                      >
+                                        <IcTrash className="h-4 w-4" />
+                                      </button>
+                                    </td>
+                                  </>
+                                )}
+                              </tr>
+                            );
+                          })}
+                          {added.map((v) => {
+                            const pics = imagesFor(v.key).length;
+                            return (
+                              <tr key={v.key} className="border-t border-line bg-emerald-50/40 align-middle">
+                                <td className="px-2 py-2">
+                                  <input
+                                    autoFocus
+                                    value={v.title}
+                                    onChange={(ev) => setAdd(v.key, { title: ev.target.value })}
+                                    placeholder={ar ? "مثل: أحمر / M" : "e.g. Red / M"}
+                                    className="inp h-8"
+                                  />
+                                  <div className="mt-1 text-[11px] text-emerald-700">
+                                    {ar ? "جديدة · " : "New · "}
+                                    {ar ? `${num(pics, lang)} صورة` : `${pics} picture${pics === 1 ? "" : "s"}`}
+                                  </div>
+                                </td>
+                                <td className="px-2 py-2">
+                                  <input value={v.sku} onChange={(ev) => setAdd(v.key, { sku: ev.target.value })} className="inp h-8" dir="ltr" />
+                                </td>
+                                <td className="px-2 py-2">
+                                  <input type="number" min={0} value={v.price} onChange={(ev) => setAdd(v.key, { price: ev.target.value })} placeholder={draft.price != null ? String(draft.price) : ""} className="inp h-8 w-20 text-end" />
+                                </td>
+                                <td className="px-2 py-2">
+                                  <input type="number" min={0} value={v.compare} onChange={(ev) => setAdd(v.key, { compare: ev.target.value })} placeholder={draft.compareAtPrice != null ? String(draft.compareAtPrice) : ""} className="inp h-8 w-20 text-end" />
+                                </td>
+                                <td className="px-2 py-2">
+                                  <input type="number" min={0} value={v.qty} onChange={(ev) => setAdd(v.key, { qty: ev.target.value })} className="inp h-8 w-16 text-end" />
+                                </td>
+                                <td className="px-1 py-2 text-end">
+                                  <button
+                                    type="button"
+                                    title={ar ? "إلغاء" : "Cancel"}
+                                    onClick={() => setAdded((a) => a.filter((x) => x.key !== v.key))}
+                                    className="btn-ghost h-8 w-8 p-0"
+                                  >
+                                    <IcX className="h-4 w-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button type="button" onClick={addVariant} className="btn-outline h-9 gap-1.5">
+                        <IcPlus className="h-4 w-4" />
+                        {ar ? "إضافة تنويعة" : "Add variant"}
+                      </button>
+                      {removed.length > 0 && (
+                        <span className="text-xs text-rose-600">
+                          {ar
+                            ? `${num(removed.length, lang)} ستُحذف عند الحفظ · `
+                            : `${removed.length} will be removed when you save · `}
+                          <button type="button" className="underline" onClick={() => setRemoved([])}>
+                            {ar ? "تراجع" : "Undo"}
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                    {added.length > 0 && defaultLoc && (
+                      <p className="text-xs text-ink-soft">
+                        {ar
+                          ? `كمية التنويعات الجديدة تُسجَّل في: ${defaultLoc.name}.`
+                          : `New variants' quantity is added at: ${defaultLoc.name}.`}
+                      </p>
+                    )}
+                  </div>
                 )}
               </SectionCard>
 
@@ -1174,6 +1447,14 @@ export function ProductEditor({
                   ? ar
                     ? "حُفظ المنتج، لكن لم تُحفظ الترجمة: تنويعات هذا المنتج تختلف عن بياناته، وحفظ الترجمة كان سيستبدل وصفها. يحتاج تطبيق migration 0089 على الخادم."
                     : "The product was saved, but not its translation: its variants differ from the product, and saving the translation would have replaced their description. Migration 0089 needs applying on the server."
+                : err === "variant_title_required"
+                  ? ar
+                    ? "كل تنويعة تحتاج اسماً (مثل: أحمر / M)"
+                    : "Every variant needs a name (e.g. Red / M)"
+                : err === "variant_title_duplicate"
+                  ? ar
+                    ? "يوجد تنويعتان بنفس الاسم — غيّري أحدهما"
+                    : "Two variants have the same name — change one of them"
                 : err === "name_has_no_letters"
                   ? ar
                     ? "الاسم لا يحتوي على حروف أو أرقام يمكن استخدامها في العنوان"

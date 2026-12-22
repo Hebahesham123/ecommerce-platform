@@ -371,7 +371,14 @@ export async function createItems(
     const supabase = getServerSupabase();
     const { data, error } = await supabase
       .from("inventory_items")
-      .insert(items.map(itemToRow))
+      // A variant added to a product that already exists is pinned to it by
+      // id. Matching by name alone would miss a product whose address was
+      // changed by hand and start a second product beside it.
+      .insert(
+        items.map((i) =>
+          i.productId ? { ...itemToRow(i), product_id: i.productId } : itemToRow(i),
+        ),
+      )
       .select("id");
     if (error) return { ok: false, error: error.message };
     const ids = (data ?? []).map((r) => String(r.id));
