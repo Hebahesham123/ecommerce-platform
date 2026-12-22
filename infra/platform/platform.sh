@@ -15,6 +15,7 @@
 #   platform.sh delete <slug> --yes  final backup, then remove the store for good
 #   platform.sh setup                one-time: connect the front door (idempotent)
 #   platform.sh portal <domain>      the one sign-in page for every store's owner
+#   platform.sh health               cron, every 5 min: restart a stuck database API
 #
 # BeautyBar itself is not a platform store: it stays in /opt/store as before (it is
 # still listed on the shared sign-in page).
@@ -527,6 +528,45 @@ cmd_password() {
   echo "New password: cat $STORES/$s/OWNER-PASSWORD"
 }
 
+# --------------------------------------------------------------------------- health --
+# From cron every 5 minutes. PostgREST (the database API) can get stuck with its
+# connection pool full of connections the database no longer has: every read and save
+# then times out ("Could not query the database for the schema cache") while the
+# database itself is fine. Seen on test1 on 2026-12-22; a restart cured it at once.
+# So: ask each store's API for one row, from its own website; two failures 20s apart
+# restart that store's PostgREST (BeautyBar's too), and the log says so.
+# Only a timeout or 5xx counts: 401/403/404 mean the API answered.
+PROBE='const k=process.env.DATABASE_API_KEY;fetch("http://caddy:8080/rest/v1/store_settings?select=id&limit=1",{headers:{apikey:k,Authorization:"Bearer "+k},signal:AbortSignal.timeout(15000)}).then(r=>console.log(r.status)).catch(()=>console.log(0))'
+api_status() { # slug|--front -> the HTTP status, 0 for no answer, "" when the website itself is down
+  if [ "$1" = "--front" ]; then
+    ( cd "$FRONT" && timeout 25 docker compose exec -T web node -e "$PROBE" </dev/null 2>/dev/null ) | tr -dc '0-9' || true
+  else
+    timeout 25 docker compose -p "store-$1" --project-directory "$PLAT" -f "$COMPOSE" --env-file "$STORES/$1/.env" \
+      exec -T web node -e "$PROBE" </dev/null 2>/dev/null | tr -dc '0-9' || true
+  fi
+}
+api_fine() { case "$1" in ""|2??|401|403|404) return 0 ;; *) return 1 ;; esac; }
+health_one() { # slug|--front label
+  local a b c
+  a=$(api_status "$1"); api_fine "$a" && return 0
+  sleep 20
+  b=$(api_status "$1"); api_fine "$b" && return 0
+  say "health $2: database API answered ${a:-?} then ${b:-?}; restarting its PostgREST"
+  if [ "$1" = "--front" ]; then ( cd "$FRONT" && docker compose restart postgrest </dev/null >/dev/null 2>&1 ) || true
+  else dc "$1" restart postgrest </dev/null >/dev/null 2>&1 || true; fi
+  sleep 10
+  c=$(api_status "$1")
+  if api_fine "$c"; then say "health $2: back (answered ${c:-?})"; else say "health $2: STILL DOWN after restart (answered ${c:-?})"; fi
+}
+cmd_health() {
+  exec 9>"$PLAT/.health.lock"
+  flock -n 9 || exit 0   # the previous run is still going
+  local s
+  health_one --front BeautyBar
+  for s in $(stores); do is_open "$s" && health_one "$s" "$s"; done
+  return 0
+}
+
 cmd_delete() {
   local s=${1:-} sure=${2:-}; need_store "$s"
   [ "$sure" = "--yes" ] || die "this removes '$s' and everything in it. Run again with --yes"
@@ -552,5 +592,6 @@ case "${1:-}" in
   roll) cmd_roll "${2:-}" ;;
   delete) cmd_delete "${2:-}" "${3:-}" ;;
   portal) cmd_portal "${2:-}" ;;
-  *) sed -n '2,21p' "$0"; exit 1 ;;
+  health) cmd_health ;;
+  *) sed -n '2,22p' "$0"; exit 1 ;;
 esac
