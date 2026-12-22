@@ -55,6 +55,7 @@
     "check:discount": "node scripts/check-discount.mjs",
     "check:app-themes": "node scripts/check-app-themes.mjs",
     "check:app-presets": "node scripts/check-app-presets.mjs",
+    "check:app-home": "node scripts/check-app-home.mjs",
     "check:theme": "node scripts/check-theme.mjs",
     "check:theme-renders": "node scripts/check-theme-renders.mjs",
     "check:theme-pages": "node scripts/check-theme-pages.mjs",
