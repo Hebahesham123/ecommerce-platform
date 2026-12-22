@@ -1,15 +1,43 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { safeNext } from "@/lib/admin-session";
+import { getServerSupabase } from "@/lib/supabase/server";
 
-export const metadata: Metadata = { title: "Sign in · BeautyBar", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
 /**
  * The dashboard's sign-in page, in Shopify's style: one card, the shop's
  * name, username and password, a dark full-width button. It posts to
  * /api/admin-auth/login (see lib/admin-session for how the session works).
+ *
+ * One build serves every store on the platform, so the name shown is this
+ * store's own (Settings → General), never a fixed one. ?user= fills in the
+ * username: the platform's shared sign-in page (infra/platform, "portal")
+ * sends each owner here with it.
  */
+
+const FALLBACK_NAME = "Dashboard";
+
+async function storeName(): Promise<string> {
+  try {
+    const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
+    const all = (data?.data ?? {}) as Record<string, unknown>;
+    const general = (all.general ?? {}) as Record<string, unknown>;
+    return String(general.store_name ?? all.store_name ?? "").trim().slice(0, 60) || FALLBACK_NAME;
+  } catch {
+    return FALLBACK_NAME;
+  }
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: `Sign in · ${await storeName()}`, robots: { index: false, follow: false } };
+}
+
+/** Where the "Not your store?" link goes: the platform's shared sign-in page, when there is one. */
+function portalUrl(): string {
+  const v = (process.env.PLATFORM_LOGIN_URL ?? "").trim();
+  return /^https:\/\/[a-z0-9.-]+(\/[^\s"<>]*)?$/i.test(v) ? v : "";
+}
 
 const ERRORS: Record<string, { ar: string; en: string }> = {
   wrong: { ar: "اسم المستخدم أو كلمة المرور غير صحيحة.", en: "Incorrect username or password." },
@@ -23,6 +51,9 @@ export default async function AdminLoginPage({ searchParams }: { searchParams: P
   const next = safeNext(one(sp.next));
   const error = ERRORS[one(sp.error)];
   const signedOut = one(sp.signedout) === "1";
+  const user = one(sp.user).trim().slice(0, 120);
+  const name = await storeName();
+  const portal = portalUrl();
   const locale = (await cookies()).get("sf_locale")?.value;
   const ar = locale !== "en";
 
@@ -36,12 +67,12 @@ export default async function AdminLoginPage({ searchParams }: { searchParams: P
       <div className="w-full max-w-[400px]">
         <div className="rounded-2xl bg-white px-7 pb-8 pt-9 shadow-[0_1px_0_rgba(0,0,0,0.05),0_2px_12px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.04)] sm:px-9">
           <div className="mb-8 flex items-center gap-2.5" dir="ltr">
-            <span className="grid h-9 w-9 place-items-center rounded-lg bg-[#7c5cff] text-sm font-bold text-white">B</span>
-            <span className="text-[17px] font-semibold text-[#1a1a1a]">BeautyBar</span>
+            <span className="grid h-9 w-9 place-items-center rounded-lg bg-[#7c5cff] text-sm font-bold text-white">{name.charAt(0).toUpperCase()}</span>
+            <span className="text-[17px] font-semibold text-[#1a1a1a]">{name}</span>
           </div>
 
           <h1 className="text-[22px] font-semibold text-[#1a1a1a]">{ar ? "تسجيل الدخول" : "Log in"}</h1>
-          <p className="mt-1 text-sm text-[#616161]">{ar ? "للمتابعة إلى لوحة التحكم" : "Continue to the BeautyBar dashboard"}</p>
+          <p className="mt-1 text-sm text-[#616161]">{ar ? `للمتابعة إلى لوحة تحكم ${name}` : `Continue to the ${name} dashboard`}</p>
 
           {signedOut && !error && (
             <div className="mt-5 rounded-lg bg-[#eaf4ec] px-3.5 py-2.5 text-sm text-[#0c5132]">{ar ? "تم تسجيل خروجك." : "You've been signed out."}</div>
@@ -51,11 +82,11 @@ export default async function AdminLoginPage({ searchParams }: { searchParams: P
           <form method="post" action="/api/admin-auth/login" className="mt-6 space-y-4">
             <input type="hidden" name="next" value={next} />
             <div className="relative">
-              <input id="username" name="username" autoComplete="username" required placeholder="username" className={field} dir="ltr" autoFocus />
+              <input id="username" name="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required placeholder="username" className={field} dir="ltr" defaultValue={user} autoFocus={!user} />
               <label htmlFor="username" className={label}>{ar ? "اسم المستخدم" : "Username"}</label>
             </div>
             <div className="relative">
-              <input id="password" name="password" type="password" autoComplete="current-password" required placeholder="password" className={field} dir="ltr" />
+              <input id="password" name="password" type="password" autoComplete="current-password" required placeholder="password" className={field} dir="ltr" autoFocus={!!user} />
               <label htmlFor="password" className={label}>{ar ? "كلمة المرور" : "Password"}</label>
             </div>
             <label className="flex items-center gap-2 text-sm text-[#303030]">
@@ -66,8 +97,15 @@ export default async function AdminLoginPage({ searchParams }: { searchParams: P
               {ar ? "تسجيل الدخول" : "Log in"}
             </button>
           </form>
+          {portal && (
+            <p className="mt-5 text-center text-sm text-[#616161]">
+              <a href={portal} className="underline underline-offset-2 hover:text-[#1a1a1a]">
+                {ar ? "مش متجرك؟ ادخل من صفحة الدخول الموحدة" : "Not your store? Use the main sign-in page"}
+              </a>
+            </p>
+          )}
         </div>
-        <p className="mt-5 text-center text-xs text-[#8a8a8a]">© {new Date().getFullYear()} BeautyBar</p>
+        <p className="mt-5 text-center text-xs text-[#8a8a8a]">© {new Date().getFullYear()} {name}</p>
       </div>
     </main>
   );

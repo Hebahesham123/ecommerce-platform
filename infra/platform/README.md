@@ -27,7 +27,19 @@ bash $P stop acme           # the address shows "This store is closed"; data is 
 bash $P start acme
 bash $P backup --all        # also nightly from cron
 bash $P delete acme --yes   # final backup first; settings kept in /home/deploy/platform/deleted
+bash $P portal login.example.com   # one-time: the shared sign-in page (no argument: show it)
 ```
+
+### One sign-in page for every owner
+
+`portal <domain>` puts one sign-in page at that address, as on Shopify. The owner
+types their username and is sent to their own store's sign-in page with it filled
+in; the password is typed there, so it only ever reaches their own store. The page
+holds usernames and addresses only (no password, hash or key), and is rewritten on
+every `create` and `delete`. BeautyBar is listed too. A username can belong to one
+store only: `create` refuses one that is taken (`owner_taken`). Each store's own
+sign-in page links back to it (`PLATFORM_LOGIN_URL` in its `web.env`; for
+BeautyBar add that line to `/opt/store/web.env` by hand).
 
 Before `create`, the store's address must point at the server (an `A` record to
 the server's IP), or the front door cannot get its HTTPS certificate. For a test

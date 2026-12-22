@@ -14,8 +14,10 @@
 #   platform.sh roll <image-tag>     move every open store to a new build (deploy-web.sh)
 #   platform.sh delete <slug> --yes  final backup, then remove the store for good
 #   platform.sh setup                one-time: connect the front door (idempotent)
+#   platform.sh portal <domain>      the one sign-in page for every store's owner
 #
-# BeautyBar itself is not a platform store: it stays in /opt/store as before.
+# BeautyBar itself is not a platform store: it stays in /opt/store as before (it is
+# still listed on the shared sign-in page).
 # Store files: /home/deploy/platform/stores/<slug>/ (secrets, mode 700). Log: /home/deploy/platform/platform.log
 set -euo pipefail
 umask 077
@@ -25,6 +27,7 @@ STORES=$PLAT/stores
 EDGE=$PLAT/edge
 BACKUPS=$PLAT/backups
 LOG=$PLAT/platform.log
+PORTAL_CONF=$PLAT/portal.conf          # PORTAL_DOMAIN=<the shared sign-in page's address>
 FRONT=/opt/store                       # BeautyBar's stack: its Caddy is the front door
 SRC=${PLATFORM_SRC:-/opt/store/web-src} # the code (deploy-web.sh keeps it at GitHub main)
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -95,6 +98,134 @@ edge_apply() { # slug: reload the front door; undo this store's file if it is re
   fi
 }
 
+# ---------------------------------------------------------------------------- portal --
+# One address where any owner signs in, as on Shopify: they type their username and are
+# sent to their own store's sign-in page with it filled in; the password is typed there,
+# so it only ever goes to their own store. This page knows usernames and addresses only:
+# no password, hash or key. A username is unique across all stores (create checks it).
+portal_domain() { { grep -m1 '^PORTAL_DOMAIN=' "$PORTAL_CONF" 2>/dev/null || true; } | cut -d= -f2-; }
+portal_url() { local d; d=$(portal_domain); [ -n "$d" ] && echo "https://$d"; }
+beautybar_domain() { grep -m1 '^DB_API_HOST=' "$FRONT/.env" | cut -d= -f2-; }
+beautybar_owner() { { grep -m1 '^ADMIN_GATE_USER=' "$FRONT/web.env" 2>/dev/null || true; } | cut -d= -f2- | tr -d '"'; }
+lower() { tr '[:upper:]' '[:lower:]'; }
+
+# "login domain" lines: BeautyBar first, then every store (closed ones too: their page says so).
+portal_entries() {
+  local s u
+  u=$(beautybar_owner); [ -n "$u" ] && printf '%s %s\n' "$u" "$(beautybar_domain)"
+  for s in $(stores); do printf '%s %s\n' "$(conf "$s" OWNER)" "$(conf "$s" DOMAIN)"; done
+}
+owner_taken() { # login -> 0 when any store (or BeautyBar) already signs in with it
+  local want taken; want=$(printf '%s' "$1" | lower)
+  taken=$(portal_entries | awk '{print $1}' | lower)   # whole list first: grep -q would cut the pipe
+  grep -qxF "$want" <<<"$taken"
+}
+
+portal_write() {
+  local d; d=$(portal_domain); [ -n "$d" ] || return 0
+  {
+    cat <<EOF
+# The shared sign-in page for every store's owner, written by platform.sh (portal).
+$d {
+	header {
+		Cache-Control "no-store"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	}
+	# The page lowercases what was typed; an unknown username comes back with ?e=1.
+	map {query.u} {portal_go} {
+EOF
+    local u dom
+    while read -r u dom; do
+      [ -n "$u" ] && [ -n "$dom" ] || continue
+      printf '\t\t"%s" "https://%s/admin-login?user=%s"\n' "$(printf '%s' "$u" | lower)" "$dom" "$u"
+    done < <(portal_entries)
+    cat <<'EOF'
+		default "/?e=1"
+	}
+	redir /go {portal_go} 303
+	handle / {
+		header Content-Type "text/html; charset=utf-8"
+		respond <<HTML
+			<!doctype html>
+			<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+			<meta name="robots" content="noindex"><title>Sign in to your store</title>
+			<style>
+			body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:#f1f1f1; font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; color:#1a1a1a; padding:16px; box-sizing:border-box }
+			.c { width:100%; max-width:400px; background:#fff; border-radius:16px; padding:36px 32px 32px; box-shadow:0 2px 12px rgba(0,0,0,.06),0 0 0 1px rgba(0,0,0,.04); box-sizing:border-box }
+			h1 { font-size:22px; margin:0 0 4px } p { margin:0; color:#616161; font-size:14px }
+			label { display:block; font-size:13px; color:#303030; margin:24px 0 6px }
+			input { width:100%; height:50px; border:1px solid #d4d4d4; border-radius:8px; padding:0 14px; font-size:16px; box-sizing:border-box; outline:none }
+			input:focus { border-color:#2b1b10; box-shadow:0 0 0 1px #2b1b10 }
+			button { margin-top:16px; width:100%; height:50px; border:0; border-radius:8px; background:#303030; color:#fff; font-size:15px; font-weight:600; cursor:pointer }
+			button:hover { background:#1a1a1a }
+			.e { display:none; margin-top:18px; background:#fee9e8; color:#8e1f0b; border-radius:8px; padding:10px 14px; font-size:14px }
+			.ar { direction:rtl; margin-top:6px }
+			</style></head>
+			<body><main class="c">
+			<h1>Sign in to your store</h1><p>Enter your username to continue.</p><p class="ar">اكتب اسم المستخدم للدخول إلى متجرك.</p>
+			<div class="e" id="e">We couldn't find that username. · اسم المستخدم غير موجود.</div>
+			<form method="get" action="/go" id="f">
+			<label for="u">Username · اسم المستخدم</label>
+			<input id="u" name="u" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus dir="ltr">
+			<button type="submit">Continue · متابعة</button>
+			</form></main>
+			<script>
+			if (location.search.indexOf('e=1') !== -1) document.getElementById('e').style.display = 'block';
+			document.getElementById('f').addEventListener('submit', function () { var u = document.getElementById('u'); u.value = u.value.trim().toLowerCase(); });
+			</script>
+			</body></html>
+			HTML 200
+	}
+	handle {
+		redir * / 303
+	}
+}
+EOF
+  } >"$EDGE/_portal.caddy.new"
+  chmod 644 "$EDGE/_portal.caddy.new"
+  [ -f "$EDGE/_portal.caddy" ] && cp "$EDGE/_portal.caddy" "$EDGE/_portal.caddy.prev"
+  mv "$EDGE/_portal.caddy.new" "$EDGE/_portal.caddy"
+  if ! front_reload; then
+    if [ -f "$EDGE/_portal.caddy.prev" ]; then mv "$EDGE/_portal.caddy.prev" "$EDGE/_portal.caddy"; else mv "$EDGE/_portal.caddy" "$EDGE/_portal.caddy.refused"; fi
+    front_reload || true
+    say "portal: the front door refused the new sign-in page; kept the previous one"
+    return 1
+  fi
+  rm -f "$EDGE/_portal.caddy.prev"
+}
+
+# Each store's sign-in page links back to the shared one ("Not your store?").
+set_portal_link() { # web.env file
+  local f=$1 url; url=$(portal_url) || return 0
+  if grep -q '^PLATFORM_LOGIN_URL=' "$f"; then sed -i "s|^PLATFORM_LOGIN_URL=.*|PLATFORM_LOGIN_URL=$url|" "$f"
+  else printf 'PLATFORM_LOGIN_URL=%s\n' "$url" >>"$f"; fi
+}
+
+cmd_portal() {
+  local d=${1:-} s
+  if [ -z "$d" ]; then
+    [ -n "$(portal_domain)" ] || die "portal <domain>: no shared sign-in page yet"
+    echo "Sign-in page: $(portal_url)"; portal_entries | awk '{printf "  %-24s https://%s\n", $1, $2}'; return 0
+  fi
+  [[ $d =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "domain looks wrong: '$d'"
+  [ "$d" = "$(beautybar_domain)" ] && die "$d is BeautyBar's address"
+  grep -rqsx "DOMAIN=$d" "$STORES"/*/store.conf && die "$d is a store's address"
+  local old; old=$(portal_domain)
+  printf 'PORTAL_DOMAIN=%s\n' "$d" >"$PORTAL_CONF"
+  if ! portal_write; then
+    if [ -n "$old" ]; then printf 'PORTAL_DOMAIN=%s\n' "$old" >"$PORTAL_CONF"; else rm -f "$PORTAL_CONF"; fi
+    die "the shared sign-in page was not set up"
+  fi
+  for s in $(stores); do
+    set_portal_link "$STORES/$s/web.env"
+    is_open "$s" && dc "$s" up -d --no-deps --force-recreate web >/dev/null 2>&1
+  done
+  say "portal: https://$d (BeautyBar's own link appears after its next deploy: add PLATFORM_LOGIN_URL=https://$d to $FRONT/web.env)"
+  echo "Sign-in page: https://$d"
+}
+
 wait_web() { # slug -> 0 when the website answers
   local i
   for i in $(seq 1 60); do
@@ -153,6 +284,7 @@ cmd_create() {
   owner=${owner:-$slug}
   [[ $owner =~ ^[A-Za-z0-9._@-]{3,60}$ ]] || die "owner login: 3-60 letters, digits or . _ @ -"
   [ -e "$STORES/$slug" ] && die "a store called '$slug' already exists"
+  owner_taken "$owner" && die "the login '$owner' is already used by another store; give a different one as the 4th argument"
   grep -rqsx "DOMAIN=$domain" "$STORES"/*/store.conf && die "another store already uses $domain"
   [ "$domain" = "$(grep -m1 '^DB_API_HOST=' "$FRONT/.env" | cut -d= -f2-)" ] && die "$domain is BeautyBar's address"
   grep -q '^import /etc/caddy/stores/\*.caddy' "$FRONT/Caddyfile" || die "run 'platform.sh setup' first"
@@ -207,6 +339,7 @@ META_CAPI_WEBHOOK_SECRET=$(rand 24)
 OTP_WEBHOOK_URL=http://127.0.0.1:9/not-set-up
 ORDER_RELAY_WEBHOOK_URL=http://127.0.0.1:9/not-set-up
 EOF
+  set_portal_link "$dir/web.env"
 
   cat >"$dir/s3.json" <<EOF
 {
@@ -249,6 +382,7 @@ EOF
 
   edge_open "$slug" "$domain"
   edge_apply "$slug"
+  portal_write || say "warning: $slug is not on the shared sign-in page yet (platform.sh portal $(portal_domain))"
   wait_web "$slug" || say "warning: $slug's website did not answer yet (platform.sh info $slug)"
   say "created $slug: https://$domain/admin-login  login: $owner  (password in $dir/OWNER-PASSWORD)"
   echo "Store:      https://$domain"
@@ -401,6 +535,7 @@ cmd_delete() {
   dc "$s" down -v >/dev/null 2>&1
   install -d -m 700 "$PLAT/deleted"
   mv "$STORES/$s" "$PLAT/deleted/$s-$(date -u +%Y%m%dT%H%MZ)"
+  portal_write || true
   say "delete $s (settings kept in $PLAT/deleted, database copies in $BACKUPS/$s)"
 }
 
@@ -416,5 +551,6 @@ case "${1:-}" in
   migrate) cmd_migrate "${2:-}" ;;
   roll) cmd_roll "${2:-}" ;;
   delete) cmd_delete "${2:-}" "${3:-}" ;;
-  *) sed -n '2,19p' "$0"; exit 1 ;;
+  portal) cmd_portal "${2:-}" ;;
+  *) sed -n '2,21p' "$0"; exit 1 ;;
 esac
