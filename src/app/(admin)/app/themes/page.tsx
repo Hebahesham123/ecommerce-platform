@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useI18n, type DictKey } from "@/lib/i18n";
 import type { Brand, ThemeRow } from "@/lib/app-brands";
 import { isBadBundleId } from "@/lib/app-brands";
+import { APP_PRESETS, PRESET_KEYS, type PresetKey } from "@/lib/app-theme-presets";
 import {
   addBrand,
   addTheme,
@@ -92,7 +93,18 @@ export default function AppThemesPage() {
   function onAddBrand() {
     const name = window.prompt(ar ? "اسم التطبيق الجديد" : "Name of the new app", "");
     if (!name?.trim()) return;
-    run("add-brand", () => addBrand(name.trim()));
+    run("add-brand", () => addBrand(name.trim(), null));
+  }
+
+  /**
+   * A new app that starts as the preset's brand rather than as a copy of this
+   * one. The name is offered, not demanded: a second brand already has a name.
+   */
+  function onAddPresetBrand(key: PresetKey) {
+    const suggested = APP_PRESETS[key][ar ? "ar" : "en"];
+    const name = window.prompt(ar ? "اسم التطبيق الجديد" : "Name of the new app", suggested);
+    if (!name?.trim()) return;
+    run("add-brand", () => addBrand(name.trim(), key));
   }
 
   function onRenameBrand(b: Brand) {
@@ -137,13 +149,31 @@ export default function AppThemesPage() {
         title={t("nav_app_theme")}
         subtitle={t("app_themes_subtitle")}
         actions={
-          <button
-            className="btn-primary disabled:opacity-60"
-            onClick={onAddBrand}
-            disabled={busy === "add-brand"}
-          >
-            <IcPlus className="h-4 w-4" /> {t("add_app")}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              className="btn-primary disabled:opacity-60"
+              onClick={onAddBrand}
+              disabled={busy === "add-brand"}
+            >
+              <IcPlus className="h-4 w-4" /> {t("add_app")}
+            </button>
+            {/*
+              One button per ready-made brand, rather than a picker nobody
+              opens. "Add app" copies what this shop already shows, which is
+              right for a second theme and wrong for a second brand.
+            */}
+            {PRESET_KEYS.map((key) => (
+              <button
+                key={key}
+                className="btn-outline disabled:opacity-60"
+                onClick={() => onAddPresetBrand(key)}
+                disabled={busy === "add-brand"}
+                title={t("app_preset_hint")}
+              >
+                <IcPlus className="h-4 w-4" /> {APP_PRESETS[key][ar ? "ar" : "en"]}
+              </button>
+            ))}
+          </div>
         }
       />
 
@@ -185,11 +215,22 @@ export default function AppThemesPage() {
                   <div className="ms-auto flex flex-wrap items-center gap-2">
                     <button
                       className="btn-outline h-8 px-3 text-xs"
-                      onClick={() => run(`brand:${b.id}`, () => addTheme(b.id))}
+                      onClick={() => run(`brand:${b.id}`, () => addTheme(b.id, null))}
                       disabled={busy === `brand:${b.id}`}
                     >
                       <IcPlus className="h-3.5 w-3.5" /> {t("add_app_theme")}
                     </button>
+                    {PRESET_KEYS.map((key) => (
+                      <button
+                        key={key}
+                        className="btn-ghost h-8 px-2 text-xs"
+                        onClick={() => run(`brand:${b.id}`, () => addTheme(b.id, key))}
+                        disabled={busy === `brand:${b.id}`}
+                        title={t("app_preset_hint")}
+                      >
+                        <IcPlus className="h-3.5 w-3.5" /> {APP_PRESETS[key][ar ? "ar" : "en"]}
+                      </button>
+                    ))}
                     <button className="btn-ghost h-8 px-2 text-xs" onClick={() => onRenameBrand(b)}>
                       {t("rename")}
                     </button>

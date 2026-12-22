@@ -2,6 +2,7 @@ import "server-only";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { BLOCK_META, normalizeTheme, type AppTheme } from "@/lib/app-theme";
 import { seedFromWebsite } from "@/lib/app-theme-seed";
+import { APP_PRESETS, presetTheme, type PresetKey } from "@/lib/app-theme-presets";
 import { getCatalog } from "@/lib/storefront-data";
 import {
   canDeleteBrand,
@@ -450,15 +451,19 @@ type Result<T = undefined> = { ok: true; data: T } | { ok: false; error: string 
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
 /**
- * A new app, starting from the look the store already has.
+ * A new app, starting from the look the store already has — or from a preset.
  *
  * Copied rather than empty: the merchant has arranged a home screen once and
  * asking her to do it again for a second brand is asking for a job she has
  * done. Renaming it afterwards is one field; building it is an afternoon.
+ *
+ * A preset wins over the copy, because a second BRAND is the one case where
+ * copying is wrong: Montre built from BeautyBar starts as BeautyBar's wording
+ * and colours waiting to be deleted field by field.
  */
 export async function createBrand(
   name: string,
-  opts?: { copyFromThemeId?: string | null },
+  opts?: { copyFromThemeId?: string | null; preset?: PresetKey | null },
 ): Promise<Result<{ brandId: string; themeId: string }>> {
   if (!isSupabaseConfigured()) return fail("not_configured");
   const label = String(name ?? "").trim();
@@ -473,9 +478,14 @@ export async function createBrand(
     if (error || !data) return fail(notMigrated(error) ? "migration_missing" : error?.message ?? "insert_failed");
     const brandId = String((data as { id: string }).id);
 
-    // Whatever it is copying from, under the new app's own name.
-    const sourceId = String(opts?.copyFromThemeId ?? "").trim() || (await liveThemeId(null));
-    const source = sourceId ? await readTheme(sourceId) : null;
+    // A preset is already a whole theme; otherwise, whatever it is copying
+    // from, under the new app's own name.
+    const preset = presetTheme(opts?.preset);
+    let source: AppTheme | null = preset;
+    if (!source) {
+      const sourceId = String(opts?.copyFromThemeId ?? "").trim() || (await liveThemeId(null));
+      source = sourceId ? await readTheme(sourceId) : null;
+    }
     const made = await insertTheme(brandId, "Default", source, true);
     if (!made.ok) return made;
 
@@ -614,7 +624,7 @@ async function insertTheme(
  */
 export async function createTheme(
   appId: string,
-  opts?: { name?: string | null; copyFromThemeId?: string | null },
+  opts?: { name?: string | null; copyFromThemeId?: string | null; preset?: PresetKey | null },
 ): Promise<Result<{ themeId: string }>> {
   if (!isSupabaseConfigured()) return fail("not_configured");
   const brandId = String(appId ?? "").trim();
@@ -624,10 +634,15 @@ export async function createTheme(
     if (!brands.some((b) => b.id === brandId)) return fail("brand_not_found");
 
     const themes = await listThemes(brandId);
-    const sourceId =
-      String(opts?.copyFromThemeId ?? "").trim() || liveThemeOf(themes)?.id || themes[0]?.id || "";
-    const source = sourceId ? await readTheme(sourceId) : null;
-    const sourceName = themes.find((t) => t.id === sourceId)?.name ?? "Theme";
+    const preset = presetTheme(opts?.preset);
+    const sourceId = preset
+      ? ""
+      : String(opts?.copyFromThemeId ?? "").trim() || liveThemeOf(themes)?.id || themes[0]?.id || "";
+    const source = preset ?? (sourceId ? await readTheme(sourceId) : null);
+    // A preset names itself; a copy is named after what it copied.
+    const sourceName = preset
+      ? (APP_PRESETS[opts?.preset as PresetKey]?.en ?? "Theme")
+      : (themes.find((t) => t.id === sourceId)?.name ?? "Theme");
     const name =
       String(opts?.name ?? "").trim() ||
       duplicateName(
