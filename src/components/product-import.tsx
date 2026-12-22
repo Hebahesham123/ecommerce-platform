@@ -6,6 +6,8 @@ import {
   IMPORT_FIELDS,
   autoMap,
   findMojibake,
+  decodeCsvBytes,
+  repairRows,
   importStats,
   prepareRows,
   type ImportRow,
@@ -51,17 +53,27 @@ export function ProductImport({
       // Loaded on demand so the parser never ships in the initial bundle.
       const XLSX = await import("xlsx");
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: "array" });
+      // A CSV (or text) file is decoded here, in whatever encoding it was
+      // saved in; Excel files carry their own and go straight to the reader.
+      const isText =
+        /\.(csv|tsv|txt)$/i.test(file.name) || /^text\//.test(file.type);
+      const wb = isText
+        ? XLSX.read(decodeCsvBytes(buf), { type: "string", raw: true })
+        : XLSX.read(buf, { type: "array" });
       const sheet = wb.Sheets[wb.SheetNames[0]];
       if (!sheet) throw new Error(ar ? "الملف لا يحتوي على ورقة" : "The file has no sheet");
 
       // header:1 keeps the header row as data so columns can be re-mapped.
-      const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-        header: 1,
-        blankrows: false,
-        defval: "",
-        raw: false,
-      });
+      // Text that was garbled before it reached us (saved by Excel as plain
+      // CSV, or exported twice) is put back where it can be.
+      const rows = repairRows(
+        XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+          header: 1,
+          blankrows: false,
+          defval: "",
+          raw: false,
+        }),
+      );
       const head = (rows[0] ?? []).map((h) => String(h ?? ""));
       if (!head.length) throw new Error(ar ? "لا توجد عناوين أعمدة" : "No column headers found");
 
@@ -415,7 +427,7 @@ export function ProductImport({
       <input
         ref={inputRef}
         type="file"
-        accept=".xlsx,.xls,.csv,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        accept=".xlsx,.xls,.csv,.tsv,.txt,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
