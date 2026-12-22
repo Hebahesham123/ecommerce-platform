@@ -398,7 +398,7 @@ export async function checkMetaSetup(): Promise<R<HealthItem[]>> {
         await sendConversionEvent(
           cfg.pixelId,
           cfg.capiToken || token,
-          { event_name: "PageView", event_id: `check-${Date.now()}`, action_source: "website", event_source_url: `${site}/shop`, user_data: { client_user_agent: "BeautyBar setup check", client_ip_address: "127.0.0.1" } },
+          { event_name: "PageView", event_id: `check-${Date.now()}`, action_source: "website", event_source_url: `${site}/shop`, user_data: { client_user_agent: "Store setup check", client_ip_address: "127.0.0.1" } },
           cfg.testEventCode,
         );
         push({ key: "capi", status: cfg.capiEnabled ? "ok" : "warn", title: { ar: "أحداث الخادم (CAPI)", en: "Server events (CAPI)" }, detail: `test PageView accepted (code ${cfg.testEventCode})${cfg.capiEnabled ? "" : " · but server events are switched off"}` });

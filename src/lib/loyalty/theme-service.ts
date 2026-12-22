@@ -2,6 +2,7 @@ import "server-only";
 
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { DEFAULT_LOYALTY_THEME, normalizeLoyaltyTheme, type LoyaltyTheme } from "./theme";
+import { getStoreName } from "@/lib/store-name-server";
 
 /**
  * One row, like app_theme. A store has one Society.
@@ -49,11 +50,25 @@ export async function getLoyaltyTheme(): Promise<LoyaltyTheme> {
       .select("settings")
       .limit(1)
       .maybeSingle();
-    if (error) return DEFAULT_LOYALTY_THEME;
-    return normalizeLoyaltyTheme(data?.settings);
+    if (error) return withStoreBrand(DEFAULT_LOYALTY_THEME);
+    return withStoreBrand(normalizeLoyaltyTheme(data?.settings));
   } catch {
     return DEFAULT_LOYALTY_THEME;
   }
+}
+
+/**
+ * The line above the Society's title names the shop. The default wording was
+ * BeautyBar's ("BEAUTY BAR"); one build serves every store on the platform, so
+ * while a store has not written its own, it shows the store's name instead
+ * (Settings → General). A brand line the merchant typed is kept as it is.
+ */
+async function withStoreBrand(theme: LoyaltyTheme): Promise<LoyaltyTheme> {
+  const line = theme.words.brandLine.trim();
+  if (line && line !== DEFAULT_LOYALTY_THEME.words.brandLine) return theme;
+  const name = (await getStoreName()).toUpperCase();
+  if (!name) return theme;
+  return { ...theme, words: { ...theme.words, brandLine: name.slice(0, 40) } };
 }
 
 /**

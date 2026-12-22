@@ -8,7 +8,7 @@ import { IcSearch } from "@/components/icons";
 import { track } from "@/lib/shopper-client";
 
 export default function StorePage() {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const ar = lang === "ar";
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,7 +51,7 @@ export default function StorePage() {
       {/* Hero */}
       <div className="mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-brand-50 via-white to-slate-50 p-8 text-center">
         <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
-          {ar ? "بيوتي بار — أحدث صيحات الأناقة" : "BeautyBar — luxury, delivered"}
+          {ar ? `${t("brand")} — أحدث صيحات الأناقة` : `${t("brand")} — luxury, delivered`}
         </h1>
         <p className="mt-2 text-sm text-ink-muted">
           {ar ? "تسوّقي الآن · الدفع عند الاستلام · شحن لكل المحافظات" : "Shop now · Cash on delivery · Nationwide shipping"}

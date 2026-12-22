@@ -17,7 +17,8 @@ import { aiSeoMeta } from "@/app/(admin)/ai/actions";
  * sitemap and robots URLs search engines read.
  */
 export function SeoSettingsForm() {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
+  const brand = t("brand");
   const ar = lang === "ar";
   const [cfg, setCfg] = useState<SeoSettings>(DEFAULT_SEO);
   const [loading, setLoading] = useState(true);
@@ -115,7 +116,7 @@ export function SeoSettingsForm() {
               {field(
                 ar ? "اسم الموقع" : "Site name",
                 "siteName",
-                ar ? "بيوتي بار" : "BeautyBar",
+                brand,
                 ar
                   ? "اسم العلامة التجارية المستخدم في العناوين وبطاقات المشاركة"
                   : "Brand name used in titles, og:site_name and structured data",
@@ -123,7 +124,7 @@ export function SeoSettingsForm() {
               {field(
                 ar ? "لاحقة العنوان" : "Title suffix",
                 "titleSuffix",
-                ar ? "— بيوتي بار" : "— BeautyBar",
+                `— ${brand}`,
                 ar
                   ? "نص يُضاف إلى نهاية عناوين الصفحات (اختياري)"
                   : "Appended to the end of page titles (optional)",
@@ -188,7 +189,7 @@ export function SeoSettingsForm() {
               {field(
                 ar ? "حساب تويتر / X" : "Twitter / X handle",
                 "twitterHandle",
-                "@beautybar",
+                "@yourstore",
                 ar ? "يظهر في بطاقات تويتر (اختياري)" : "Shown in Twitter cards (optional)",
                 true,
               )}

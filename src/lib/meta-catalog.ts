@@ -2,6 +2,7 @@ import "server-only";
 import { getServerSupabase } from "@/lib/supabase/server";
 import { handleize } from "@/lib/storefront-data";
 import { metaContentId } from "@/lib/meta-ids";
+import { getStoreName } from "@/lib/store-name-server";
 
 /**
  * The store's products as Meta's catalog rows, one row per variant.
@@ -19,8 +20,18 @@ import { metaContentId } from "@/lib/meta-ids";
  * Only active variants with a price are listed, as on the storefront.
  */
 
-export const CATALOG_BRAND = "Fashion Beauty Bar";
 export const CATALOG_CURRENCY = "EGP";
+
+/**
+ * The brand Meta shows for a product with no vendor of its own: the shop's name
+ * (Settings → General), since one build serves every store on the platform.
+ * META_CATALOG_BRAND overrides it for a store whose catalog already carries a
+ * different brand (BeautyBar's is "Fashion Beauty Bar"), so its listings stay
+ * as they are.
+ */
+async function catalogBrand(): Promise<string> {
+  return (process.env.META_CATALOG_BRAND ?? "").trim() || (await getStoreName()) || "Store";
+}
 
 export type CatalogRow = {
   id: string;
@@ -73,6 +84,7 @@ export async function catalogRows(site: string): Promise<CatalogRow[]> {
     if (!data || data.length < 1000) break;
   }
 
+  const CATALOG_BRAND = await catalogBrand();
   const rows: CatalogRow[] = [];
   for (const it of items) {
     if ((it.status ?? "active") !== "active" || !(Number(it.price) > 0) || !it.image_url) continue;

@@ -108,7 +108,7 @@ export function SendingDomainCard({ ar, onChanged }: { ar: boolean; onChanged: (
       <div className="mt-4 flex flex-wrap items-end gap-2">
         <label className="block min-w-[16rem] flex-1">
           <span className="mb-1 block text-xs font-medium text-ink-muted">{L("Domain", "الدومين")}</span>
-          <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="beautybar.com" dir="ltr" className={input} disabled={!v.sesAvailable} />
+          <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="yourstore.com" dir="ltr" className={input} disabled={!v.sesAvailable} />
         </label>
         <button onClick={() => run("setup")} disabled={!v.sesAvailable || !domain.trim() || busy !== "" || domain.trim().toLowerCase() === s.domain} className="btn-primary h-10 px-4 text-sm disabled:opacity-40">
           {busy === "setup" ? "…" : s.domain ? L("Change domain", "تغيير الدومين") : L("Set up domain", "إضافة الدومين")}

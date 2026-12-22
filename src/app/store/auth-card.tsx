@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useI18n } from "@/lib/i18n";
 
 /**
  * Shopify's sign-in look for the store's login and sign-up: a plain, centred
@@ -11,12 +12,13 @@ import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, t
  * page.
  */
 export function AuthCard({ ar, children, footer }: { ar: boolean; children: ReactNode; footer?: ReactNode }) {
+  const { t } = useI18n();
   return (
     <div className="flex min-h-[70vh] items-start justify-center bg-[#f4f2ef] px-4 py-10 sm:items-center sm:py-16" dir={ar ? "rtl" : "ltr"}>
       <div className="w-full max-w-[420px]">
         <div className="rounded-xl bg-white px-6 pb-7 pt-8 shadow-[0_1px_3px_rgba(0,0,0,0.08),0_0_0_1px_rgba(0,0,0,0.04)] sm:px-8">
           <div className="mb-7 text-[22px] font-semibold tracking-[0.18em] text-[#2b1b10]" dir="ltr">
-            BEAUTY BAR
+            {t("brand").toUpperCase()}
           </div>
           {children}
         </div>

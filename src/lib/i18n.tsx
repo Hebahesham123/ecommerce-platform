@@ -16,7 +16,9 @@ export type Lang = "ar" | "en";
  * English is the optional fallback. Add keys here as new UI strings appear.
  */
 const dict = {
-  brand: { ar: "بيوتي بار", en: "BeautyBar" },
+  // The store's own name replaces this (LangProvider's `brand`); this shows only
+  // while a store has no name in Settings → General.
+  brand: { ar: "المتجر", en: "Store" },
   search: { ar: "ابحث عن طلب، منتج، عميل…", en: "Search orders, products, customers…" },
   greeting: { ar: "أهلاً، هبة", en: "Hi, Heba" },
 
@@ -81,7 +83,7 @@ const dict = {
 
   // Beauty Bar Society (loyalty)
   group_loyalty: { ar: "الولاء", en: "Loyalty" },
-  nav_loyalty: { ar: "بيوتي بار سوسايتي", en: "Beauty Bar Society" },
+  nav_loyalty: { ar: "سوسايتي", en: "Society" }, // "<store name> Society" once the store has a name
   nav_loyalty_rewards: { ar: "المكافآت", en: "Rewards" },
   nav_loyalty_members: { ar: "الأعضاء", en: "Members" },
   nav_loyalty_theme: { ar: "المظهر", en: "Theme" },
@@ -395,8 +397,8 @@ const dict = {
   app_make_default: { ar: "اجعله الافتراضي", en: "Make default" },
   app_bundle_id: { ar: "معرّف الحزمة", en: "Bundle id" },
   app_bundle_id_hint: {
-    ar: "مثل com.beautybar.app — لا يمكن تغييره بعد النشر في المتاجر",
-    en: "Like com.beautybar.app — it can never be changed once the app is published",
+    ar: "مثل com.yourstore.app — لا يمكن تغييره بعد النشر في المتاجر",
+    en: "Like com.yourstore.app — it can never be changed once the app is published",
   },
   app_theme_live: { ar: "مباشر", en: "Live" },
   app_theme_draft: { ar: "مسودة", en: "Draft" },
@@ -427,8 +429,8 @@ const dict = {
     en: "This is the app's only theme.",
   },
   app_bundle_err: {
-    ar: "معرّف الحزمة يقبل الحروف والأرقام والنقاط فقط، مثل com.beautybar.app",
-    en: "A bundle id takes letters, digits and dots only, like com.beautybar.app",
+    ar: "معرّف الحزمة يقبل الحروف والأرقام والنقاط فقط، مثل com.yourstore.app",
+    en: "A bundle id takes letters, digits and dots only, like com.yourstore.app",
   },
   app_brands_migration_missing: {
     ar: "شغّلي supabase/migrations/0094_app_brands.sql لإضافة تطبيقات ومظاهر متعددة.",
@@ -743,7 +745,12 @@ export function LangProvider({
   const value: Ctx = {
     lang,
     dir: lang === "ar" ? "rtl" : "ltr",
-    t: (k) => (k === "brand" && brand ? brand : dict[k][lang]),
+    t: (k) =>
+      k === "brand" && brand
+        ? brand
+        : k === "nav_loyalty" && brand
+          ? `${brand} ${lang === "ar" ? "سوسايتي" : "Society"}`
+          : dict[k][lang],
     toggle: () => setLang((l) => (l === "ar" ? "en" : "ar")),
     setLang,
   };
