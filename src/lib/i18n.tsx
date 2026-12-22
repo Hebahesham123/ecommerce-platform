@@ -322,6 +322,12 @@ const dict = {
   group_online_store: { ar: "المتجر الإلكتروني", en: "Online Store" },
   nav_online_store: { ar: "المتجر الإلكتروني", en: "Online Store" },
   nav_pages: { ar: "الصفحات", en: "Pages" },
+  nav_store_pages: { ar: "صفحات المتجر", en: "Shop pages" },
+  store_pages_title: { ar: "صفحات المتجر", en: "Shop pages" },
+  store_pages_subtitle: {
+    ar: "صفحات تكتبينها: من نحن، اتصل بنا، الأسئلة الشائعة. القوالب تربط بها عبر العنوان، فالعنوان هو المهم. أما سياسات الاسترجاع والشحن والخصوصية فمكانها الإعدادات ← السياسات.",
+    en: "Pages you write: About, Contact, FAQ. Themes link to them by address, so the address is what matters. Refund, shipping and privacy live in Settings → Policies.",
+  },
   nav_blog: { ar: "المدونة", en: "Blog" },
   nav_themes: { ar: "القوالب", en: "Themes" },
   nav_translate_adapt: { ar: "الترجمة والتكييف", en: "Translate & Adapt" },

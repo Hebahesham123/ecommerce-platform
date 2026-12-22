@@ -50,6 +50,7 @@ import { recordNudgeEvent } from "@/lib/nudge-service";
 import { offerScript } from "@/lib/offer-script";
 import { analyticsScript } from "@/lib/analytics-script";
 import { readSeoSettings, type SeoSettings } from "@/lib/seo-settings";
+import { pageForPath } from "@/lib/store-pages-server";
 import { BUILTIN_PAGE_TITLES } from "@/lib/theme-links";
 import { redirectedHandle } from "@/lib/product-redirects";
 import { createTranslator } from "@/lib/storefront-translate";
@@ -1669,6 +1670,22 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
       title,
       body: widgetPageBody(widgetSrc(originOf(req), path, linkMount), title),
     };
+  } else {
+    /*
+     * Pages the merchant wrote: /pages/<handle> (0102).
+     *
+     * Last, so it can never shadow the widgets above -- store_pages refuses
+     * their handles too, but the order is what actually guarantees it. A miss
+     * returns null and the path falls through to the route it would have
+     * taken before the table existed.
+     *
+     * /policies/<handle> is NOT read here. Settings > Policies owns that URL
+     * and theme-render-service serves it, but req.customPage is checked
+     * BEFORE the policies branch there -- so a page answering that prefix
+     * would silently shadow the text she edits. parsePagePath refuses it.
+     */
+    const written = await pageForPath(path);
+    if (written) customPage = written;
   }
 
   const res = await renderStorefront({
