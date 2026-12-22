@@ -9,7 +9,16 @@ import { PageHeader } from "@/components/page-header";
 import { Card, Badge } from "@/components/ui";
 import { ThemePreview } from "@/components/theme-preview";
 import { ThemeInspector } from "@/components/theme-inspector";
-import { IcUpload, IcEye, IcTrash, IcTheme, IcAlert, IcFile, IcLink } from "@/components/icons";
+import {
+  IcUpload,
+  IcDownload,
+  IcEye,
+  IcTrash,
+  IcTheme,
+  IcAlert,
+  IcFile,
+  IcLink,
+} from "@/components/icons";
 
 function ThemeThumb({ theme }: { theme: Theme }) {
   return (
@@ -208,6 +217,17 @@ export default function ThemesPage() {
                   <button className="btn-outline" onClick={() => setInspect(current)}>
                     <IcFile className="h-4 w-4" /> {t("inspect")}
                   </button>
+                  {/* A plain link, not an action: the browser saves a response
+                      that carries Content-Disposition, and a theme full of
+                      photography has no business travelling as base64 through
+                      the page. */}
+                  <a
+                    className="btn-outline"
+                    href={`/online-store/themes/${current.id}/download`}
+                    title={t("theme_download_hint")}
+                  >
+                    <IcDownload className="h-4 w-4" /> {t("download_theme")}
+                  </a>
                   <button className="btn-outline" onClick={() => onRename(current)}>
                     {t("rename")}
                   </button>
@@ -289,6 +309,13 @@ export default function ThemesPage() {
                   <button className="btn-ghost h-8 px-2 text-xs" onClick={() => setInspect(th)}>
                     {t("inspect")}
                   </button>
+                  <a
+                    className="btn-ghost h-8 px-2 text-xs"
+                    href={`/online-store/themes/${th.id}/download`}
+                    title={t("theme_download_hint")}
+                  >
+                    <IcDownload className="h-3.5 w-3.5" /> {t("download_theme")}
+                  </a>
                   <button
                     className="btn-ghost ms-auto h-8 px-2 text-xs text-rose-600 hover:bg-rose-50 disabled:opacity-60"
                     onClick={() => onDelete(th.id)}

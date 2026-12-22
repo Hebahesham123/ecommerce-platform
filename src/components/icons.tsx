@@ -198,6 +198,12 @@ export const IcUpload = (p: P) => (
     <path d="M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3" />
   </svg>
 );
+export const IcDownload = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 4v12M7 11l5 5 5-5" />
+    <path d="M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3" />
+  </svg>
+);
 /** The Society "signature" mark (a four-point sparkle, ✦). */
 export const IcSignature = (p: P) => (
   <svg {...base(p)}>

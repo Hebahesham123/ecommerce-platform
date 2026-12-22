@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n, type DictKey } from "@/lib/i18n";
 import type { Brand, ThemeRow } from "@/lib/app-brands";
 import { isBadBundleId } from "@/lib/app-brands";
@@ -8,6 +8,8 @@ import { APP_PRESETS, PRESET_KEYS, type PresetKey } from "@/lib/app-theme-preset
 import {
   addBrand,
   addTheme,
+  exportAppTheme,
+  importAppTheme,
   loadAppThemes,
   makeDefaultBrand,
   publishAppTheme,
@@ -19,7 +21,17 @@ import {
 } from "./actions";
 import { PageHeader } from "@/components/page-header";
 import { Card, Badge } from "@/components/ui";
-import { IcPlus, IcTheme, IcEye, IcTrash, IcCode, IcAlert, IcMobile } from "@/components/icons";
+import {
+  IcPlus,
+  IcTheme,
+  IcEye,
+  IcTrash,
+  IcCode,
+  IcAlert,
+  IcMobile,
+  IcDownload,
+  IcUpload,
+} from "@/components/icons";
 
 /**
  * App → Themes.
@@ -48,6 +60,10 @@ const ERRORS: Record<string, DictKey> = {
   last_theme: "app_theme_err_last",
   bad_bundle_id: "app_bundle_err",
   migration_missing: "app_brands_migration_missing",
+  theme_file_unreadable: "theme_file_unreadable",
+  theme_file_wrong_kind: "theme_file_wrong_kind",
+  theme_file_too_new: "theme_file_too_new",
+  theme_file_too_big: "theme_file_too_big",
 };
 
 export default function AppThemesPage() {
@@ -59,6 +75,9 @@ export default function AppThemesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Which app an upload is going into, since one input serves every row. */
+  const [importInto, setImportInto] = useState<string | null>(null);
+  const importRef = useRef<HTMLInputElement>(null);
 
   async function load() {
     const res = await loadAppThemes();
@@ -143,6 +162,46 @@ export default function AppThemesPage() {
     run(`theme:${th.id}`, () => removeAppTheme(th.id));
   }
 
+  /**
+   * The theme as a file on her computer.
+   *
+   * Not run() — this one has nothing to reload afterwards, and showing the row
+   * as busy while a few kilobytes are zipped would be a spinner nobody sees.
+   */
+  async function onDownloadTheme(th: ThemeRow) {
+    setBusy(`theme:${th.id}`);
+    setError(null);
+    const res = await exportAppTheme(th.id);
+    setBusy(null);
+    if (!res.ok) {
+      const code = String(res.error ?? "");
+      setError(ERRORS[code] ? t(ERRORS[code]) : code);
+      return;
+    }
+    // Base64 back into bytes: an action returns a value, not a stream.
+    const bytes = Uint8Array.from(atob(res.data.base64), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = res.data.name;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function onImport(b: Brand) {
+    setImportInto(b.id);
+    importRef.current?.click();
+  }
+
+  async function onImportFile(file: File) {
+    const appId = importInto;
+    if (!appId) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    await run(`brand:${appId}`, () => importAppTheme(appId, fd));
+    setImportInto(null);
+  }
+
   return (
     <>
       <PageHeader
@@ -175,6 +234,21 @@ export default function AppThemesPage() {
             ))}
           </div>
         }
+      />
+
+      {/* One input for every app's Import button; importInto says which. The
+          value is cleared on the way out so choosing the same file twice in a
+          row still fires a change event. */}
+      <input
+        ref={importRef}
+        type="file"
+        accept=".zip,.json,application/zip,application/json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) onImportFile(f);
+        }}
       />
 
       {error && (
@@ -231,6 +305,17 @@ export default function AppThemesPage() {
                         <IcPlus className="h-3.5 w-3.5" /> {APP_PRESETS[key][ar ? "ar" : "en"]}
                       </button>
                     ))}
+                    {/* The other half of Download, on the app rather than on
+                        a theme: a file has to arrive somewhere, and which app
+                        it lands in is the only thing the file cannot say. */}
+                    <button
+                      className="btn-ghost h-8 px-2 text-xs"
+                      onClick={() => onImport(b)}
+                      disabled={busy === `brand:${b.id}`}
+                      title={t("app_theme_download_hint")}
+                    >
+                      <IcUpload className="h-3.5 w-3.5" /> {t("import_theme")}
+                    </button>
                     <button className="btn-ghost h-8 px-2 text-xs" onClick={() => onRenameBrand(b)}>
                       {t("rename")}
                     </button>
@@ -320,6 +405,14 @@ export default function AppThemesPage() {
                           >
                             <IcCode className="h-3.5 w-3.5" /> {ar ? "كود" : "Code"}
                           </a>
+                          <button
+                            className="btn-ghost h-8 px-2 text-xs disabled:opacity-60"
+                            onClick={() => onDownloadTheme(th)}
+                            disabled={busy === `theme:${th.id}`}
+                            title={t("app_theme_download_hint")}
+                          >
+                            <IcDownload className="h-3.5 w-3.5" /> {t("download_theme")}
+                          </button>
                           <button
                             className="btn-ghost h-8 px-2 text-xs"
                             onClick={() => onRenameTheme(th)}
