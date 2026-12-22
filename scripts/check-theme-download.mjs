@@ -112,8 +112,27 @@ ok("the real name survives in filename*", arabic.includes(encodeURIComponent("م
 // Header injection: a quote or a newline in a theme name must not end up
 // shaping the response's headers.
 const nasty = attachmentHeader('a"; x=1\r\nSet-Cookie: y=2.zip');
-ok("a quote cannot close the plain form early", (nasty.match(/"/g) ?? []).length === 2, nasty);
 ok("a newline cannot add a header", !/[\r\n]/.test(nasty), JSON.stringify(nasty));
+/*
+ * A quote on its OWN, which is the case the one above quietly does not test.
+ *
+ * A name carrying \r\n is already not printable ASCII, so the ASCII-range
+ * check catches it and the stripping never runs. A plain `Heba"s theme` is
+ * every byte printable, goes through as the plain form, and a quote there
+ * closes `filename="` early -- a malformed header rather than an injected one,
+ * but still a download the browser will not name correctly. Found by a
+ * mutation that deleted the stripping and passed.
+ */
+const quoted = attachmentHeader('Heba"s theme.zip');
+ok("a quote cannot close the plain form early", (quoted.match(/"/g) ?? []).length === 2, quoted);
+ok(
+  "and the plain value carries neither a quote nor a semicolon",
+  (() => {
+    const v = attachmentHeader('a"; b.zip').match(/filename="([^"]*)"/)?.[1] ?? null;
+    return v !== null && !v.includes('"') && !v.includes(";");
+  })(),
+  attachmentHeader('a"; b.zip'),
+);
 
 // =============================================================================
 console.log("\n-- Refusing a download before it starts --");
@@ -289,8 +308,12 @@ ok("and a short zip says so", /DOWNLOAD-NOTES\.txt/.test(route));
 ok("a zip with nothing in it is an error, not an empty download", /got === 0/.test(route));
 
 console.log("\n-- The app's export and import --");
-ok("export guards on requireAdmin", /export async function exportAppTheme[\s\S]{0,260}?await requireAdmin\(\)/.test(appActions));
-ok("import guards on requireAdmin", /export async function importAppTheme[\s\S]{0,260}?await requireAdmin\(\)/.test(appActions));
+// Named explicitly as well as guarded. A guard loop only checks whatever it
+// finds, so an action renamed out from under it is one it never has to guard
+// -- that exact mutation walked through an earlier version of this suite.
+ok("both actions exist under the names the screen calls", /export async function exportAppTheme\(/.test(appActions) && /export async function importAppTheme\(/.test(appActions));
+ok("export guards on requireAdmin", /export async function exportAppTheme\([\s\S]{0,260}?await requireAdmin\(\)/.test(appActions));
+ok("import guards on requireAdmin", /export async function importAppTheme\([\s\S]{0,260}?await requireAdmin\(\)/.test(appActions));
 ok("export writes theme.json", /zip\.file\(THEME_FILE_NAME, buildThemeFile\(/.test(appActions));
 ok("export writes the note too", /zip\.file\(THEME_README_NAME, themeReadme\(/.test(appActions));
 // The name carries both, or two brands' "Default" themes both arrive as
@@ -303,7 +326,9 @@ ok("import refuses a file that is not a theme", /if \(!parsed\.ok\) return \{ ok
 ok("import finds theme.json anywhere in the zip", /pickThemeFile\(Object\.keys\(zip\.files\)\)/.test(appActions));
 ok("a bare theme.json is accepted too", /\\\.json\$\/i\.test\(file\.name\)/.test(appActions));
 ok("an unopenable zip is a message, not a crash", /catch \{[\s\S]{0,90}?theme_file_unreadable/.test(appActions));
-ok("the app project zip is refused by size rather than unzipped", /file\.size > 4_000_000/.test(appActions));
+// Anchored to the closing paren: without it, the mutation that raised the cap
+// to 4_000_000_000 still matched this regex and passed.
+ok("the app project zip is refused by size rather than unzipped", /file\.size > 4_000_000\)/.test(appActions));
 ok("the imported name cannot collide", /importedThemeName\(/.test(appActions));
 
 // An import must never overwrite: it is how a wrong edit gets undone, so it
