@@ -704,6 +704,7 @@ const LangContext = createContext<Ctx | null>(null);
 export function LangProvider({
   children,
   initialLang,
+  brand,
 }: {
   children: ReactNode;
   /**
@@ -712,6 +713,12 @@ export function LangProvider({
    * there is no flash of the wrong one — and localStorage must not override it.
    */
   initialLang?: Lang;
+  /**
+   * The shop's own name (Settings → General), read on the server. t("brand")
+   * gives it in both languages, so the menu and breadcrumbs name this store,
+   * not a fixed one: one build serves every store on the platform.
+   */
+  brand?: string;
 }) {
   // English is the default; Arabic is one tap away in the top bar and is
   // remembered per browser.
@@ -736,7 +743,7 @@ export function LangProvider({
   const value: Ctx = {
     lang,
     dir: lang === "ar" ? "rtl" : "ltr",
-    t: (k) => dict[k][lang],
+    t: (k) => (k === "brand" && brand ? brand : dict[k][lang]),
     toggle: () => setLang((l) => (l === "ar" ? "en" : "ar")),
     setLang,
   };

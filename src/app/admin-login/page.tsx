@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { safeNext } from "@/lib/admin-session";
-import { getServerSupabase } from "@/lib/supabase/server";
+import { getStoreName } from "@/lib/store-name-server";
 
 export const dynamic = "force-dynamic";
 
@@ -19,14 +19,7 @@ export const dynamic = "force-dynamic";
 const FALLBACK_NAME = "Dashboard";
 
 async function storeName(): Promise<string> {
-  try {
-    const { data } = await getServerSupabase().from("store_settings").select("data").eq("id", "default").maybeSingle();
-    const all = (data?.data ?? {}) as Record<string, unknown>;
-    const general = (all.general ?? {}) as Record<string, unknown>;
-    return String(general.store_name ?? all.store_name ?? "").trim().slice(0, 60) || FALLBACK_NAME;
-  } catch {
-    return FALLBACK_NAME;
-  }
+  return (await getStoreName()) || FALLBACK_NAME;
 }
 
 export async function generateMetadata(): Promise<Metadata> {

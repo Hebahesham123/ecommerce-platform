@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { LangProvider, type Lang } from "@/lib/i18n";
 import { getDomainVerificationCode, getPixelSnippet } from "@/lib/meta-pixel";
 import { getGa4Snippet, getGscMeta } from "@/lib/ga4";
+import { getStoreName } from "@/lib/store-name-server";
 
 // Tajawal, from files in this repository rather than from Google.
 //
@@ -66,10 +67,11 @@ const playfair = localFont({
   fallback: ["Georgia", "Times New Roman", "serif"],
 });
 
-export const metadata: Metadata = {
-  title: "BeautyBar · لوحة التحكم",
-  description: "BeautyBar commerce admin dashboard",
-};
+// The shop's own name, not a fixed one: one build serves every store.
+export async function generateMetadata(): Promise<Metadata> {
+  const name = (await getStoreName()) || "Dashboard";
+  return { title: `${name} · لوحة التحكم`, description: `${name} commerce admin dashboard` };
+}
 
 export default async function RootLayout({
   children,
@@ -93,7 +95,7 @@ export default async function RootLayout({
 
   // Google Analytics 4 + Search Console, configured in Analytics → Website.
   // Read and injected exactly like the pixel — the merchant's own, or nothing.
-  const [ga4, gscMeta] = await Promise.all([getGa4Snippet(), getGscMeta()]);
+  const [ga4, gscMeta, brand] = await Promise.all([getGa4Snippet(), getGscMeta(), getStoreName()]);
 
   return (
     <html
@@ -127,7 +129,7 @@ export default async function RootLayout({
             Liquid storefront, where these land in <head> (theme-render-service). */}
         {ga4 && <div dangerouslySetInnerHTML={{ __html: ga4 }} />}
         {gscMeta && <div dangerouslySetInnerHTML={{ __html: gscMeta }} />}
-        <LangProvider initialLang={initialLang}>{children}</LangProvider>
+        <LangProvider initialLang={initialLang} brand={brand || undefined}>{children}</LangProvider>
       </body>
     </html>
   );
