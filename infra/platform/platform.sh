@@ -16,6 +16,7 @@
 #   platform.sh setup                one-time: connect the front door (idempotent)
 #   platform.sh portal <domain>      the one sign-in page for every store's owner
 #   platform.sh health               cron, every 5 min: restart a stuck database API
+#   platform.sh share <slug>|--all   give stores BeautyBar's shared connections (AI, Meta app)
 #
 # BeautyBar itself is not a platform store: it stays in /opt/store as before (it is
 # still listed on the shared sign-in page).
@@ -341,6 +342,7 @@ OTP_WEBHOOK_URL=http://127.0.0.1:9/not-set-up
 ORDER_RELAY_WEBHOOK_URL=http://127.0.0.1:9/not-set-up
 EOF
   set_portal_link "$dir/web.env"
+  share_env "$dir/web.env" "$domain"
 
   cat >"$dir/s3.json" <<EOF
 {
@@ -528,6 +530,42 @@ cmd_password() {
   echo "New password: cat $STORES/$s/OWNER-PASSWORD"
 }
 
+# ---------------------------------------------------------------------------- share --
+# The connections every store uses from BeautyBar, decided on 2026-12-22: AI writing and
+# translation (BeautyBar's AI key, billed to it) and the Meta app behind "Connect
+# Facebook/Instagram" (each store still connects its own page, Instagram and catalog).
+# Copied line for line from BeautyBar's web.env, so a key BeautyBar rotates reaches the
+# stores on the next "share --all". Never shared: sign-in codes and the order relay
+# (BeautyBar's n8n and WhatsApp number), Firebase (each app has its own), ad accounts.
+SHARED_VARS="ANTHROPIC_API_KEY OPENAI_API_KEY AI_PROVIDER AI_MODEL META_APP_ID META_APP_SECRET META_CONFIG_ID META_GRAPH_VERSION"
+SHARED_NOTE="# Shared from BeautyBar by platform.sh share: AI writing, and the Meta app."
+share_env() { # web.env domain
+  local f=$1 domain=$2 v line tmp
+  tmp=$(mktemp)
+  grep -vE "^($(tr ' ' '|' <<<"$SHARED_VARS")|META_PUBLIC_URL)=" "$f" | grep -vxF "$SHARED_NOTE" >"$tmp" || true
+  {
+    echo "$SHARED_NOTE"
+    for v in $SHARED_VARS; do
+      line=$(grep -m1 -E "^$v=." "$FRONT/web.env" || true)
+      if [ -n "$line" ]; then echo "$line"; fi
+    done
+    # The Meta app sends the owner back to the store's own address after connecting.
+    echo "META_PUBLIC_URL=https://$domain"
+  } >>"$tmp"
+  cat "$tmp" >"$f"
+  rm -f "$tmp"
+}
+
+cmd_share() {
+  local target=${1:-} s list
+  if [ "$target" = "--all" ]; then list=$(stores); else need_store "$target"; list=$target; fi
+  for s in $list; do
+    share_env "$STORES/$s/web.env" "$(conf "$s" DOMAIN)"
+    if is_open "$s"; then dc "$s" up -d --no-deps --force-recreate web >/dev/null 2>&1; wait_web "$s" || say "warning: $s's website did not answer yet"; fi
+    say "share $s: AI and Meta app connected"
+  done
+}
+
 # --------------------------------------------------------------------------- health --
 # From cron every 5 minutes. PostgREST (the database API) can get stuck with its
 # connection pool full of connections the database no longer has: every read and save
@@ -593,5 +631,6 @@ case "${1:-}" in
   delete) cmd_delete "${2:-}" "${3:-}" ;;
   portal) cmd_portal "${2:-}" ;;
   health) cmd_health ;;
-  *) sed -n '2,22p' "$0"; exit 1 ;;
+  share) cmd_share "${2:-}" ;;
+  *) sed -n '2,23p' "$0"; exit 1 ;;
 esac
