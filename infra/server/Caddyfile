@@ -49,7 +49,6 @@
 	# ADMIN_GATE_USER / ADMIN_GATE_HASH come from /opt/store/.env; the hash is
 	# `caddy hash-password` output, base64-encoded (no "$" for docker compose to eat).
 	@admin {
-		path /
 		path /dashboard /dashboard/* /orders /orders/* /products /products/*
 		path /collections /collections/* /inventory /inventory/* /customers /customers/*
 		path /discounts /discounts/* /payments /payments/* /settings /settings/*
