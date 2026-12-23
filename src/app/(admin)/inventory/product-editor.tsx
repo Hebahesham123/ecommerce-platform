@@ -4,6 +4,7 @@ import { ProductAnalyticsPanel } from "./product-analytics";
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
   type Dispatch,
@@ -12,6 +13,7 @@ import {
 import { useI18n, egp, num } from "@/lib/i18n";
 import {
   type InventoryItem,
+  type Level,
   type Location,
   type ProductStatus,
   profit,
@@ -19,7 +21,6 @@ import {
   levelAt,
 } from "@/lib/inventory";
 import {
-  createItem,
   createItems,
   updateItem,
   deleteItems,
@@ -115,6 +116,19 @@ export function ProductEditor({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  /** A second click (or Enter) while a save is running must not start another. */
+  const savingRef = useRef(false);
+  /**
+   * Variants this editor has already inserted, by their key in the form (the
+   * option combination, "single", or a new row's key), with the product the
+   * database put them in. If a later step of Save fails, the next Save updates
+   * these same rows instead of inserting the variants a second time.
+   */
+  const createdRef = useRef<{ ids: Record<string, string>; productId: string | null; name: string }>({
+    ids: {},
+    productId: null,
+    name: "",
+  });
 
   const defaultLoc = useMemo(
     () => locations.find((l) => l.isDefault) ?? locations[0],
@@ -337,6 +351,9 @@ export function ProductEditor({
       return { ...d, images, imageUrl: images[0] };
     });
   }
+  function addImages(urls: string[]) {
+    for (const u of urls) addImage(u);
+  }
   function removeImage(url: string) {
     setDraft((d) => {
       const images = d.images.filter((x) => x !== url);
@@ -390,70 +407,186 @@ export function ProductEditor({
     [draft, combos, ar],
   );
 
+  // ---- Unsaved changes -------------------------------------------------------
+  // Everything the form edits, as it stood when it opened. The SEO and the
+  // other language's text load later, so they are compared with what loaded.
+  const snapshot = () => JSON.stringify([draft, options, overrides, added, removed, edits, assigned]);
+  const openedAs = useRef<string | null>(null);
+  useEffect(() => {
+    openedAs.current = snapshot();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  function isDirty(): boolean {
+    return (
+      (openedAs.current !== null && snapshot() !== openedAs.current) ||
+      seo.seoTitle !== (seoLoaded?.seoTitle ?? "") ||
+      seo.seoDescription !== (seoLoaded?.seoDescription ?? "") ||
+      !sameText(other, otherLoaded)
+    );
+  }
+  /** X and Cancel: ask first, but only when something would be lost. */
+  function requestClose() {
+    if (
+      isDirty() &&
+      !window.confirm(
+        ar
+          ? "توجد تغييرات لم تُحفظ وستُفقد عند الإغلاق. متابعة الإغلاق؟"
+          : "There are unsaved changes. Close and discard them?",
+      )
+    )
+      return;
+    onClose();
+  }
+
+  // ---- Pricing for every variant ----------------------------------------------
+  const variantCount = isNew ? 0 : live.length + added.length;
+  /** The price pair last copied to every variant; the note shows while it is still the one typed. */
+  const [priceCopied, setPriceCopied] = useState<string | null>(null);
+  const pricePair = `${draft.price ?? ""}|${draft.compareAtPrice ?? ""}`;
+  /** Copy the Pricing section's price and compare-at price into every variant row. Written on Save. */
+  function applyPriceToAll() {
+    const price = draft.price == null ? "" : String(draft.price);
+    const compare = draft.compareAtPrice == null ? "" : String(draft.compareAtPrice);
+    setEdits((e) => {
+      const next = { ...e };
+      for (const s of live) if (s.id !== draft.id) next[s.id] = { ...editOf(s), price, compare };
+      return next;
+    });
+    setAdded((a) => a.map((v) => ({ ...v, price, compare })));
+    setPriceCopied(pricePair);
+  }
+
   // ---- Save ------------------------------------------------------------------
+  /**
+   * Insert the variants not created yet and update the ones an earlier,
+   * failed Save already created - with what the form says now, stock
+   * included. Rows created earlier that are no longer in the form (a new
+   * variant row cancelled, an option value removed) are deleted, after the
+   * inserts so the product is never left empty in between.
+   */
+  async function writeVariants(
+    rows: { key: string; item: InventoryItem; stock: { locationId: string; onHand: number }[] }[],
+    pinTo: string | null,
+  ): Promise<string | null> {
+    const c = createdRef.current;
+    for (const r of rows) {
+      const id = c.ids[r.key];
+      if (!id) continue;
+      const u = await updateItem(id, r.item);
+      if (!u.ok) return u.error;
+      for (const s of r.stock) {
+        const l = await setLevel(id, s.locationId, { onHand: s.onHand });
+        if (!l.ok) return `stock_not_saved:${l.error}`;
+      }
+    }
+    const missing = rows.filter((r) => !c.ids[r.key]);
+    if (missing.length) {
+      const res = await createItems(missing.map((r) => (pinTo ? { ...r.item, productId: pinTo } : r.item)));
+      if (!res.ok) return res.error;
+      // Recorded before anything else can fail, so a retry never inserts these again.
+      missing.forEach((r, i) => {
+        if (res.data.ids[i]) c.ids[r.key] = res.data.ids[i];
+      });
+      c.productId = c.productId ?? res.data.productIds.find(Boolean) ?? null;
+      if (res.data.stockError) return `stock_not_saved:${res.data.stockError}`;
+    }
+    const keep = new Set(rows.map((r) => r.key));
+    const gone = Object.keys(c.ids).filter((k) => !keep.has(k));
+    if (gone.length) {
+      const d = await deleteItems(gone.map((k) => c.ids[k]));
+      if (!d.ok) return d.error;
+      for (const k of gone) delete c.ids[k];
+    }
+    return null;
+  }
+
   async function save() {
+    if (savingRef.current) return;
     if (!draft.productName.trim()) {
       setErr("name_required");
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setErr(null);
+    try {
+      await runSave();
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
 
+  async function runSave() {
     const withMedia: InventoryItem = {
       ...draft,
       imageUrl: draft.images[0] ?? draft.imageUrl ?? "",
     };
 
+    /** One option combination of a new product, as it will be inserted. */
+    const newVariantItem = (combo: string[], i: number): InventoryItem => {
+      const key = combo.join(" / ");
+      const o = ov(key);
+      const qty = Math.max(0, Math.round(Number(o.qty) || 0));
+      const own = imagesFor(key);
+      return {
+        ...withMedia,
+        images: own,
+        imageUrl: own[0] ?? "",
+        variantTitle: key,
+        sku: o.sku.trim() || (draft.sku?.trim() ? `${draft.sku.trim()}-${i + 1}` : null),
+        price: o.price.trim() ? Number(o.price) : draft.price,
+        compareAtPrice: o.compare.trim() ? Number(o.compare) : draft.compareAtPrice,
+        levels:
+          qty > 0 && defaultLoc
+            ? [
+                {
+                  locationId: defaultLoc.id,
+                  onHand: qty,
+                  committed: 0,
+                  incoming: 0,
+                  available: qty,
+                },
+              ]
+            : [],
+      };
+    };
+
     let savedId: string | null = isNew ? null : draft.id;
-    if (isNew && multiVariant) {
-      const items: InventoryItem[] = combos.map((combo, i) => {
-        const key = combo.join(" / ");
-        const o = ov(key);
-        const qty = Math.max(0, Math.round(Number(o.qty) || 0));
-        const own = imagesFor(key);
-        return {
-          ...withMedia,
-          images: own,
-          imageUrl: own[0] ?? "",
-          variantTitle: key,
-          sku: o.sku.trim() || (draft.sku?.trim() ? `${draft.sku.trim()}-${i + 1}` : null),
-          price: o.price.trim() ? Number(o.price) : draft.price,
-          compareAtPrice: o.compare.trim() ? Number(o.compare) : draft.compareAtPrice,
-          levels:
-            qty > 0 && defaultLoc
-              ? [
-                  {
-                    locationId: defaultLoc.id,
-                    onHand: qty,
-                    committed: 0,
-                    incoming: 0,
-                    available: qty,
-                  },
-                ]
-              : [],
-        };
-      });
-      const res = await createItems(items);
-      if (!res.ok) return fail(res.error);
-      savedId = res.data.ids[0] ?? null;
+    if (isNew) {
+      const c = createdRef.current;
+      const newName = draft.productName.trim();
+      // Renamed after an earlier attempt created the product: rename it the
+      // way an existing product is renamed, so the variants move together.
+      if (c.productId && c.name && newName !== c.name && Object.keys(c.ids).length) {
+        const named = await renameProduct(c.productId, newName);
+        if (!named.ok) return fail(named.error);
+        c.name = newName;
+      }
+      const stockAt = (qty: number) => (defaultLoc ? [{ locationId: defaultLoc.id, onHand: qty }] : []);
+      const rows = multiVariant
+        ? combos.map((combo, i) => {
+            const item = newVariantItem(combo, i);
+            return { key: combo.join(" / "), item, stock: stockAt(item.levels[0]?.onHand ?? 0) };
+          })
+        : [
+            {
+              key: "single",
+              item: combos.length === 1 ? { ...withMedia, variantTitle: combos[0].join(" / ") } : withMedia,
+              stock: draft.levels.map((l: Level) => ({ locationId: l.locationId, onHand: l.onHand })),
+            },
+          ];
+      const e = await writeVariants(rows, c.productId);
+      // The name the product was created under, kept even when a later step
+      // failed, so a rename before the retry goes through renameProduct.
+      if (!c.name && Object.keys(c.ids).length) c.name = newName;
+      if (e) return fail(e);
+      const ids = rows.map((r) => c.ids[r.key]);
+      savedId = ids[0] ?? null;
       // The pictures are stored on the product and linked to the variants
       // that show them, which is also what makes images/image_url above the
       // database's own projection rather than two copies that can disagree.
-      const linked = await setVariantImages(
-        res.data.ids.map((id, i) => ({ itemId: id, urls: imagesFor(combos[i].join(" / ")) })),
-      );
-      if (!linked.ok) return fail(linked.error);
-    } else if (isNew) {
-      const single =
-        combos.length === 1
-          ? { ...withMedia, variantTitle: combos[0].join(" / ") }
-          : withMedia;
-      const res = await createItem(single);
-      if (!res.ok) return fail(res.error);
-      savedId = res.data.id;
-      const linked = await setVariantImages([
-        { itemId: res.data.id, urls: single.images },
-      ]);
+      const linked = await setVariantImages(rows.map((r, i) => ({ itemId: ids[i], urls: r.item.images })));
       if (!linked.ok) return fail(linked.error);
     } else {
       // Every variant needs a name the shopper can pick, and two with the
@@ -519,8 +652,9 @@ export function ProductEditor({
       }
 
       // Variants added, pinned to this product, with the pictures ticked for
-      // them and their opening stock at the default location.
-      if (added.length) {
+      // them and their opening stock at the default location. Rows an
+      // earlier, failed Save already inserted are updated, not inserted again.
+      if (added.length || Object.keys(createdRef.current.ids).length) {
         const rows: InventoryItem[] = added.map((v, i) => {
           const pics = imagesFor(v.key);
           const qty = Math.max(0, Math.round(Number(v.qty) || 0));
@@ -540,10 +674,17 @@ export function ProductEditor({
                 : [],
           };
         });
-        const c = await createItems(rows);
-        if (!c.ok) return fail(c.error);
+        const e = await writeVariants(
+          rows.map((r, i) => ({
+            key: added[i].key,
+            item: r,
+            stock: defaultLoc ? [{ locationId: defaultLoc.id, onHand: r.levels[0]?.onHand ?? 0 }] : [],
+          })),
+          draft.productId,
+        );
+        if (e) return fail(e);
         const l = await setVariantImages(
-          c.data.ids.map((id, i) => ({ itemId: id, urls: rows[i].images })),
+          rows.map((r, i) => ({ itemId: createdRef.current.ids[added[i].key], urls: r.images })),
         );
         if (!l.ok) return fail(l.error);
       }
@@ -570,7 +711,8 @@ export function ProductEditor({
       for (const l of draft.levels) {
         const orig = item.levels.find((o) => o.locationId === l.locationId);
         if (!orig || orig.onHand !== l.onHand) {
-          await setLevel(draft.id, l.locationId, { onHand: l.onHand });
+          const r = await setLevel(draft.id, l.locationId, { onHand: l.onHand });
+          if (!r.ok) return fail(`stock_not_saved:${r.error}`);
         }
       }
     }
@@ -603,19 +745,60 @@ export function ProductEditor({
       const s = await saveProductTranslations(savedId, next);
       if (!s.ok) return fail(s.error);
     }
-    setSaving(false);
     onSaved();
   }
   function fail(error: string) {
     setErr(error);
-    setSaving(false);
+  }
+
+  /** The Save error as a sentence, shown under the sticky header next to the Save button. */
+  function errorText(err: string): string {
+    return (
+      err === "name_required"
+      ? ar
+        ? "اسم المنتج مطلوب"
+        : "Product name is required"
+      : err === "variants_differ"
+        ? ar
+          ? "حُفظ المنتج، لكن لم تُحفظ الترجمة: تنويعات هذا المنتج تختلف عن بياناته، وحفظ الترجمة كان سيستبدل وصفها. يحتاج تطبيق migration 0089 على الخادم."
+          : "The product was saved, but not its translation: its variants differ from the product, and saving the translation would have replaced their description. Migration 0089 needs applying on the server."
+      : err === "variant_title_required"
+        ? ar
+          ? "كل تنويعة تحتاج اسماً (مثل: أحمر / M)"
+          : "Every variant needs a name (e.g. Red / M)"
+      : err === "variant_title_duplicate"
+        ? ar
+          ? "يوجد تنويعتان بنفس الاسم — يلزم تغيير أحدهما"
+          : "Two variants have the same name — change one of them"
+      : err === "name_has_no_letters"
+        ? ar
+          ? "الاسم لا يحتوي على حروف أو أرقام يمكن استخدامها في العنوان"
+          : "That name has no letters or numbers to build an address from"
+        : err.startsWith("handle_taken:")
+          ? ar
+            ? `هذا الاسم يعطي نفس عنوان المنتج "${err.slice("handle_taken:".length)}". يلزم اختيار اسم مختلف.`
+            : `That name gives the same address as "${err.slice("handle_taken:".length)}". Choose a different name.`
+          : err.startsWith("no_product_for_variant:")
+            ? ar
+              ? "هذه التنويعة غير مرتبطة بمنتج — يلزم حفظ المنتج أولاً"
+              : "This variant is not attached to a product yet — save the product first"
+            : err.startsWith("stock_not_saved:")
+              ? ar
+                ? `حُفظت التنويعات، لكن لم تُحفظ كمية المخزون (${err.slice("stock_not_saved:".length)}). يمكن الضغط على «حفظ» مرة أخرى للمحاولة، ولن تتكرر التنويعات.`
+                : `The variants were saved, but not their stock (${err.slice("stock_not_saved:".length)}). Press Save again to retry; the variants will not be duplicated.`
+            : err === "not_configured"
+              ? t("supabase_missing")
+              : err
+    );
   }
 
   const picker = picking ? (
     <ImagePicker
       value=""
       ar={ar}
-      title={ar ? "أضيفي صورة" : "Add a picture"}
+      title={ar ? "إضافة صور" : "Add pictures"}
+      multiple
+      onChangeMany={addImages}
       onChange={(url) => addImage(url)}
       onClose={() => setPicking(false)}
     />
@@ -633,9 +816,10 @@ export function ProductEditor({
       <div className="flex min-h-full justify-center p-2 sm:p-4">
         <div className="w-full max-w-5xl xl:max-w-7xl 2xl:max-w-[1600px] rounded-2xl bg-surface-page shadow-xl">
           {/* Sticky header */}
-          <div className="sticky top-0 z-10 flex items-center justify-between gap-3 rounded-t-2xl border-b border-line bg-surface/95 px-5 py-3 backdrop-blur">
+          <div className="sticky top-0 z-10 rounded-t-2xl border-b border-line bg-surface/95 backdrop-blur">
+          <div className="flex items-center justify-between gap-3 px-5 py-3">
             <div className="flex items-center gap-3">
-              <button onClick={onClose} className="btn-ghost h-9 w-9 p-0">
+              <button onClick={requestClose} className="btn-ghost h-9 w-9 p-0">
                 <IcX className="h-4 w-4" />
               </button>
               <h2 className="text-base font-bold text-ink">
@@ -671,13 +855,21 @@ export function ProductEditor({
                 <option value="draft">{t("st_draft")}</option>
                 <option value="archived">{t("st_archived")}</option>
               </select>
-              <button onClick={onClose} className="btn-outline h-9">
+              <button onClick={requestClose} className="btn-outline h-9">
                 {t("cancel")}
               </button>
               <button onClick={save} disabled={saving} className="btn-primary h-9">
                 {saving ? t("saving") : t("save_product")}
               </button>
             </div>
+          </div>
+          {/* Right under the Save button, so a failed save is seen without
+              scrolling to the end of a long form. */}
+          {err && (
+            <p role="alert" className="border-t border-rose-200 bg-rose-50 px-5 py-2 text-sm text-rose-700">
+              {errorText(err)}
+            </p>
+          )}
           </div>
 
           {/* How the product is doing: seen, added, bought, returned. */}
@@ -756,6 +948,22 @@ export function ProductEditor({
                     />
                   </Field>
                 </div>
+                {variantCount > 1 && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-page px-3 py-2 text-xs text-ink-soft">
+                    <span>
+                      {ar
+                        ? `هذا السعر للتنويعة المفتوحة فقط: «${titleOf(draft) || "افتراضي"}». أسعار باقي التنويعات في جدول التنويعات.`
+                        : `This price is for the open variant only: "${titleOf(draft) || "Default"}". The other variants' prices are in the Variants table.`}
+                      {priceCopied === pricePair &&
+                        (ar
+                          ? " نُسخ السعر إلى كل التنويعات، ويُحفظ عند الضغط على «حفظ»."
+                          : " Copied to every variant; it is written when you press Save.")}
+                    </span>
+                    <button type="button" onClick={applyPriceToAll} className="btn-outline h-8 px-3 text-xs">
+                      {ar ? "تطبيق على كل التنويعات" : "Apply to all variants"}
+                    </button>
+                  </div>
+                )}
                 {(prof != null || marg != null) && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {prof != null && (
@@ -1437,41 +1645,6 @@ export function ProductEditor({
             </div>
           </div>
 
-          {err && (
-            <p className="px-5 pb-4 text-sm text-rose-600">
-              {err === "name_required"
-                ? ar
-                  ? "اسم المنتج مطلوب"
-                  : "Product name is required"
-                : err === "variants_differ"
-                  ? ar
-                    ? "حُفظ المنتج، لكن لم تُحفظ الترجمة: تنويعات هذا المنتج تختلف عن بياناته، وحفظ الترجمة كان سيستبدل وصفها. يحتاج تطبيق migration 0089 على الخادم."
-                    : "The product was saved, but not its translation: its variants differ from the product, and saving the translation would have replaced their description. Migration 0089 needs applying on the server."
-                : err === "variant_title_required"
-                  ? ar
-                    ? "كل تنويعة تحتاج اسماً (مثل: أحمر / M)"
-                    : "Every variant needs a name (e.g. Red / M)"
-                : err === "variant_title_duplicate"
-                  ? ar
-                    ? "يوجد تنويعتان بنفس الاسم — غيّري أحدهما"
-                    : "Two variants have the same name — change one of them"
-                : err === "name_has_no_letters"
-                  ? ar
-                    ? "الاسم لا يحتوي على حروف أو أرقام يمكن استخدامها في العنوان"
-                    : "That name has no letters or numbers to build an address from"
-                  : err.startsWith("handle_taken:")
-                    ? ar
-                      ? `هذا الاسم يعطي نفس عنوان المنتج "${err.slice("handle_taken:".length)}". اختاري اسماً مختلفاً.`
-                      : `That name gives the same address as "${err.slice("handle_taken:".length)}". Choose a different name.`
-                    : err.startsWith("no_product_for_variant:")
-                      ? ar
-                        ? "هذه التنويعة غير مرتبطة بمنتج — احفظي المنتج أولاً"
-                        : "This variant is not attached to a product yet — save the product first"
-                      : err === "not_configured"
-                        ? t("supabase_missing")
-                        : err}
-            </p>
-          )}
         </div>
       </div>
     </div>

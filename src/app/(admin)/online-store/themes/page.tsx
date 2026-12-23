@@ -44,6 +44,11 @@ export default function ThemesPage() {
   const [preview, setPreview] = useState<Theme | null>(null);
   const [inspect, setInspect] = useState<Theme | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** Sent here by a product's Preview button when no theme is published. */
+  const [noThemeNotice, setNoThemeNotice] = useState(false);
+  useEffect(() => {
+    setNoThemeNotice(new URLSearchParams(window.location.search).get("notice") === "no_published_theme");
+  }, []);
 
   async function load() {
     setLoading(true);
@@ -137,6 +142,19 @@ export default function ThemesPage() {
           e.target.value = "";
         }}
       />
+
+      {noThemeNotice && !current && (
+        <Card className="mb-4 flex items-center gap-3 bg-amber-50/60 p-3.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface text-amber-600 shadow-card">
+            <IcAlert className="h-4 w-4" />
+          </span>
+          <span className="text-sm font-medium text-amber-800">
+            {lang === "ar"
+              ? "لا يوجد قالب منشور بعد. لمعاينة المنتجات يلزم نشر قالب أولاً."
+              : "No theme is published yet. Publish a theme first to preview products."}
+          </span>
+        </Card>
+      )}
 
       {error === "not_configured" ? (
         <Card className="mb-4 flex items-center gap-3 bg-amber-50/60 p-3.5">

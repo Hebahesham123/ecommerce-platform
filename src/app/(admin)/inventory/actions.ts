@@ -293,6 +293,10 @@ export async function listInventory(): Promise<ActionResult<InventoryItem[]>> {
         .from("inventory_items")
         .select("*, inventory_levels(*)", { count: "exact" })
         .order("created_at", { ascending: true })
+        // Variants created together share created_at, so without a
+        // tie-breaker their order - and with it the product's main photo -
+        // could change from one load to the next.
+        .order("id", { ascending: true })
         .range(from, from + PAGE_SIZE - 1);
 
     // The first page also says how many there are, so the rest are fetched
@@ -319,9 +323,45 @@ export async function listInventory(): Promise<ActionResult<InventoryItem[]>> {
   }
 }
 
+/**
+ * Write the starting stock of freshly created variants.
+ *
+ * An upsert, like setLevel: the seed trigger normally leaves a zero row per
+ * location, but an update against a row that is not there changes nothing and
+ * says nothing - which is how typed stock could vanish. Every failure is
+ * collected and returned, so the caller can say so instead of showing 0.
+ */
+async function writeStartingLevels(
+  supabase: ReturnType<typeof getServerSupabase>,
+  rows: { id: string; levels: Level[] }[],
+): Promise<string | undefined> {
+  const failed: string[] = [];
+  for (const r of rows) {
+    for (const lv of r.levels) {
+      if (lv.onHand === 0 && lv.committed === 0 && lv.incoming === 0) continue;
+      const { error } = await supabase.from("inventory_levels").upsert(
+        {
+          item_id: r.id,
+          location_id: lv.locationId,
+          on_hand: Math.max(0, Math.round(lv.onHand)),
+          committed: Math.max(0, Math.round(lv.committed)),
+          incoming: Math.max(0, Math.round(lv.incoming)),
+        },
+        { onConflict: "item_id,location_id" },
+      );
+      if (error) failed.push(error.message);
+    }
+  }
+  return failed.length ? [...new Set(failed)].join("; ") : undefined;
+}
+
+/**
+ * `stockError` is set when the variant was created but its starting stock
+ * could not be written: the id is real and must not be inserted again.
+ */
 export async function createItem(
   item: InventoryItem,
-): Promise<ActionResult<{ id: string }>> {
+): Promise<ActionResult<{ id: string; productId: string | null; stockError?: string }>> {
   await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
@@ -330,26 +370,16 @@ export async function createItem(
     const { data, error } = await supabase
       .from("inventory_items")
       .insert(itemToRow(item))
-      .select("id")
+      .select("id, product_id")
       .single();
     if (error) return { ok: false, error: error.message };
     const id = String(data.id);
+    const productId = data.product_id == null ? null : String(data.product_id);
     // A DB trigger seeds a zero level per location; apply any provided starts.
-    for (const lv of item.levels) {
-      if (lv.onHand === 0 && lv.committed === 0 && lv.incoming === 0) continue;
-      await supabase
-        .from("inventory_levels")
-        .update({
-          on_hand: lv.onHand,
-          committed: lv.committed,
-          incoming: lv.incoming,
-        })
-        .eq("item_id", id)
-        .eq("location_id", lv.locationId);
-    }
+    const stockError = await writeStartingLevels(supabase, [{ id, levels: item.levels }]);
     invalidateCatalog();
     revalidatePath("/inventory");
-    return { ok: true, data: { id } };
+    return { ok: true, data: { id, productId, stockError } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -362,11 +392,13 @@ export async function createItem(
  */
 export async function createItems(
   items: InventoryItem[],
-): Promise<ActionResult<{ count: number; ids: string[] }>> {
+): Promise<
+  ActionResult<{ count: number; ids: string[]; productIds: (string | null)[]; stockError?: string }>
+> {
   await requireAdmin();
   forgetInventory();
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
-  if (items.length === 0) return { ok: true, data: { count: 0, ids: [] } };
+  if (items.length === 0) return { ok: true, data: { count: 0, ids: [], productIds: [] } };
   try {
     const supabase = getServerSupabase();
     const { data, error } = await supabase
@@ -379,31 +411,21 @@ export async function createItems(
           i.productId ? { ...itemToRow(i), product_id: i.productId } : itemToRow(i),
         ),
       )
-      .select("id");
+      .select("id, product_id");
     if (error) return { ok: false, error: error.message };
     const ids = (data ?? []).map((r) => String(r.id));
+    const productIds = (data ?? []).map((r) => (r.product_id == null ? null : String(r.product_id)));
 
     // Apply any provided starting levels, matched by insert order.
-    for (let i = 0; i < ids.length; i++) {
-      const drafted = items[i]?.levels ?? [];
-      for (const lv of drafted) {
-        if (lv.onHand === 0 && lv.committed === 0 && lv.incoming === 0) continue;
-        await supabase
-          .from("inventory_levels")
-          .update({
-            on_hand: lv.onHand,
-            committed: lv.committed,
-            incoming: lv.incoming,
-          })
-          .eq("item_id", ids[i])
-          .eq("location_id", lv.locationId);
-      }
-    }
+    const stockError = await writeStartingLevels(
+      supabase,
+      ids.map((id, i) => ({ id, levels: items[i]?.levels ?? [] })),
+    );
     invalidateCatalog();
     revalidatePath("/inventory");
     // The ids come back in insert order, so the caller can give each variant
     // the pictures it was ticked for.
-    return { ok: true, data: { count: ids.length, ids } };
+    return { ok: true, data: { count: ids.length, ids, productIds, stockError } };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

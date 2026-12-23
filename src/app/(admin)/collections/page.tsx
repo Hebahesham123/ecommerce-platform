@@ -106,9 +106,13 @@ export default function CollectionsPage() {
   const kpis = useMemo(() => {
     const published = collections.filter((c) => c.isPublished).length;
     const automatic = collections.filter((c) => c.ruleType !== "manual").length;
+    // Distinct products in at least one collection, the automatic ones
+    // included, counted the same way as each collection's own number.
     const grouped = new Set(
       collections.flatMap((c) =>
-        c.ruleType === "manual" ? c.products.map((p) => p.productName) : [],
+        c.ruleType === "manual"
+          ? c.products.map((p) => p.productName).filter((n) => byName.has(n))
+          : catalog.filter((p) => matchesCollection(matchable(p), c)).map((p) => p.productName),
       ),
     ).size;
     return [
@@ -117,7 +121,7 @@ export default function CollectionsPage() {
       { label: t("coll_kpi_automatic"), value: num(automatic, lang) },
       { label: t("coll_kpi_grouped"), value: num(grouped, lang) },
     ];
-  }, [collections, t, lang]);
+  }, [collections, catalog, byName, t, lang]);
 
   async function onDelete(c: Collection) {
     if (!window.confirm(ar ? `حذف "${c.title}"؟` : `Delete "${c.title}"?`)) return;

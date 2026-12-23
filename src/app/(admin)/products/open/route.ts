@@ -48,7 +48,8 @@ export async function GET(req: Request) {
   if (mode === "view" && (row.status ?? "active") === "active") return go(`/shop${page}`);
 
   const themeId = await getPublishedThemeId();
-  if (!themeId) return go("/online-store/themes");
+  // No published theme, so nothing to preview in: say so on the Themes page.
+  if (!themeId) return go("/online-store/themes?notice=no_published_theme");
   return go(`/online-store/themes/${encodeURIComponent(themeId)}/preview${page}`);
 }
 
