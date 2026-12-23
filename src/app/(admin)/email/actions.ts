@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite, requireAnySection } from "@/lib/admin-guard";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import {
   starterTemplates,
@@ -112,7 +112,7 @@ const toTemplate = (r: Row): EmailTemplate => ({
 });
 
 export async function listTemplatesAction(): Promise<R<EmailTemplate[]>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     await seedOnce();
@@ -125,7 +125,7 @@ export async function listTemplatesAction(): Promise<R<EmailTemplate[]>> {
 }
 
 export async function getTemplateAction(id: string): Promise<R<EmailTemplate | null>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   await seedOnce().catch(() => {});
   const { data, error } = await getServerSupabase().from("email_templates").select("*").eq("id", id).maybeSingle();
@@ -134,7 +134,7 @@ export async function getTemplateAction(id: string): Promise<R<EmailTemplate | n
 }
 
 export async function saveTemplateAction(t: EmailTemplate): Promise<R<EmailTemplate>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   if (!t?.id || String(t.id).length > 80) return { ok: false, error: "bad_id" };
   const row = {
@@ -153,7 +153,7 @@ export async function saveTemplateAction(t: EmailTemplate): Promise<R<EmailTempl
 
 /** A new email from a starter: its footer gets the brand's social links when it has none. */
 export async function createTemplateAction(t: EmailTemplate): Promise<R<EmailTemplate>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const brand = await readEmailBrand();
   const socials = Object.fromEntries(Object.entries(brand.socials).filter(([, v]) => v));
@@ -164,7 +164,7 @@ export async function createTemplateAction(t: EmailTemplate): Promise<R<EmailTem
 }
 
 export async function deleteTemplateAction(id: string): Promise<R> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const { error } = await getServerSupabase().from("email_templates").delete().eq("id", id);
   return error ? { ok: false, error: error.message } : { ok: true, data: undefined };
@@ -175,7 +175,8 @@ export async function deleteTemplateAction(id: string): Promise<R> {
 /* ---------------------------------------------------------------- */
 
 export async function listSegmentsAction(): Promise<R<Segment[]>> {
-  await requireAdmin();
+    // Segments are built on the Customers screen.
+  await requireAnySection(["marketing", "customers"], false);
   if (!isSupabaseConfigured()) return notReady;
   try {
     await seedOnce();
@@ -197,7 +198,8 @@ export async function listSegmentsAction(): Promise<R<Segment[]>> {
 }
 
 export async function saveSegmentAction(s: Segment): Promise<R> {
-  await requireAdmin();
+    // Segments are built on the Customers screen.
+  await requireAnySection(["marketing", "customers"], true);
   if (!isSupabaseConfigured()) return notReady;
   const { error } = await getServerSupabase()
     .from("email_segments")
@@ -209,7 +211,8 @@ export async function saveSegmentAction(s: Segment): Promise<R> {
 }
 
 export async function deleteSegmentAction(id: string): Promise<R> {
-  await requireAdmin();
+    // Segments are built on the Customers screen.
+  await requireAnySection(["marketing", "customers"], true);
   if (!isSupabaseConfigured()) return notReady;
   const { error } = await getServerSupabase().from("email_segments").delete().eq("id", id);
   return error ? { ok: false, error: error.message } : { ok: true, data: undefined };
@@ -250,7 +253,7 @@ export type CampaignInput = {
 };
 
 export async function listCampaignsAction(): Promise<R<{ campaigns: CampaignView[]; attributionDays: number }>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     const { data, error } = await getServerSupabase().from("email_campaigns").select("*").order("created_at", { ascending: false }).limit(500);
@@ -309,14 +312,14 @@ async function upsertCampaign(input: CampaignInput, extra: Record<string, unknow
 
 /** For the editor's preview: the shop details a footer shows. */
 export async function shopInfoAction(): Promise<R<Record<string, string>>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   return { ok: true, data: await shopInfo() };
 }
 
 /** For the editor: what "Dynamic" product sections will show right now, by dynamicKey. */
 export async function dynamicProductsAction(keys: string[] = ["newest"]): Promise<R<Record<string, EmailProduct[]>>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     return { ok: true, data: await dynamicLists(keys.slice(0, 20).map(String)) };
@@ -327,7 +330,7 @@ export async function dynamicProductsAction(keys: string[] = ["newest"]): Promis
 
 /** Every product, drafts included, for the product pickers. */
 export async function pickerProductsAction(): Promise<R<PickerProduct[]>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     return { ok: true, data: await pickerProducts() };
@@ -337,7 +340,7 @@ export async function pickerProductsAction(): Promise<R<PickerProduct[]>> {
 }
 
 export async function giftCardProductsAction(): Promise<R<PickerProduct[]>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     return { ok: true, data: await giftCardProducts() };
@@ -347,7 +350,7 @@ export async function giftCardProductsAction(): Promise<R<PickerProduct[]>> {
 }
 
 export async function pickerCollectionsAction(): Promise<R<Awaited<ReturnType<typeof pickerCollections>>>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     return { ok: true, data: await pickerCollections() };
@@ -358,7 +361,7 @@ export async function pickerCollectionsAction(): Promise<R<Awaited<ReturnType<ty
 
 /** Whether the products and discounts an email uses can still be bought / applied. */
 export async function catalogStatusAction(refs: { products: string[]; discounts: string[] }): Promise<R<CatalogStatus>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     return { ok: true, data: await catalogStatus((refs.products ?? []).slice(0, 200).map(String), (refs.discounts ?? []).slice(0, 50).map(String)) };
@@ -372,7 +375,7 @@ export async function catalogStatusAction(refs: { products: string[]; discounts:
 /* ---------------------------------------------------------------- */
 
 export async function getBrandAction(): Promise<R<EmailBrand>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   return { ok: true, data: await readEmailBrand() };
 }
@@ -381,7 +384,7 @@ const hex = (v: unknown, d: string) => (typeof v === "string" && /^#[0-9a-f]{3,8
 const txt = (v: unknown, max = 300) => String(v ?? "").trim().slice(0, max);
 
 export async function saveBrandAction(input: EmailBrand): Promise<R<EmailBrand>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const socials: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.socials ?? {})) {
@@ -437,7 +440,7 @@ async function checkReady(input: CampaignInput, tpl: EmailTemplate | null): Prom
 }
 
 export async function saveCampaignDraftAction(input: CampaignInput): Promise<R<string>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     return await upsertCampaign(input, { status: "draft", scheduled_at: null });
@@ -454,7 +457,7 @@ const EDITABLE: CampaignStatus[] = ["draft", "scheduled", "failed", "cancelled"]
  * template: the newest one of this template that can still change, or a new draft.
  */
 export async function openDraftAction(templateId: string): Promise<R<DraftView>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     const sb = getServerSupabase();
@@ -497,7 +500,7 @@ export async function openDraftAction(templateId: string): Promise<R<DraftView>>
  * and go into the campaign with Review → Update schedule.
  */
 export async function syncCampaignAction(input: CampaignInput): Promise<R> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   if (!input.id) return { ok: true, data: undefined };
   try {
@@ -514,7 +517,7 @@ export async function syncCampaignAction(input: CampaignInput): Promise<R> {
 
 /** Send now (`at` empty) or schedule for `at` (an ISO time in the future). */
 export async function sendCampaignAction(input: CampaignInput, at: string | null): Promise<R<{ id: string; recipients: number; scheduled: boolean }>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     const blocked = sendBlocker();
@@ -554,7 +557,7 @@ export async function sendCampaignAction(input: CampaignInput, at: string | null
 }
 
 export async function cancelCampaignAction(id: string): Promise<R> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const sb = getServerSupabase();
   const { data, error } = await sb.from("email_campaigns").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", id).in("status", ["scheduled", "sending"]).select("id");
@@ -566,7 +569,7 @@ export async function cancelCampaignAction(id: string): Promise<R> {
 }
 
 export async function deleteCampaignAction(id: string): Promise<R> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const { data, error } = await getServerSupabase().from("email_campaigns").delete().eq("id", id).in("status", ["draft", "cancelled", "failed"]).select("id");
   if (error) return { ok: false, error: error.message };
@@ -575,7 +578,7 @@ export async function deleteCampaignAction(id: string): Promise<R> {
 }
 
 export async function audienceCountAction(segmentId: string | null): Promise<R<{ recipients: number; audience: number; suppressed: number }>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const r = await recipientsFor(segmentId || null);
   if (!r.ok) return r;
@@ -586,12 +589,12 @@ export async function audienceCountAction(segmentId: string | null): Promise<R<{
 /** `to` may hold up to 5 addresses, separated by commas, spaces or new lines. */
 /** The signed-in staff member's address for the Send test dialog, when the login is one. */
 export async function staffEmailAction(): Promise<string> {
-  const who = await requireAdmin();
+  const who = await requireAdmin("marketing");
   return isEmail(who) ? who.toLowerCase() : "";
 }
 
 export async function sendTestAction(input: CampaignInput, to: string): Promise<R<{ sent: number; viaMailbox: boolean }>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const list = [...new Set(String(to ?? "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
   if (!list.length || list.some((x) => !isEmail(x))) return { ok: false, error: "bad_email" };
@@ -627,7 +630,7 @@ export async function sendTestAction(input: CampaignInput, to: string): Promise<
 }
 
 export async function suppressionsAction(): Promise<R<{ email: string; reason: string; at: string }[]>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const { data, error } = await getServerSupabase().from("email_suppressions").select("email,reason,created_at").order("created_at", { ascending: false }).limit(1000);
   if (error) return { ok: false, error: error.message };
@@ -635,7 +638,7 @@ export async function suppressionsAction(): Promise<R<{ email: string; reason: s
 }
 
 export async function resubscribeAction(email: string): Promise<R> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const { error } = await getServerSupabase().from("email_suppressions").delete().eq("email", String(email).toLowerCase());
   return error ? { ok: false, error: error.message } : { ok: true, data: undefined };
@@ -665,13 +668,13 @@ async function smtpRow(): Promise<{ all: Record<string, unknown>; smtp: Record<s
 
 /** The store's default UTMs (Email → Sender → Default UTMs), for every email that has no values of its own. */
 export async function getUtmDefaultsAction(): Promise<R<UtmDefaults>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   return { ok: true, data: await readUtmDefaults() };
 }
 
 export async function saveUtmDefaultsAction(input: UtmDefaults): Promise<R> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const clean = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, "-").slice(0, UTM_MAX);
   const { all } = await smtpRow();
@@ -684,7 +687,7 @@ export async function saveUtmDefaultsAction(input: UtmDefaults): Promise<R> {
 
 /** The mailbox, without its password: the page only learns whether one is saved. */
 export async function getSenderAction(): Promise<R<SenderView>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   // The store's own mailbox only: what marketing email sends with.
   const { smtp } = await smtpRow();
@@ -732,7 +735,7 @@ function senderFromInput(input: SenderInput, savedPass: unknown) {
 }
 
 export async function saveSenderAction(input: SenderInput): Promise<R> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const { all, smtp } = await smtpRow();
   const parsed = senderFromInput(input, smtp.pass);
@@ -754,7 +757,7 @@ export async function saveSenderAction(input: SenderInput): Promise<R> {
  * can say what to check; the password never appears in either.
  */
 export async function testSenderAction(to: string, input?: SenderInput | null): Promise<R<{ unsaved: boolean }>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isEmail(to)) return { ok: false, error: "bad_email" };
   const name = await shopName();
   const shop = name.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -814,7 +817,7 @@ async function transportView(domain: DomainStatus | null): Promise<TransportView
 }
 
 export async function getTransportAction(): Promise<R<TransportView>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   try {
     const t = await readTransportSettings();
@@ -827,7 +830,7 @@ export async function getTransportAction(): Promise<R<TransportView>> {
 
 /** The store's sending domain: create the identity in SES and return the DNS records. */
 export async function setupDomainAction(domain: string): Promise<R<TransportView>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   if (!cleanDomain(domain)) return { ok: false, error: "bad_domain" };
   const r = await setupSesDomain(domain);
@@ -838,7 +841,7 @@ export async function setupDomainAction(domain: string): Promise<R<TransportView
 
 /** "Check": ask SES again whether the records are in place. */
 export async function checkDomainAction(): Promise<R<TransportView>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const r = await checkSesDomain();
   if (!r.ok) return r;
@@ -847,7 +850,7 @@ export async function checkDomainAction(): Promise<R<TransportView>> {
 
 /** Which provider campaigns use, and the From address on the domain. */
 export async function saveTransportAction(input: { driver: "smtp" | "ses"; fromEmail: string }): Promise<R<TransportView>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   if (!isSupabaseConfigured()) return notReady;
   const t = await readTransportSettings();
   const fromEmail = String(input.fromEmail ?? "").trim().toLowerCase();

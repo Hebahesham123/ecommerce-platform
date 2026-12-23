@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { useI18n } from "@/lib/i18n";
 import { SECTIONS } from "@/lib/settings";
+import { useViewer } from "@/components/viewer-context";
+import { OWNER_ONLY_SETTINGS } from "@/lib/permissions";
 import {
   IcSettings, IcOverview, IcCash, IcCustomers, IcOrders, IcCourier,
   IcDiscount, IcBell, IcGlobe, IcContent,
@@ -24,11 +26,18 @@ export function sectionIcon(name: string) {
 export function SettingsShell({ children }: { children: ReactNode }) {
   const { t, lang } = useI18n();
   const pathname = usePathname();
+  const viewer = useViewer();
+  // Users, plan and billing are the owner's. An admin runs the shop; they do
+  // not hand out roles or change what the shop is paying. The server refuses
+  // these addresses too — this only keeps them off the menu.
+  const visible = SECTIONS.filter(
+    (s) => !OWNER_ONLY_SETTINGS.includes(s.key) || viewer.canManageUsers,
+  );
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-[240px_1fr]">
       <aside className="hidden lg:block">
         <div className="sticky top-20 space-y-0.5">
-          {SECTIONS.map((s) => {
+          {visible.map((s) => {
             const Icon = sectionIcon(s.icon);
             const active = pathname === `/settings/${s.key}`;
             return (

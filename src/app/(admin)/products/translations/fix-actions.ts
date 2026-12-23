@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { currentActor } from "@/lib/audit";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { invalidateCatalog, forgetProductDetail } from "@/lib/storefront-data";
@@ -148,7 +148,7 @@ function validFix(key: string, action: string, replacement: string): string | nu
  * listed together, the family with the biggest group first.
  */
 export async function getFixGroups(): Promise<R<FixGroups>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const scoped = await syncIsScoped(getServerSupabase());
@@ -188,7 +188,7 @@ export async function getFixGroups(): Promise<R<FixGroups>> {
 
 /** What would change for the first products of a group, and what would be left out and why. No writes. */
 export async function previewFix(key: string, action: FixAction, replacement = ""): Promise<R<FixPreview>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const bad = validFix(key, action, replacement);
   if (bad) return { ok: false, error: bad };
@@ -260,7 +260,7 @@ async function writeTexts(id: string, from: Texts, to: Texts, productRow: boolea
 
 /** Apply a fix to the whole group. Recorded first; nothing changes if the record fails. */
 export async function applyFix(key: string, action: FixAction, replacement = ""): Promise<R<{ changed: number; skipped: number; id: number }>> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const bad = validFix(key, action, replacement);
   if (bad) return { ok: false, error: bad };
@@ -300,7 +300,7 @@ export async function applyFix(key: string, action: FixAction, replacement = "")
 
 /** The last 20 bulk fixes, newest first, each marked once undone. */
 export async function listFixes(): Promise<R<FixRecord[]>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const sb = getServerSupabase();
@@ -336,7 +336,7 @@ export async function listFixes(): Promise<R<FixRecord[]>> {
  * its edit (each write checks the text is still the fix's), and is counted.
  */
 export async function undoFix(id: number): Promise<R<{ restored: number; kept: number }>> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!Number.isInteger(id) || id <= 0) return { ok: false, error: "bad_id" };
   try {

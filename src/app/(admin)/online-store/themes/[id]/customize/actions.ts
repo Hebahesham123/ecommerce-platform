@@ -20,7 +20,7 @@ import {
 } from "@/lib/theme-schema";
 
 import type { LinkTargets } from "@/components/link-picker";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -63,7 +63,7 @@ function withWhere(e: unknown, context: Record<string, unknown>): string {
 }
 
 export async function loadCustomizer(themeId: string): Promise<ActionResult<CustomizerData>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -125,7 +125,7 @@ export async function saveCustomization(
   themeId: string,
   customization: ThemeCustomization,
 ): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -152,7 +152,7 @@ export async function saveCustomization(
 }
 
 export async function resetCustomization(themeId: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -179,7 +179,7 @@ export async function scanPageLinks(
   themeId: string,
   path: string,
 ): Promise<ActionResult<FoundLink[]>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     let found: FoundLink[] = [];

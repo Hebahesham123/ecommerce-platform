@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import {
   formatGiftCardCode,
   giftCardCodeHash,
@@ -83,7 +83,7 @@ export async function issueGiftCard(input: {
   customerPhone?: string | null;
   note?: string | null;
 }): Promise<ActionResult<{ cardId: string; code: string; last4: string }>> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 
   const amount = Number(input.amount);
@@ -138,7 +138,7 @@ export async function issueGiftCard(input: {
 }
 
 export async function listGiftCards(): Promise<ActionResult<GiftCard[]>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -155,7 +155,7 @@ export async function listGiftCards(): Promise<ActionResult<GiftCard[]>> {
 
 /** One card's ledger: every movement, which is the only record of its balance. */
 export async function giftCardHistory(cardId: string): Promise<ActionResult<GiftCardMovement[]>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -190,7 +190,7 @@ export async function adjustGiftCard(
   amount: number,
   note: string,
 ): Promise<ActionResult<{ remaining: number }>> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!Number.isFinite(Number(amount)) || Number(amount) === 0) {
     return { ok: false, error: "amount_must_not_be_zero" };
@@ -223,7 +223,7 @@ export async function setGiftCardDisabled(
   cardId: string,
   disabled: boolean,
 ): Promise<ActionResult> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -271,7 +271,7 @@ export async function setGiftCardDisabled(
 export async function replaceGiftCard(
   cardId: string,
 ): Promise<ActionResult<{ cardId: string; code: string; last4: string; remaining: number }>> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -317,7 +317,7 @@ export async function refundToGiftCard(
   amount: number,
   refundToken: string,
 ): Promise<ActionResult<{ credited: number; cards: { last4: string; amount: number }[] }>> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
     return { ok: false, error: "amount_must_be_positive" };
@@ -358,7 +358,7 @@ export async function refundToGiftCard(
 export async function giftCardRefundCapacity(
   orderNumber: string,
 ): Promise<ActionResult<{ capacity: number; cards: { last4: string; net: number }[] }>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

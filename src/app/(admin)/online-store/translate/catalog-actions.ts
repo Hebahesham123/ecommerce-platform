@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { readAiConfig } from "@/lib/ai";
 import { writeAudit } from "@/lib/audit";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
@@ -75,7 +75,7 @@ function guard(kind: unknown, locale: unknown): string | null {
 export type CatalogProgress = Record<CatalogKind, ReturnType<typeof kindProgress> | null>;
 
 export async function getCatalogProgress(locale: string): Promise<R<CatalogProgress>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
@@ -97,7 +97,7 @@ export async function listCatalogItems(
   offset: number,
   limit: number,
 ): Promise<R<CatalogPage>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   const bad = guard(kind, locale);
   if (bad) return { ok: false, error: bad };
   try {
@@ -122,7 +122,7 @@ export type CatalogField = FieldState & {
 export type CatalogItem = { id: string; handle: string; label: string; kind: CatalogKind; fields: CatalogField[] };
 
 export async function getCatalogItem(kind: CatalogKind, id: string, locale: string): Promise<R<CatalogItem>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   const bad = guard(kind, locale);
   if (bad) return { ok: false, error: bad };
   try {
@@ -155,7 +155,7 @@ export async function saveCatalogItem(
   locale: string,
   values: Record<string, string>,
 ): Promise<R<{ saved: string[]; cleared: string[]; rejected: { field: string; reason: string }[] }>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("online_store");
   const bad = guard(kind, locale);
   if (bad) return { ok: false, error: bad };
   try {
@@ -189,7 +189,7 @@ export async function saveCatalogItem(
 }
 
 export async function approveCatalogFields(kind: CatalogKind, id: string, locale: string, fields: string[]): Promise<R<{ approved: number }>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("online_store");
   const bad = guard(kind, locale);
   if (bad) return { ok: false, error: bad };
   try {
@@ -247,7 +247,7 @@ export type CatalogEstimate = {
 
 /** What a run would use, before it starts: fields, how many the memory answers, and the cap left today. */
 export async function estimateCatalogAuto(kind: CatalogKind, locale: string, scope: CatalogScope): Promise<R<CatalogEstimate>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   const bad = guard(kind, locale);
   if (bad) return { ok: false, error: bad };
   try {
@@ -308,7 +308,7 @@ export type CatalogRun = {
  * overwritten; rejected answers write nothing and are reported.
  */
 export async function runCatalogAuto(kind: CatalogKind, locale: string, scope: CatalogScope): Promise<R<CatalogRun>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("online_store");
   const bad = guard(kind, locale);
   if (bad) return { ok: false, error: bad };
   try {
@@ -371,7 +371,7 @@ export async function runCatalogAuto(kind: CatalogKind, locale: string, scope: C
 // ---- the setting -------------------------------------------------------------------------
 
 export async function getCatalogAutoSetting(): Promise<R<{ enabled: boolean; since: string | null }>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     return { ok: true, data: await readCatalogAuto() };
@@ -382,7 +382,7 @@ export async function getCatalogAutoSetting(): Promise<R<{ enabled: boolean; sin
 
 /** On: today's catalogue is registered first, so only products and collections added or edited from now on are translated. */
 export async function saveCatalogAutoSetting(enabled: boolean): Promise<R<{ enabled: boolean; since: string | null }>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const before = await readCatalogAuto();
@@ -424,7 +424,7 @@ export type DescribeOutcome = DescribeResult & {
  * into it with the hub's translator. Within the shared daily cap.
  */
 export async function writeCatalogDescription(id: string, locale: string): Promise<R<DescribeOutcome>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("online_store");
   const bad = guard("products", locale);
   if (bad) return { ok: false, error: bad };
   if (!/^[0-9a-f-]{36}$/i.test(String(id))) return { ok: false, error: "bad_id" };
@@ -479,7 +479,7 @@ export type DescribeEstimate = {
 
 /** Before the bulk run: which products come next, what it uses, the cap left today. */
 export async function estimateDescriptions(exclude: string[] = []): Promise<R<DescribeEstimate>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const skip = new Set(exclude.map(String));

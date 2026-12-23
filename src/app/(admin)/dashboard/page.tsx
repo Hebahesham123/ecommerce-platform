@@ -74,13 +74,19 @@ export default function DashboardPage() {
   useEffect(() => {
     listStoreOrders()
       .then((ord) => ord.ok && setPlaced(ord.data))
+      // Overview is the one page everybody lands on, so a member who has no
+      // Orders is refused here rather than redirected. The figures that read
+      // orders simply stay at zero; they are not an error.
+      .catch(() => {})
       // A failed read still ends the wait: a skeleton that never resolves
       // reads as a broken page.
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
-    listInventory().then((inv) => inv.ok && setItems(inv.data));
+    listInventory()
+      .then((inv) => inv.ok && setItems(inv.data))
+      .catch(() => {});
   }, []);
 
   const live = useMemo(() => placed.filter((o) => o.lifecycle !== "cancelled"), [placed]);

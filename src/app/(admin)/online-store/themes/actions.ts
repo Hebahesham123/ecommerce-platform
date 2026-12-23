@@ -6,7 +6,7 @@ import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import * as storage from "@/lib/storage";
 import { mimeForPath, pickEntry, type Theme, type ThemeStatus } from "@/lib/themes";
 import { purgeThemeBundle, invalidatePublishedTheme } from "@/lib/theme-render-service";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { rescanThemeQuietly } from "@/lib/theme-scan";
 
 const BUCKET = "themes";
@@ -51,7 +51,7 @@ function isJunk(p: string): boolean {
 
 // ---- Reads ------------------------------------------------------------------
 export async function listThemes(): Promise<ThemeResult<Theme[]>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -69,7 +69,7 @@ export async function listThemes(): Promise<ThemeResult<Theme[]>> {
 
 // ---- Upload + extract -------------------------------------------------------
 export async function uploadTheme(form: FormData): Promise<ThemeResult<Theme>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const file = form.get("file");
@@ -165,7 +165,7 @@ export async function uploadTheme(form: FormData): Promise<ThemeResult<Theme>> {
 
 // ---- Publish / unpublish ----------------------------------------------------
 export async function publishTheme(id: string): Promise<ThemeResult> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -188,7 +188,7 @@ export async function publishTheme(id: string): Promise<ThemeResult> {
 }
 
 export async function renameTheme(id: string, name: string): Promise<ThemeResult> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -210,7 +210,7 @@ export type ThemeFile = { path: string; url: string; size: number };
 export async function listThemeFiles(
   id: string,
 ): Promise<ThemeResult<{ files: ThemeFile[] }>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -239,7 +239,7 @@ async function removeFolder(prefix: string) {
 }
 
 export async function deleteTheme(id: string): Promise<ThemeResult> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

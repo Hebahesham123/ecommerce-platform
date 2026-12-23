@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { writeAudit } from "@/lib/audit";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { readSettingKey, writeSettingKey } from "@/lib/store-settings-keys";
@@ -52,7 +52,7 @@ async function languagesNow() {
 }
 
 export async function getNotificationsView(language?: string): Promise<R<NotificationsView>> {
-  await requireAdmin();
+  await requireAdmin("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { def, list } = await languagesNow();
@@ -90,7 +90,7 @@ function cleanInput(raw: unknown): Template | null {
 }
 
 export async function saveNotificationTemplate(event: string, language: string, input: { subject: string; message: string }): Promise<R<{ origin: TemplateView["origin"] }>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!isEvent(event)) return { ok: false, error: "bad_event" };
   if (!validLanguageCode(language)) return { ok: false, error: "bad_language" };
@@ -129,7 +129,7 @@ export async function saveNotificationTemplate(event: string, language: string, 
 
 /** Back to the built-in text in that language (the store's own text, or its translation, is removed). */
 export async function resetNotificationTemplate(event: string, language: string): Promise<R<{ template: Template }>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!isEvent(event)) return { ok: false, error: "bad_event" };
   if (!validLanguageCode(language)) return { ok: false, error: "bad_language" };
@@ -171,7 +171,7 @@ export async function resetNotificationTemplate(event: string, language: string)
 
 /** The email as a customer would get it, with a sample order (nothing is sent). */
 export async function previewNotification(event: string, language: string, draft?: { subject: string; message: string } | null): Promise<R<{ subject: string; html: string; language: string }>> {
-  await requireAdmin();
+  await requireAdmin("settings");
   if (!isEvent(event)) return { ok: false, error: "bad_event" };
   if (!validLanguageCode(language)) return { ok: false, error: "bad_language" };
   try {
@@ -214,7 +214,7 @@ export async function sendTestNotification(
   draft?: { subject: string; message: string } | null,
   orderNumber?: string | null,
 ): Promise<R<{ to: string; subject: string; source: "sample" | "order" }>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("settings");
   if (!isEvent(event)) return { ok: false, error: "bad_event" };
   if (!validLanguageCode(language)) return { ok: false, error: "bad_language" };
   const address = cleanTestAddress(to);

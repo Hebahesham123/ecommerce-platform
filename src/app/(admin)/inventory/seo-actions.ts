@@ -1,7 +1,7 @@
 "use server";
 
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { invalidateCatalog } from "@/lib/storefront-data";
 import { LOCALES, cleanProductTranslations, type ProductTranslations } from "@/lib/content-translations";
 import { productRowWriteIsSafe, VARIANTS_DIFFER } from "@/lib/translation-backfill";
@@ -23,7 +23,7 @@ async function productIdOf(itemId: string): Promise<string | null> {
 }
 
 export async function getProductSeo(itemId: string): Promise<{ ok: true; data: ProductSeo } | { ok: false; error: string }> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const pid = await productIdOf(itemId);
@@ -47,7 +47,7 @@ export async function saveProductSeo(
   itemId: string,
   seo: ProductSeo,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const pid = await productIdOf(itemId);
@@ -78,7 +78,7 @@ const missingColumn = (msg: string) => /translations/i.test(msg) && /column|exis
 export async function getProductTranslations(
   itemId: string,
 ): Promise<{ ok: true; data: ProductTranslations } | { ok: false; error: string }> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const pid = await productIdOf(itemId);
@@ -103,7 +103,7 @@ export async function saveProductTranslations(
   itemId: string,
   translations: ProductTranslations,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const who = await requireAdmin();
+  const who = await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const pid = await productIdOf(itemId);

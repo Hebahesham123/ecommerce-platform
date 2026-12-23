@@ -211,6 +211,27 @@ export function canSeeSettingsSection(v: Viewer | null, key: string): boolean {
   return true;
 }
 
+/**
+ * Which section owns a settings key when it is written.
+ *
+ * Nearly all of them are Settings. The exception is the wording of a
+ * storefront page — `page_login`, `page_checkout` and the rest — which is
+ * edited from Online store > Pages, beside the page it belongs to, and is
+ * only stored in `store_settings` because that is where the shop's text
+ * lives. Someone who runs the online store may write those words without
+ * being handed the whole of Settings.
+ */
+export function settingsSectionOwner(key: string): Section {
+  return String(key).startsWith("page_") ? "online_store" : "settings";
+}
+
+export function canWriteSettingsSection(v: Viewer | null, key: string): boolean {
+  const owner = settingsSectionOwner(key);
+  if (owner === "online_store") return canWrite(v, "online_store");
+  if (OWNER_ONLY_SETTINGS.includes(String(key))) return canManageUsers(v) && canWrite(v, "settings");
+  return canWrite(v, "settings");
+}
+
 // =============================================================================
 // Paths
 // =============================================================================

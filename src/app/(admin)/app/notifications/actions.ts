@@ -14,7 +14,7 @@ import {
   type Result,
 } from "@/lib/app-notifications";
 import { getCatalog } from "@/lib/storefront-data";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { listBrands } from "@/lib/app-theme-service";
 
 /** Notifications as the dashboard writes and follows them. */
@@ -32,7 +32,7 @@ const phonesOf = (text: string) => text.split(/[\n\r,;]+/).map((s) => s.trim()).
 export type AppOption = { id: string; name: string; isDefault: boolean };
 
 export async function appsAction(): Promise<AppOption[]> {
-  await requireAdmin();
+  await requireAdmin("app");
   try {
     return (await listBrands()).map((b) => ({ id: b.id, name: b.name, isDefault: b.isDefault }));
   } catch {
@@ -41,17 +41,17 @@ export async function appsAction(): Promise<AppOption[]> {
 }
 
 export async function listNotificationsAction(appId: string): Promise<Result<AppNotification[]>> {
-  await requireAdmin();
+  await requireAdmin("app");
   return listNotifications(await appIdFor(appId));
 }
 
 export async function audienceSizeAction(appId: string, audience: string, phones: string): Promise<Result<{ installs: number; popups: number }>> {
-  await requireAdmin();
+  await requireAdmin("app");
   return audienceSize(await appIdFor(appId), audienceOf(audience), phonesOf(phones));
 }
 
 export async function collectionsAction(): Promise<CollectionOption[]> {
-  await requireAdmin();
+  await requireAdmin("app");
   try {
     const catalog = await getCatalog();
     return catalog.collections.map((c) => ({ handle: c.handle, title: c.title, count: c.products_count ?? 0, image: null }));
@@ -73,7 +73,7 @@ export async function sendNotificationAction(input: {
   keyEvents?: string[];
   analyticsLabel?: string;
 }): Promise<Result<AppNotification>> {
-  await requireAdmin();
+  await requireWrite("app");
   // Only to an app that exists. An id from a tab left open on an app deleted
   // since would otherwise resolve to the default app, and a message written
   // for one brand's customers would reach another's.
@@ -96,14 +96,14 @@ export async function sendNotificationAction(input: {
 }
 
 export async function cancelNotificationAction(id: string): Promise<Result<{ cancelled: true }>> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await cancelNotification(id);
   revalidatePath("/app/notifications");
   return res;
 }
 
 export async function deleteNotificationAction(id: string): Promise<Result<{ deleted: true }>> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await deleteNotification(id);
   revalidatePath("/app/notifications");
   return res;

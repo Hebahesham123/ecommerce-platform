@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(req: Request) {
   try {
-    await requireAdmin();
+    await requireAdmin("products");
   } catch {
     return new Response("Unauthorized", { status: 401 });
   }

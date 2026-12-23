@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { writeAudit } from "@/lib/audit";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { POLICY_KEYS, filledPolicies, policyDef, policyTemplate, type Policies, type PolicyDetails, type PolicyKey } from "@/lib/shop-policies";
@@ -26,7 +26,7 @@ export type PoliciesView = {
 };
 
 export async function getPoliciesView(): Promise<R<PoliciesView>> {
-  await requireAdmin();
+  await requireAdmin("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const [policies, language, details] = await Promise.all([loadPolicies(), policySourceLanguage(), loadPolicyDetails()]);
@@ -37,7 +37,7 @@ export async function getPoliciesView(): Promise<R<PoliciesView>> {
 }
 
 export async function savePoliciesAction(input: Partial<Record<PolicyKey, string>>): Promise<R<Policies>> {
-  await requireAdmin();
+  await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const wanted: Partial<Record<PolicyKey, string>> = {};
@@ -62,7 +62,7 @@ export async function savePoliciesAction(input: Partial<Record<PolicyKey, string
 
 /** Save Settings → Policies → Policy details (only templates read them; no policy text changes). */
 export async function savePolicyDetailsAction(input: Partial<PolicyDetails>): Promise<R<PolicyDetails>> {
-  await requireAdmin();
+  await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const before = await loadPolicyDetails();
@@ -89,7 +89,7 @@ export async function savePolicyDetailsAction(input: Partial<PolicyDetails>): Pr
  * and the policy details. Missing values are highlighted placeholders. Not saved.
  */
 export async function policyTemplateAction(key: PolicyKey): Promise<R<string>> {
-  await requireAdmin();
+  await requireAdmin("settings");
   if (!POLICY_KEYS.includes(key)) return { ok: false, error: "bad_policy" };
   try {
     const [details, language] = await Promise.all([

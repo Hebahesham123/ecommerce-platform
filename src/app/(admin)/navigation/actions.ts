@@ -6,7 +6,7 @@ import { policyLinkTargets } from "@/lib/shop-policies-server";
 import { getCatalog, invalidateCatalog } from "@/lib/storefront-data";
 import { buildTree, flattenTree, type Menu, type NavItem } from "@/lib/navigation";
 import type { LinkTargets } from "@/components/link-picker";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 
 export type ActionResult<T = void> =
   | { ok: true; data: T }
@@ -26,7 +26,7 @@ export type NavigationData = {
 };
 
 export async function loadNavigation(): Promise<ActionResult<NavigationData>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -90,7 +90,7 @@ export async function createMenu(
   handle: string,
   title: string,
 ): Promise<ActionResult<Menu>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const h = handle.trim().toLowerCase().replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "");
   if (!h) return { ok: false, error: "handle_required" };
@@ -114,7 +114,7 @@ export async function createMenu(
 }
 
 export async function deleteMenu(menuId: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -140,7 +140,7 @@ export async function saveMenuItems(
   menuId: string,
   items: NavItem[],
 ): Promise<ActionResult<NavItem[]>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -202,7 +202,7 @@ export async function saveMenuItems(
 export async function generateFromCollections(
   menuId: string,
 ): Promise<ActionResult<NavItem[]>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   const catalog = await getCatalog("");
   const items: NavItem[] = catalog.collections
     .filter((c) => c.handle !== "all")

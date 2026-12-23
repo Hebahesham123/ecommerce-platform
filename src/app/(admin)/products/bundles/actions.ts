@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { handleize, invalidateCatalog } from "@/lib/storefront-data";
 import { bundleStock } from "@/lib/bundles";
@@ -53,7 +53,7 @@ export type Bundle = {
 const missingTable = (m: string) => /bundle_components/i.test(m) && /(does not exist|schema cache|relation)/i.test(m);
 
 export async function listBundles(): Promise<R<Bundle[]>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const sb = getServerSupabase();
   const { data: comps, error } = await sb.from("bundle_components").select("bundle_item_id,component_item_id,quantity,sort").order("sort");
@@ -131,7 +131,7 @@ async function uniqueHandle(base: string, ownProductId: string | null): Promise<
 }
 
 export async function saveBundle(input: BundleInput): Promise<R<{ itemId: string; handle: string }>> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const title = s(input.title).trim().slice(0, 200);
   const price = Math.round(n(input.price) * 100) / 100;
@@ -231,7 +231,7 @@ export async function saveBundle(input: BundleInput): Promise<R<{ itemId: string
 
 /** Take a bundle off sale and remove it. Its components are untouched. */
 export async function deleteBundle(itemId: string): Promise<R> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const sb = getServerSupabase();
   const { data: item } = await sb.from("inventory_items").select("product_id,product_name").eq("id", itemId).maybeSingle();

@@ -32,7 +32,7 @@ const BUCKET = "themes";
  */
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
-    await requireAdmin();
+    await requireAdmin("online_store");
   } catch {
     return text("Unauthorized", 401);
   }

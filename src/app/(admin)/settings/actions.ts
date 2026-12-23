@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { forgetPaymentMethods } from "@/lib/payments-server";
 import { invalidateCatalog } from "@/lib/storefront-data";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireViewer } from "@/lib/admin-guard";
+import { canWriteSettingsSection } from "@/lib/permissions";
 
 export type SettingsResult<T = void> =
   | { ok: true; data: T }
@@ -13,7 +14,7 @@ export type SettingsResult<T = void> =
 type SettingsData = Record<string, Record<string, unknown>>;
 
 export async function getSettings(): Promise<SettingsResult<SettingsData>> {
-  await requireAdmin();
+  await requireAdmin("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -33,7 +34,12 @@ export async function updateSection(
   section: string,
   sectionData: Record<string, unknown>,
 ): Promise<SettingsResult> {
-  await requireAdmin();
+  // Which section is being written decides who may write it: the wording of a
+  // storefront page belongs to Online store, the rest to Settings, and users,
+  // plan and billing to the owner alone. The screen is not asked — the
+  // section name is the fact, and it arrives with the call.
+  const viewer = await requireViewer();
+  if (!canWriteSettingsSection(viewer, section)) return { ok: false, error: "not_allowed" };
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

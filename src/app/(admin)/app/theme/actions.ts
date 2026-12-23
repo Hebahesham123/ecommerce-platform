@@ -16,7 +16,7 @@ import { generateApp, type GeneratedFile } from "@/lib/app-theme-codegen";
 import { headers } from "next/headers";
 import type { AppTheme } from "@/lib/app-theme";
 import type { ActionResult } from "@/lib/orders";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 
 const imageOf = (v: unknown): string | null => {
   if (!v) return null;
@@ -71,7 +71,7 @@ async function resolveEditorTarget(themeId?: string | null) {
 }
 
 export async function loadThemeEditor(themeId?: string | null): Promise<ActionResult<ThemeEditorData>> {
-  await requireAdmin();
+  await requireAdmin("app");
   try {
     const { brand, theme: row } = await resolveEditorTarget(themeId);
     // An id that names a real row is read directly, so a draft opens as the
@@ -109,7 +109,7 @@ export async function loadThemeEditor(themeId?: string | null): Promise<ActionRe
 }
 
 export async function saveTheme(theme: AppTheme, themeId?: string | null): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("app");
   // The same resolution as loading: saving with no id writes the row that was
   // opened with no id, never a different one.
   const res = await saveAppTheme(theme, themeId);
@@ -144,7 +144,7 @@ export async function downloadApp(
   theme: AppTheme,
   themeId?: string | null,
 ): Promise<ActionResult<{ name: string; base64: string }>> {
-  await requireAdmin();
+  await requireAdmin("app");
   const made = await generatedFiles(theme, themeId);
   if (!made.ok) return made;
   try {
@@ -230,7 +230,7 @@ export async function generatedFiles(
   theme: AppTheme,
   themeId?: string | null,
 ): Promise<ActionResult<GeneratedFile[]>> {
-  await requireAdmin();
+  await requireAdmin("app");
   try {
     // The base URL is this deployment's, so the generated api.ts points at the
     // store the merchant is actually looking at rather than a placeholder.

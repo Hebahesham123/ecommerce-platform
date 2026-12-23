@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { readAiConfig } from "@/lib/ai";
 import { writeAudit } from "@/lib/audit";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
@@ -148,7 +148,7 @@ export type TranslateOverview = {
 };
 
 export async function getTranslateOverview(themeId?: string | null): Promise<R<TranslateOverview>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { rows: languages, fromTable } = await readStoreLanguages();
@@ -220,7 +220,7 @@ export async function listThemeStrings(
   kind: Kind = "keys",
   themeId?: string | null,
 ): Promise<R<StringPage>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
@@ -237,7 +237,7 @@ export async function listThemeStrings(
 // ---- one string by hand ---------------------------------------------------------------
 
 export async function saveThemeString(locale: string, sourceId: string, value: string, kind: Kind = "keys", themeId?: string | null): Promise<R<{ status: string }>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
@@ -271,7 +271,7 @@ export async function saveThemeString(locale: string, sourceId: string, value: s
 }
 
 export async function approveThemeStrings(locale: string, ids: string[], kind: Kind = "keys", themeId?: string | null): Promise<R<{ approved: number }>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
@@ -322,7 +322,7 @@ export type AutoEstimate = {
 };
 
 export async function estimateThemeAuto(locale: string, pick: AutoPick, kind: Kind = "keys", themeId?: string | null): Promise<R<AutoEstimate>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
@@ -370,7 +370,7 @@ export type AutoRun = Awaited<ReturnType<typeof autoTranslateTheme>> & { remaini
  * AI answers are reported and nothing is written for them.
  */
 export async function runThemeAuto(locale: string, pick: AutoPick, kind: Kind = "keys", themeId?: string | null): Promise<R<AutoRun>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
@@ -414,7 +414,7 @@ export async function runThemeAuto(locale: string, pick: AutoPick, kind: Kind = 
 }
 
 export async function saveThemeCap(cap: number): Promise<R<{ daily_cap: number }>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const n = Math.floor(Number(cap));
   if (!(n >= 1 && n <= MAX_THEME_DAILY_CAP)) return { ok: false, error: "bad_cap" };
@@ -436,7 +436,7 @@ export async function saveThemeCap(cap: number): Promise<R<{ daily_cap: number }
 // ---- the theme ------------------------------------------------------------------------
 
 export async function rescanCurrentTheme(themeId?: string | null): Promise<R<Awaited<ReturnType<typeof rescanTheme>>>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const id = await resolveThemeId(themeId);
@@ -458,7 +458,7 @@ export async function rescanCurrentTheme(themeId?: string | null): Promise<R<Awa
  *  live one) to another lineage (an existing one keeps its translations) and
  *  scan it there. */
 export async function setThemeLineage(lineage: string, themeId?: string | null): Promise<R<Awaited<ReturnType<typeof rescanTheme>>>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!String(lineage ?? "").trim()) return { ok: false, error: "bad_lineage" };
   const clean = slugLineage(String(lineage));

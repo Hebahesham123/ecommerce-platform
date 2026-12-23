@@ -3,7 +3,7 @@
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { ActionResult } from "../../store/actions";
 import { normalizeChannel, type Channel } from "@/lib/channel";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 
 export type ReviewStatus = "pending" | "published" | "hidden";
 
@@ -46,7 +46,7 @@ function mapReview(r: Row): StoreReview {
 }
 
 export async function listReviews(): Promise<ActionResult<StoreReview[]>> {
-  await requireAdmin();
+  await requireAdmin("customers");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -72,7 +72,7 @@ export async function setReviewStatus(
   id: string,
   status: ReviewStatus,
 ): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("customers");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -98,7 +98,7 @@ export async function setReviewFeatured(
   id: string,
   featured: boolean,
 ): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("customers");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -114,7 +114,7 @@ export async function setReviewFeatured(
 }
 
 export async function deleteReview(id: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("customers");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

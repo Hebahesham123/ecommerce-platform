@@ -25,7 +25,7 @@ import {
 import { noteChange } from "@/lib/order-note";
 import { writeAudit, currentActor } from "@/lib/audit";
 import { maskedChange } from "@/lib/mask";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite, requireAnySection } from "@/lib/admin-guard";
 import { notifyOrderLater } from "@/lib/order-notifications-server";
 
 export type ActionResult<T = void> =
@@ -138,7 +138,7 @@ function toTags(v: unknown): string[] {
 
 /** The full Shopify-style order view: money ledger + per-item fulfillment. */
 export async function getOrderDetail(orderNumber: string): Promise<ActionResult<OrderDetail>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -280,7 +280,7 @@ export async function collectPayment(
   orderNumber: string,
   input: { amount: number; method: string; reference?: string; note?: string; token?: string },
 ): Promise<ActionResult<PaymentResult>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -321,7 +321,7 @@ export async function refundPayment(
   orderNumber: string,
   input: { amount: number; method: string; note?: string; token?: string },
 ): Promise<ActionResult<PaymentResult>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -367,7 +367,7 @@ export async function fulfillOrder(
   orderNumber: string,
   input?: { items?: { orderItemId: string; quantity: number }[]; tracking?: string; note?: string; token?: string },
 ): Promise<ActionResult<{ fulfillmentStatus: string; sequence: number; repeated: boolean }>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -400,7 +400,7 @@ export async function fulfillOrder(
 
 /** Undo a fulfillment (returns its units to unfulfilled). Refused once delivered. */
 export async function undoFulfillment(fulfillmentId: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -424,7 +424,7 @@ export async function undoFulfillment(fulfillmentId: string): Promise<ActionResu
  * being hidden is a courtesy, not the rule.
  */
 export async function markFulfillmentDelivered(fulfillmentId: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -447,7 +447,7 @@ export async function markFulfillmentDelivered(fulfillmentId: string): Promise<A
 
 /** Line items still returnable on this order (nothing already sent back). */
 export async function getReturnableLines(orderNumber: string): Promise<ActionResult<ReturnableLine[]>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -466,7 +466,7 @@ export async function getReturnableLines(orderNumber: string): Promise<ActionRes
 
 /** All returns / exchanges opened against this order. */
 export async function getOrderReturns(orderNumber: string): Promise<ActionResult<ReturnRequest[]>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   return listReturnsForOrder(orderNumber);
 }
 
@@ -488,7 +488,7 @@ export async function createOrderReturn(
   orderNumber: string,
   payload: AdminReturnPayload,
 ): Promise<ActionResult<OrderReturnSummary>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     // Opening a return only records it. The items show on the order as
@@ -534,7 +534,7 @@ export type ReturnCompletionPreview = {
  * discount kept in proportion, fees and shipping unchanged.
  */
 export async function previewReturnCompletion(requestId: string): Promise<ActionResult<ReturnCompletionPreview>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -598,7 +598,7 @@ export async function completeOrderReturn(
   requestId: string,
   opts: { restock: boolean; refund: { method: string } | null; token?: string },
 ): Promise<ActionResult<{ refunded: number; owed: number; total: number }>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -655,7 +655,7 @@ export async function completeOrderReturn(
 
 /** Call off a return that has not been completed. Nothing has moved yet. */
 export async function cancelOrderReturn(requestId: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const { data, error } = await getServerSupabase()
     .from("return_requests")
@@ -730,7 +730,7 @@ export type TimelineEntry = {
  * with the explicit events — comments, invoices, cancels, holds.
  */
 export async function getOrderTimeline(orderNumber: string): Promise<ActionResult<TimelineEntry[]>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -885,7 +885,7 @@ export async function getOrderTimeline(orderNumber: string): Promise<ActionResul
 
 /** Post a staff comment onto the timeline. */
 export async function addOrderComment(orderNumber: string, text: string): Promise<ActionResult<TimelineEntry>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const body = text.trim();
   if (!body) return { ok: false, error: "empty_comment" };
@@ -927,7 +927,7 @@ export async function updateOrderEvent(
   eventId: string,
   text: string,
 ): Promise<ActionResult<TimelineEntry>> {
-  await requireAdmin();
+  await requireWrite("orders");
   // See TIMELINE_EDITING_ENABLED: off until there is a signed-in author.
   if (!TIMELINE_EDITING_ENABLED) return { ok: false, error: "comment_locked" };
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
@@ -1017,7 +1017,7 @@ export type OrderListMarks = {
 export async function getOrderListMarks(
   orderNumbers: string[],
 ): Promise<ActionResult<Record<string, OrderListMarks>>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const wanted = Array.from(new Set(orderNumbers.map(s).filter(Boolean))).slice(0, 200);
   if (!wanted.length) return { ok: true, data: {} };
@@ -1083,7 +1083,7 @@ export async function updateOrderCustomer(
   orderNumber: string,
   input: OrderCustomerEdit,
 ): Promise<ActionResult<{ changes: string[]; entry: TimelineEntry | null }>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 
   const next = {
@@ -1246,7 +1246,7 @@ export async function editOrder(
   orderNumber: string,
   input: { lines: OrderEditLine[]; discount?: number; reason?: string },
 ): Promise<ActionResult<OrderEditResult>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -1394,7 +1394,7 @@ export async function quoteLineDiscountCode(
   line: { itemId?: string | null; productName: string; unitPrice: number; quantity: number },
   code: string,
 ): Promise<ActionResult<LineDiscountQuote>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const qty = Math.max(1, Math.trunc(Number(line.quantity) || 1));
   const unit = Math.max(0, Number(line.unitPrice) || 0);
@@ -1417,7 +1417,7 @@ export async function quoteLineDiscountCode(
 
 /** Replace the order's tags. */
 export async function updateOrderTags(orderNumber: string, tags: string[]): Promise<ActionResult<{ tags: string[] }>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const clean = Array.from(new Set(tags.map((t) => t.trim()).filter(Boolean))).slice(0, 40);
   try {
@@ -1464,7 +1464,7 @@ export async function saveAdminNote(
   orderNumber: string,
   note: string,
 ): Promise<ActionResult<TimelineEntry | null>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const after = note.trim();
   try {
@@ -1527,7 +1527,7 @@ export async function saveAdminNote(
 
 /** The fulfillment dropdown's "in progress" / "on hold" / clear. */
 export async function setOrderHold(orderNumber: string, hold: "in_progress" | "on_hold" | null): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -1550,7 +1550,7 @@ export async function cancelOrder(
   orderNumber: string,
   input?: { reason?: string; restock?: boolean },
 ): Promise<ActionResult<{ restocked: number }>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -1584,7 +1584,7 @@ export async function cancelOrder(
 
 /** Archive / unarchive (hides from the default list, Shopify-style). */
 export async function archiveOrder(orderNumber: string, archived: boolean): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -1607,7 +1607,7 @@ export async function archiveOrder(orderNumber: string, archived: boolean): Prom
 
 /** Restock every tracked line back to stock (idempotent via restocked_at). */
 export async function restockOrder(orderNumber: string): Promise<ActionResult<{ restocked: number }>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -1625,7 +1625,7 @@ export async function restockOrder(orderNumber: string): Promise<ActionResult<{ 
 
 /** "Mark as paid" — record the whole outstanding balance as a manual payment. */
 export async function markOrderPaid(orderNumber: string, method = "manual"): Promise<ActionResult<PaymentResult>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -1667,7 +1667,7 @@ export type OrderConversion = {
  * from the order's own signals (a fraud flag, or a first-time COD order).
  */
 export async function getOrderConversion(orderNumber: string): Promise<ActionResult<OrderConversion>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -1712,7 +1712,7 @@ export async function getOrderConversion(orderNumber: string): Promise<ActionRes
 
 /** Is the shop's mailbox set up, so "Send invoice" can actually deliver? */
 export async function getMailerStatus(): Promise<ActionResult<{ ready: boolean }>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   try {
     return { ok: true, data: { ready: await isMailerReady() } };
   } catch {
@@ -1722,7 +1722,7 @@ export async function getMailerStatus(): Promise<ActionResult<{ ready: boolean }
 
 /** Email the customer this order's invoice, then stamp it on the timeline. */
 export async function sendOrderInvoice(orderNumber: string): Promise<ActionResult<{ to: string }>> {
-  await requireAdmin();
+  await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const res = await sendOrderInvoiceEmail(orderNumber);
@@ -1788,7 +1788,8 @@ export type PlacedOrder = {
 // dump of the whole customer list to anyone who read the page bundle for its
 // action id. Nothing customer-facing ever called either of them.
 export async function listStoreOrders(): Promise<ActionResult<PlacedOrder[]>> {
-  await requireAdmin();
+    // The customers list and the dashboard both count a person's orders.
+  await requireAnySection(["orders", "customers"], false);
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -1826,7 +1827,7 @@ export async function listStoreOrders(): Promise<ActionResult<PlacedOrder[]>> {
 
 /** Lightweight storefront counts for social-proof UI. */
 export async function getStoreStats(): Promise<ActionResult<{ orders: number; customers: number }>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

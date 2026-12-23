@@ -30,7 +30,7 @@ import {
 } from "@/lib/analytics-reports";
 import { getCohorts, getSellThrough, type CohortRow, type SellThroughRow } from "@/lib/analytics-reports";
 import { phoneVariants } from "@/lib/phone";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireAnySection } from "@/lib/admin-guard";
 import { getMetaAds, type MetaAds } from "@/lib/meta-ads";
 
 /** The Analytics overview page's reads. Periods arrive as ISO times; channel as all/web/app. */
@@ -47,34 +47,34 @@ export async function overviewAction(
   channel: string,
   compare: Compare = "period",
 ): Promise<Result<{ now: Overview; before: Overview }>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getOverview(isoOf(from), isoOf(to), channelOf(channel), compare === "year" ? "year" : "period");
 }
 
 /** The last four weeks' movements, for the Insights panel. */
 export async function insightsAction(): Promise<Result<{ weeks: { from: string; to: string }[]; items: Insight[] }>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getInsights();
 }
 
 /** Meta ad spend and results for the period; { configured: false } until the ad account is set. */
 export async function metaAdsAction(from: string, to: string): Promise<MetaAds> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getMetaAds(isoOf(from), isoOf(to));
 }
 
 export async function breakdownsAction(from: string, to: string, channel: string): Promise<Result<Breakdowns>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getBreakdowns(isoOf(from), isoOf(to), channelOf(channel));
 }
 
 export async function productsAction(from: string, to: string, channel: string): Promise<Result<ProductRow[]>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getTopProducts(isoOf(from), isoOf(to), channelOf(channel));
 }
 
 export async function liveAction(): Promise<Result<Live>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getLive();
 }
 
@@ -89,7 +89,7 @@ export async function visitorsAction(input: {
   search: string;
   page: number;
 }): Promise<Result<{ total: number; rows: VisitorRow[] }>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   const who = input.who === "known" || input.who === "anonymous" ? input.who : "all";
   const limit = 50;
   return getVisitorList({
@@ -104,38 +104,39 @@ export async function visitorsAction(input: {
 }
 
 export async function journeyAction(visitorId: string): Promise<Result<Journey>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getJourney([visitorId]);
 }
 
 /** A customer's journey across every browser and phone she has been seen on. */
 export async function customerJourneyAction(phone: string): Promise<Result<Journey>> {
-  await requireAdmin();
+    // A customer's journey is shown on their own page.
+  await requireAnySection(["analytics", "customers"], false);
   const ids = await visitorIdsForPhone(phoneVariants(phone));
   return getJourney(ids);
 }
 
 export async function searchesAction(from: string, to: string, channel: string): Promise<Result<SearchRow[]>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getTopSearches(isoOf(from), isoOf(to), channelOf(channel));
 }
 
 export async function clicksAction(from: string, to: string, channel: string, importantOnly: boolean): Promise<Result<ClickRow[]>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getTopClicks(isoOf(from), isoOf(to), channelOf(channel), importantOnly);
 }
 
 export async function pageTimeAction(from: string, to: string, channel: string): Promise<Result<PageTimeRow[]>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getPageTime(isoOf(from), isoOf(to), channelOf(channel));
 }
 
 export async function cohortsAction(): Promise<Result<CohortRow[]>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getCohorts(8);
 }
 
 export async function sellThroughAction(from: string, to: string, channel: string): Promise<Result<SellThroughRow[]>> {
-  await requireAdmin();
+  await requireAdmin("analytics");
   return getSellThrough(isoOf(from), isoOf(to), channelOf(channel));
 }

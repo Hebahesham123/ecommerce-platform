@@ -2,7 +2,7 @@
 
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { postOrderSaleToJournal } from "@/lib/accounting/post-order";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 
 export type ActionResult<T = null> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -54,7 +54,7 @@ function mapEntry(r: Row): PendingEntry {
 
 /** Entries awaiting the accountant (or a given status), with per-method totals. */
 export async function listPendingEntries(status = "pending"): Promise<ActionResult<PendingResult>> {
-  await requireAdmin();
+  await requireAdmin("accounting");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -85,7 +85,7 @@ export async function listPendingEntries(status = "pending"): Promise<ActionResu
 
 /** Accountant approves: post the balanced journal entry and mark it posted. */
 export async function confirmPendingEntry(id: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("accounting");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -115,7 +115,7 @@ export async function confirmPendingEntry(id: string): Promise<ActionResult> {
 
 /** Accountant rejects: the line never hits the books. */
 export async function rejectPendingEntry(id: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("accounting");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { error } = await getServerSupabase()
