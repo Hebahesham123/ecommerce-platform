@@ -31,34 +31,100 @@ function key(): Buffer {
 
 const b64 = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 
-export function signSession(user: string, seconds: number): string {
-  const payload = b64(JSON.stringify({ u: user, exp: Math.floor(Date.now() / 1000) + seconds }));
+/**
+ * Who the cookie says this is.
+ *
+ * `epoch` is how a session ends early. A staff cookie carries the
+ * app_users.session_epoch it was minted at; resetting that member's password
+ * or disabling them raises the column by one, and every cookie they hold stops
+ * matching on its next request. There is no session table to sweep, which is
+ * the only way a stateless cookie can be revoked at all.
+ *
+ * An owner signing in from the environment (ADMIN_GATE_USER) has no row and
+ * therefore no epoch, which is also why `epoch` is optional rather than zero:
+ * absent means "this is the environment owner", and the guard checks that it
+ * really is before believing it.
+ */
+export type AdminSession = { user: string; epoch: number | null };
+
+export function signSession(user: string, seconds: number, epoch?: number | null): string {
+  const body: { u: string; exp: number; e?: number } = {
+    u: user,
+    exp: Math.floor(Date.now() / 1000) + seconds,
+  };
+  if (typeof epoch === "number") body.e = epoch;
+  const payload = b64(JSON.stringify(body));
   const sig = b64(crypto.createHmac("sha256", key()).update(payload).digest());
   return `${payload}.${sig}`;
 }
 
-/** The username in a valid, unexpired session token, or "". */
-export function verifySession(token: string | null | undefined): string {
+/**
+ * The session in a valid, unexpired token, or null.
+ *
+ * This checks the signature and the clock and nothing else. It deliberately no
+ * longer insists the username is ADMIN_GATE_USER: there is more than one
+ * account now, and whether a name is still a real, active member is a question
+ * for the database, which this file does not read. `admin-guard.ts` asks it.
+ *
+ * A token with no epoch is only honoured for the environment owner — that is
+ * the shape every cookie had before staff accounts existed, so an owner signed
+ * in across this deploy stays signed in, and nobody else can mint one by
+ * leaving the field out.
+ */
+export function verifyToken(token: string | null | undefined): AdminSession | null {
   try {
     const [payload, sig] = String(token ?? "").split(".");
-    if (!payload || !sig) return "";
+    if (!payload || !sig) return null;
     const want = crypto.createHmac("sha256", key()).update(payload).digest();
     const got = Buffer.from(sig, "base64url");
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return "";
-    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { u?: string; exp?: number };
-    if (!data.u || !data.exp || data.exp < Math.floor(Date.now() / 1000)) return "";
-    // Only the configured user: changing ADMIN_GATE_USER signs the old one out.
-    const expected = (process.env.ADMIN_GATE_USER ?? "").trim();
-    if (expected && data.u !== expected) return "";
-    return String(data.u).slice(0, 120);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      u?: string;
+      exp?: number;
+      e?: number;
+    };
+    if (!data.u || !data.exp || data.exp < Math.floor(Date.now() / 1000)) return null;
+    const user = String(data.u).slice(0, 120);
+    const epoch = typeof data.e === "number" && Number.isFinite(data.e) ? data.e : null;
+    if (epoch === null) {
+      // The old shape: the environment owner, and only them.
+      const expected = (process.env.ADMIN_GATE_USER ?? "").trim();
+      if (!expected || user !== expected) return null;
+    }
+    return { user, epoch };
   } catch {
-    return "";
+    return null;
   }
 }
 
-export function readSessionCookie(cookieHeader: string | null | undefined): string {
+/** The username in a valid token, or "". The signature the old callers use. */
+export function verifySession(token: string | null | undefined): string {
+  return verifyToken(token)?.user ?? "";
+}
+
+export function readSessionToken(cookieHeader: string | null | undefined): string {
   const m = String(cookieHeader ?? "").match(new RegExp(`(?:^|;\\s*)${ADMIN_COOKIE}=([^;]+)`));
-  return m ? verifySession(decodeURIComponent(m[1])) : "";
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
+export function readSession(cookieHeader: string | null | undefined): AdminSession | null {
+  return verifyToken(readSessionToken(cookieHeader));
+}
+
+export function readSessionCookie(cookieHeader: string | null | undefined): string {
+  return readSession(cookieHeader)?.user ?? "";
+}
+
+/**
+ * The owner who signs in from the environment.
+ *
+ * Has no row in app_users on purpose: it is the way back in when the table is
+ * empty, when 0103 has not been applied, and when somebody has locked
+ * themselves out of their own dashboard. An account that can be disabled is
+ * not an escape hatch.
+ */
+export function envOwnerUsername(): string {
+  return (process.env.ADMIN_GATE_USER ?? "").trim();
 }
 
 /** Is the session sign-in switched on (ADMIN_LOGIN_MODE=session)? */
