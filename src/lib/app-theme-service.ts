@@ -624,7 +624,21 @@ async function insertTheme(
  */
 export async function createTheme(
   appId: string,
-  opts?: { name?: string | null; copyFromThemeId?: string | null; preset?: PresetKey | null },
+  opts?: {
+    name?: string | null;
+    copyFromThemeId?: string | null;
+    preset?: PresetKey | null;
+    /**
+     * A theme that came from outside the database — an imported file.
+     *
+     * Wins over a preset and over copying the live theme, because a caller
+     * holding an actual theme has already decided what the new row should be.
+     * It is passed through `normalizeTheme` by `insertTheme`, exactly like
+     * every other source, so an edited file cannot write a setting the editor
+     * would refuse.
+     */
+    from?: AppTheme | null;
+  },
 ): Promise<Result<{ themeId: string }>> {
   if (!isSupabaseConfigured()) return fail("not_configured");
   const brandId = String(appId ?? "").trim();
@@ -634,11 +648,13 @@ export async function createTheme(
     if (!brands.some((b) => b.id === brandId)) return fail("brand_not_found");
 
     const themes = await listThemes(brandId);
-    const preset = presetTheme(opts?.preset);
-    const sourceId = preset
-      ? ""
-      : String(opts?.copyFromThemeId ?? "").trim() || liveThemeOf(themes)?.id || themes[0]?.id || "";
-    const source = preset ?? (sourceId ? await readTheme(sourceId) : null);
+    const given = opts?.from ?? null;
+    const preset = given ? null : presetTheme(opts?.preset);
+    const sourceId =
+      given || preset
+        ? ""
+        : String(opts?.copyFromThemeId ?? "").trim() || liveThemeOf(themes)?.id || themes[0]?.id || "";
+    const source = given ?? preset ?? (sourceId ? await readTheme(sourceId) : null);
     // A preset names itself; a copy is named after what it copied.
     const sourceName = preset
       ? (APP_PRESETS[opts?.preset as PresetKey]?.en ?? "Theme")

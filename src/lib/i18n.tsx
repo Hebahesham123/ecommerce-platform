@@ -404,6 +404,38 @@ const dict = {
   app_theme_draft: { ar: "مسودة", en: "Draft" },
   app_theme_customize: { ar: "تخصيص", en: "Customize" },
   no_app_themes: { ar: "لا توجد مظاهر بعد", en: "No themes yet" },
+
+  // ---- Downloading a theme, and putting one back ----
+  download_theme: { ar: "تنزيل", en: "Download" },
+  import_theme: { ar: "استيراد مظهر", en: "Import theme" },
+  theme_downloading: { ar: "جارٍ التجهيز…", en: "Preparing…" },
+  app_theme_download_hint: {
+    ar: "ملف المظهر نفسه — احتفظي بنسخة، أو انقليه إلى تطبيق آخر",
+    en: "The theme file itself — keep a copy, or move it to another app",
+  },
+  theme_download_hint: {
+    ar: "ملفات القالب كما هي، جاهزة للتعديل وإعادة الرفع",
+    en: "The theme's files as they are, ready to edit and upload again",
+  },
+  theme_file_unreadable: {
+    ar: "تعذّرت قراءة هذا الملف — تأكّدي أنه الملف المضغوط الذي نزّلتِه",
+    en: "This file could not be read — check it is the zip you downloaded",
+  },
+  theme_file_wrong_kind: {
+    ar: "هذا ليس ملف مظهر تطبيق. استخدمي الملف الذي ينزّله زر التنزيل.",
+    en: "This is not an app theme file. Use the zip the Download button gives you.",
+  },
+  theme_file_too_new: {
+    ar: "هذا الملف من إصدار أحدث من هذه اللوحة.",
+    en: "This file comes from a newer version than this dashboard.",
+  },
+  theme_file_too_big: {
+    ar: "هذا أكبر من أن يكون ملف مظهر — هل هو ملف التطبيق الكامل؟",
+    en: "That is too large to be a theme file — is it the whole app project?",
+  },
+  theme_empty: { ar: "لا توجد ملفات في هذا القالب", en: "This theme has no files" },
+  theme_too_big: { ar: "هذا القالب أكبر من أن يُضغط", en: "This theme is too large to zip" },
+
   delete_app_confirm: {
     ar: "حذف هذا التطبيق وكل مظاهره؟ لا يمكن التراجع.",
     en: "Delete this app and every theme in it? This cannot be undone.",
