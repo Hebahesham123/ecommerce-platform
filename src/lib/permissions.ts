@@ -367,7 +367,12 @@ export function normalizeUsername(raw: string): string {
 }
 
 export function usernameProblem(raw: string): string | null {
-  const u = normalizeUsername(raw);
+  // Judged on what was typed, not on what normalizeUsername would make of it.
+  // That function strips spaces and cuts at 40 so a sign-in survives a phone
+  // keyboard's trailing space; running the owner's new username through it
+  // first would quietly turn "sara m" into "saram" and accept a name forty
+  // characters longer than the one they chose. Here, both are refused out loud.
+  const u = String(raw ?? "").trim().toLowerCase();
   if (u.length < 3) return "username_short";
   if (u.length > 40) return "username_long";
   // Letters, digits, dot, dash, underscore. The portal builds a Caddy map from

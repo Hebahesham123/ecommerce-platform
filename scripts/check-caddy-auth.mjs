@@ -20,7 +20,10 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const text = fs.readFileSync(path.join(ROOT, "infra/server/Caddyfile"), "utf8");
+// Comments stripped: a rollback note that quotes a directive is not a
+// directive, and a check that cannot tell the difference passes on prose.
+const text = fs.readFileSync(path.join(ROOT, "infra/server/Caddyfile"), "utf8")
+  .replace(/^\s*#.*$/gm, "");
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => {
@@ -82,11 +85,28 @@ ok("Authorization is stripped in exactly one place",
    (text.match(/request_header -Authorization/g) ?? []).length === 1);
 
 // ---- the other header the file sets on every request ------------------------
-// X-Admin-User is overwritten rather than trusted, which is what makes the
-// audit log's actor worth reading. Unrelated to the bug, easy to delete by
-// accident while editing nearby.
-ok("X-Admin-User is still set from the authenticated user, not from the client",
-   /request_header X-Admin-User "\{http\.auth\.user\.id\}"/.test(text));
+// X-Admin-User is never trusted from the client, which is what makes the audit
+// log's actor worth reading. Step 3.3 moved where it comes from: the gate used
+// to be a basic_auth password and the name was {http.auth.user.id}; it is now
+// the website's own answer, copied off the forward_auth response. Either way
+// the rule is the same — whatever arrived is thrown away first.
+ok("X-Admin-User from the client is thrown away before the gate",
+   /request_header -X-Admin-User/.test(text));
+ok("X-Admin-User is set from the gate's answer, not from the client",
+   /copy_headers X-Admin-User/.test(text));
+ok("the admin gate asks the website who this is", /forward_auth @admin web:3000/.test(text));
+ok("a dashboard action is checked at the gate too", /forward_auth @admin_action web:3000/.test(text));
+ok("the gate asks the route that answers from the session cookie",
+   (text.match(/uri \/api\/admin-auth\/verify\?kind=(page|action)/g) ?? []).length === 2);
+// The order is the written order, or the directives after it would run on the
+// way through and wipe the name the gate just set.
+ok("the gate is inside a route block, so strip happens before ask",
+   /route \{[\s\S]*request_header -X-Admin-User[\s\S]*forward_auth @admin web:3000/.test(text));
+// The one shared password is gone, not merely bypassed: a live basic_auth on
+// the dashboard would lock every staff member out, since it only knows the
+// owner's password.
+ok("no basic_auth is left in front of the dashboard",
+   !/^\s*basic_auth @admin/m.test(text));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -14,7 +14,8 @@
 #   platform.sh roll <image-tag>     move every open store to a new build (deploy-web.sh)
 #   platform.sh delete <slug> --yes  final backup, then remove the store for good
 #   platform.sh setup                one-time: connect the front door (idempotent)
-#   platform.sh portal <domain>      the one sign-in page for every store's owner
+#   platform.sh portal <domain>      the one sign-in page for every store's owner and staff
+#   platform.sh portal refresh       write it again, picking up staff added since
 #   platform.sh health               cron, every 5 min: restart a stuck database API
 #   platform.sh share <slug>|--all   give stores BeautyBar's shared connections (AI, Meta app)
 #
@@ -111,11 +112,40 @@ beautybar_domain() { grep -m1 '^DB_API_HOST=' "$FRONT/.env" | cut -d= -f2-; }
 beautybar_owner() { { grep -m1 '^ADMIN_GATE_USER=' "$FRONT/web.env" 2>/dev/null || true; } | cut -d= -f2- | tr -d '"'; }
 lower() { tr '[:upper:]' '[:lower:]'; }
 
+# Staff who may sign in, read from a store's own database.
+#
+# The owner is in store.conf because platform.sh put them there; the staff a
+# merchant adds later are only ever in their own store, so the sign-in page has
+# to ask. It asks for nothing but names: no hash, no key leaves the store.
+#
+# A store whose staff migration has not been applied yet has no app_users
+# table, and contributes nobody — the owner's line is unaffected, so the page
+# keeps working exactly as before on every store that has not caught up. Same
+# for a store that is stopped: its database is not running, and `|| true` keeps
+# one closed store from taking the whole page down.
+STAFF_SQL="select username from public.app_users where active and password_hash is not null order by username"
+
+staff_of_front() {
+  ( cd "$FRONT" && docker compose exec -T postgres psql -U postgres -d app -Atc "$STAFF_SQL" </dev/null ) 2>/dev/null || true
+}
+staff_of_store() { sql_value "$1" "$STAFF_SQL" 2>/dev/null || true; }
+
 # "login domain" lines: BeautyBar first, then every store (closed ones too: their page says so).
-portal_entries() {
-  local s u
-  u=$(beautybar_owner); [ -n "$u" ] && printf '%s %s\n' "$u" "$(beautybar_domain)"
-  for s in $(stores); do printf '%s %s\n' "$(conf "$s" OWNER)" "$(conf "$s" DOMAIN)"; done
+# Each store contributes its owner and then its own staff.
+portal_entries() { portal_entries_raw | awk '!seen[tolower($1)]++'; }
+
+portal_entries_raw() {
+  local s u dom
+  u=$(beautybar_owner); dom=$(beautybar_domain)
+  if [ -n "$u" ]; then
+    printf '%s %s\n' "$u" "$dom"
+    while read -r u; do [ -n "$u" ] && printf '%s %s\n' "$u" "$dom"; done < <(staff_of_front)
+  fi
+  for s in $(stores); do
+    dom=$(conf "$s" DOMAIN)
+    printf '%s %s\n' "$(conf "$s" OWNER)" "$dom"
+    while read -r u; do [ -n "$u" ] && printf '%s %s\n' "$u" "$dom"; done < <(staff_of_store "$s")
+  done
 }
 owner_taken() { # login -> 0 when any store (or BeautyBar) already signs in with it
   local want taken; want=$(printf '%s' "$1" | lower)
@@ -210,6 +240,16 @@ cmd_portal() {
   if [ -z "$d" ]; then
     [ -n "$(portal_domain)" ] || die "portal <domain>: no shared sign-in page yet"
     echo "Sign-in page: $(portal_url)"; portal_entries | awk '{printf "  %-24s https://%s\n", $1, $2}'; return 0
+  fi
+  # A member added in a store's dashboard today is not on the page until it is
+  # written again. `portal refresh` is that, and nothing else: same domain,
+  # same stores, the names read fresh from each database.
+  if [ "$d" = refresh ]; then
+    [ -n "$(portal_domain)" ] || die "portal refresh: no shared sign-in page yet"
+    portal_write || die "the shared sign-in page was not rewritten"
+    say "portal: refreshed"
+    echo "Sign-in page: $(portal_url)"; portal_entries | awk '{printf "  %-24s https://%s\n", $1, $2}'
+    return 0
   fi
   [[ $d =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "domain looks wrong: '$d'"
   [ "$d" = "$(beautybar_domain)" ] && die "$d is BeautyBar's address"
@@ -632,5 +672,5 @@ case "${1:-}" in
   portal) cmd_portal "${2:-}" ;;
   health) cmd_health ;;
   share) cmd_share "${2:-}" ;;
-  *) sed -n '2,23p' "$0"; exit 1 ;;
+  *) sed -n '2,24p' "$0"; exit 1 ;;
 esac
