@@ -322,7 +322,7 @@ console.log("\n8. Wiring (source checks)\n");
       return [m[0], m[1], first];
     });
     ok(`${f}: has actions`, fns.length >= 4);
-    for (const [, name, first] of fns) ok(`${name}: requireAdmin() is the first statement`, /await requireAdmin\(\)/.test(first), first);
+    for (const [, name, first] of fns) ok(`${name}: requireAdmin() is the first statement`, /await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(first), first);
     for (const [, name] of fns) {
       if (/^(get|list|estimate)/.test(name)) continue;
       const body = src.slice(src.indexOf(`export async function ${name}(`)).split(/\nexport /)[0];
@@ -652,7 +652,7 @@ console.log("\n15. Phase 2 wiring and screens\n");
     for (const m of fns) {
       const body = src.slice(m.index).split(/\nexport /)[0];
       const first = (body.match(/\)\s*:\s*Promise<[^\n]*\{\s*\n\s*(.*)/) ?? [])[1] ?? "";
-      ok(`${m[1]}: requireAdmin() is the first statement`, /await requireAdmin\(\)/.test(first), first);
+      ok(`${m[1]}: requireAdmin() is the first statement`, /await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(first), first);
       if (!/^(scan|preview|list)/.test(m[1])) ok(`${m[1]}: writes admin_audit`, /writeAudit\(/.test(body));
     }
   }

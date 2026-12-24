@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { placeOrderCore } from "@/lib/orders";
 import { normalizeChannel, MANUAL_CHANNELS, type Channel } from "@/lib/channel";
 import { normalizePhone } from "@/lib/phone";
@@ -140,7 +140,7 @@ async function note(
 // Reading
 // =============================================================================
 export async function listDraftOrders(): Promise<ActionResult<DraftOrder[]>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -156,7 +156,7 @@ export async function listDraftOrders(): Promise<ActionResult<DraftOrder[]>> {
 }
 
 export async function getDraftOrder(id: string): Promise<ActionResult<DraftOrder>> {
-  await requireAdmin();
+  await requireAdmin("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { data, error } = await getServerSupabase()
@@ -180,7 +180,7 @@ export async function createDraftOrder(input: {
   customerName?: string;
   phone?: string;
 }): Promise<ActionResult<{ id: string; draftNumber: string }>> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const channel = input.channel && MANUAL_CHANNELS.includes(input.channel)
     ? input.channel
@@ -233,7 +233,7 @@ export async function updateDraftOrder(
     shipping?: number;
   },
 ): Promise<ActionResult> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 
   const row: Row = {};
@@ -334,7 +334,7 @@ export async function setDraftLine(
     quantity?: number;
   },
 ): Promise<ActionResult<{ lineId: string }>> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 
   const price = input.unitPrice === undefined ? undefined : Number(input.unitPrice);
@@ -440,7 +440,7 @@ export async function setDraftLine(
 }
 
 export async function removeDraftLine(draftId: string, lineId: string): Promise<ActionResult> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -480,7 +480,7 @@ export async function removeDraftLine(draftId: string, lineId: string): Promise<
  * order points at it and would lose its provenance.
  */
 export async function deleteDraftOrder(id: string): Promise<ActionResult> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -544,7 +544,7 @@ export async function deleteDraftOrder(id: string): Promise<ActionResult> {
 export async function completeDraftOrder(
   id: string,
 ): Promise<ActionResult<{ orderNumber: string }>> {
-  const actor = await requireAdmin();
+  const actor = await requireWrite("orders");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 
   const current = await getDraftOrder(id);

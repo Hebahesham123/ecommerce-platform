@@ -1,32 +1,22 @@
-"use client";
+import { redirect } from "next/navigation";
+import { requireViewer } from "@/lib/admin-guard";
+import { canSeeSettingsSection } from "@/lib/permissions";
+import { SettingsSectionClient } from "./section-client";
 
-import { use, useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { SettingsShell } from "@/components/settings-shell";
-import { SettingsForm } from "@/components/settings-form";
-import { getSection } from "@/lib/settings";
-
-export default function SettingsSectionPage({
+// Settings is one allowed section, but three of its cards are the owner's
+// alone: who the staff are, what plan the shop is on, and what it pays. The
+// menu already hides them; this is the refusal that does not depend on the
+// menu, for anyone who types the address. The save action refuses as well —
+// a server action is a POST endpoint, not a page.
+export default async function SettingsSectionPage({
   params,
 }: {
   params: Promise<{ section: string }>;
 }) {
-  const { section } = use(params);
-  const router = useRouter();
-
-  // A section whose answers live somewhere else — Locations, which are rows
-  // in the `locations` table — sends the visitor on rather than drawing an
-  // empty form over a list it does not own. Covers an old bookmark as well as
-  // the card, which already links straight there.
-  const target = getSection(section)?.href;
-  useEffect(() => {
-    if (target) router.replace(target);
-  }, [target, router]);
-  if (target) return null;
-
-  return (
-    <SettingsShell>
-      <SettingsForm sectionKey={section} />
-    </SettingsShell>
-  );
+  const { section } = await params;
+  const viewer = await requireViewer();
+  if (!canSeeSettingsSection(viewer, section)) {
+    redirect(`/no-permission?from=${encodeURIComponent(`/settings/${section}`)}`);
+  }
+  return <SettingsSectionClient section={section} />;
 }

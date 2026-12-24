@@ -200,7 +200,7 @@ const actions = read("src/app/(admin)/orders/actions.ts");
 
 for (const fn of ["fulfillOrder", "undoFulfillment", "markFulfillmentDelivered"]) {
   ok(`${fn} is behind requireAdmin`,
-     new RegExp(`export async function ${fn}\\([\\s\\S]{0,400}?await requireAdmin\\(\\)`).test(actions));
+     new RegExp(`export async function ${fn}\\([\\s\\S]{0,400}?await require(?:Admin|Write|AnySection)\\(`).test(actions));
   ok(`${fn} names the actor for the audit`,
      new RegExp(`export async function ${fn}\\([\\s\\S]{0,1600}?p_actor: await currentActor\\(\\)`).test(actions));
 }

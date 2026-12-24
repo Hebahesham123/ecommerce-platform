@@ -16,6 +16,9 @@ import { requireAdmin } from "@/lib/admin-guard";
  * has never opened the Notifications screen sees exactly what it saw before.
  */
 export async function getLowStockThreshold(): Promise<number> {
+  // Signed in is enough, and deliberately so: it lives under Settings but it
+  // is read by Products, Inventory and the dashboard, which someone who has
+  // no Settings at all is meant to open. One number, no secret in it.
   await requireAdmin();
   try {
     const s = await getSettingsSection("notifications");

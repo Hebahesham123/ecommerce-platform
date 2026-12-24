@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { writeAudit } from "@/lib/audit";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { writeSettingKey } from "@/lib/store-settings-keys";
@@ -39,7 +39,7 @@ export type LanguagesView = {
 };
 
 export async function getLanguages(): Promise<R<LanguagesView>> {
-  await requireAdmin();
+  await requireAdmin("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     invalidateStoreLanguages();
@@ -64,7 +64,7 @@ async function done(action: string, summary: string, meta: Record<string, unknow
 }
 
 export async function addLanguage(code: string): Promise<R<{ code: string }>> {
-  await requireAdmin();
+  await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const c = String(code ?? "").trim().toLowerCase();
   if (!validLanguageCode(c)) return { ok: false, error: "bad_language" };
@@ -84,7 +84,7 @@ export async function addLanguage(code: string): Promise<R<{ code: string }>> {
 }
 
 export async function setLanguagePublished(code: string, published: boolean): Promise<R<{ code: string }>> {
-  await requireAdmin();
+  await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const c = String(code ?? "").toLowerCase();
   if (!validLanguageCode(c)) return { ok: false, error: "bad_language" };
@@ -110,7 +110,7 @@ export async function setLanguagePublished(code: string, published: boolean): Pr
 }
 
 export async function setDefaultLanguage(code: string): Promise<R<{ code: string }>> {
-  await requireAdmin();
+  await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const c = String(code ?? "").toLowerCase();
   if (!validLanguageCode(c)) return { ok: false, error: "bad_language" };
@@ -133,7 +133,7 @@ export async function setDefaultLanguage(code: string): Promise<R<{ code: string
 }
 
 export async function removeLanguage(code: string): Promise<R<{ code: string }>> {
-  await requireAdmin();
+  await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const c = String(code ?? "").toLowerCase();
   if (!validLanguageCode(c)) return { ok: false, error: "bad_language" };
@@ -162,7 +162,7 @@ export type MachineView = {
 };
 
 export async function getMachineTranslation(): Promise<R<MachineView>> {
-  await requireAdmin();
+  await requireAdmin("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     invalidateThemeTranslations();
@@ -198,7 +198,7 @@ export async function getMachineTranslation(): Promise<R<MachineView>> {
 }
 
 export async function setMachineTranslation(mode: string): Promise<R<{ mode: MachineMode }>> {
-  await requireAdmin();
+  await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!["on", "fallback", "off"].includes(String(mode))) return { ok: false, error: "bad_mode" };
   try {

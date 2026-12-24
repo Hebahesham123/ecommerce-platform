@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { writeAudit } from "@/lib/audit";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { ensureGlossarySeed, isMissingTable } from "@/lib/theme-i18n-server";
@@ -22,7 +22,7 @@ export type GlossaryTerm = { term: string; translation: string; note: string | n
 const clean = (s: unknown, max: number) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 export async function listGlossary(locale: string): Promise<R<GlossaryTerm[]>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   try {
@@ -47,7 +47,7 @@ export async function saveGlossaryTerm(
   note: string,
   previous?: string,
 ): Promise<R<GlossaryTerm>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   const t = clean(term, 120);
@@ -86,7 +86,7 @@ export async function saveGlossaryTerm(
 }
 
 export async function deleteGlossaryTerm(locale: string, term: string): Promise<R<{ term: string }>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!validLanguageCode(locale)) return { ok: false, error: "bad_language" };
   const t = clean(term, 120);

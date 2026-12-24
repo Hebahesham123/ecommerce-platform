@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { invalidateStorePages, safeBody } from "@/lib/store-pages-server";
 import { normalizeHandle, pageProblem, type StorePage } from "@/lib/store-pages";
@@ -28,7 +28,7 @@ function rowToPage(r: Record<string, unknown>): StorePage {
 }
 
 export async function listPages(): Promise<PageResult<StorePage[]>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -56,7 +56,7 @@ export async function savePage(input: {
   body: string;
   published: boolean;
 }): Promise<PageResult<StorePage>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
 
   const handle = normalizeHandle(input.handle || input.title);
@@ -88,7 +88,7 @@ export async function savePage(input: {
 }
 
 export async function deletePage(id: string): Promise<PageResult> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -106,7 +106,7 @@ export async function setPagePublished(
   id: string,
   published: boolean,
 ): Promise<PageResult> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();

@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useI18n, type DictKey } from "@/lib/i18n";
+import { useViewer } from "@/components/viewer-context";
+import { sectionForPath } from "@/lib/permissions";
 import {
   IcOverview,
   IcOrders,
@@ -307,6 +309,20 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useI18n();
   const sidebarPath = usePathname();
   const pathnameSettingsActive = sidebarPath.startsWith("/settings");
+  const viewer = useViewer();
+  // Each link is filtered by the address it points at, through the same
+  // function the server refuses with — so the menu and the page can never
+  // disagree. A group with nothing left in it goes too. This hides; it does
+  // not protect. The layout, the edge and every action check again.
+  const mayOpen = (href: string) => {
+    const section = sectionForPath(href);
+    if (section === "home") return true;
+    return !!section && viewer.sections.includes(section);
+  };
+  const visible = groups
+    .map((g) => ({ ...g, items: g.items.filter((i) => mayOpen(i.href)) }))
+    .filter((g) => g.items.length > 0);
+  const canSeeSettings = viewer.sections.includes("settings");
   // Closing is the links' job. Hanging it on the drawer's own body meant
   // every touch inside it — a scroll that ended in a tap, a press on a group
   // heading — tore the drawer out from under the finger, and on a phone the
@@ -332,11 +348,12 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto pb-2">
         <NavLink item={TOP} onNavigate={onNavigate} />
-        {groups.map((g) => (
+        {visible.map((g) => (
           <CollapsibleGroup key={g.id} group={g} onNavigate={onNavigate} />
         ))}
       </nav>
 
+      {canSeeSettings ? (
       <div className="-mx-3 border-t border-white/10 px-3 pt-3">
         <Link
           href="/settings"
@@ -353,6 +370,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           {t("nav_settings")}
         </Link>
       </div>
+      ) : null}
     </div>
   );
 }

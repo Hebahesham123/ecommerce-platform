@@ -138,7 +138,7 @@ ok("the admin list shows a masked phone, not the number",
 
 // ---- who may do what -------------------------------------------------------
 ok("every admin gift card action requires an admin",
-   (admin.match(/await requireAdmin\(\)/g) ?? []).length >= 8);
+   (admin.match(/await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/g) ?? []).length >= 8);
 ok("the customer action returns a balance and nothing else",
    /last4: String\(row\.code_last4 \?\? ""\)/.test(customer)
    && !/card_id|customer_phone|issued_by/.test(customer.split("export async function giftCardBalance")[1] ?? ""));

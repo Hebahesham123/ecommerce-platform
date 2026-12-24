@@ -268,7 +268,7 @@ for (const name of [...actions.matchAll(/export async function (\w+)/g)].map((m)
   const at = actions.indexOf(`export async function ${name}`);
   const next = actions.indexOf("export async function ", at + 1);
   ok(`${name} still calls requireAdmin`,
-     /await requireAdmin\(\)/.test(actions.slice(at, next === -1 ? actions.length : next)));
+     /await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(actions.slice(at, next === -1 ? actions.length : next)));
 }
 
 const screen = read("src/app/(admin)/app/themes/page.tsx");

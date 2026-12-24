@@ -68,16 +68,38 @@
 		header Next-Action *
 		not path /store /store/* /courier /courier/*
 	}
-	basic_auth @admin {
-		{$ADMIN_GATE_USER} {$ADMIN_GATE_HASH}
+	# Step 3.3: the one shared password became real accounts, so the gate asks the website
+	# who this is instead of asking for a password of its own. /api/admin-auth/verify answers
+	# from the dashboard session cookie: 200 and a name when they may open this address,
+	# 302 to /admin-login when they are not signed in, 302 to /no-permission when the address
+	# is not theirs. A staff member could never get past basic_auth, which only ever knew the
+	# owner's password — that is why this had to change here and not only in the app.
+	#
+	# Written as a route so the order is the written order and not Caddy's: strip first, ask
+	# second. The directives below would otherwise run after the answer and wipe the name.
+	#
+	# ROLLBACK (one shared password again, staff locked out): delete this route block and put
+	# back the two lines that were here —
+	#     basic_auth @admin       { {$ADMIN_GATE_USER} {$ADMIN_GATE_HASH} }
+	#     basic_auth @admin_action { {$ADMIN_GATE_USER} {$ADMIN_GATE_HASH} }
+	#     request_header X-Admin-User "{http.auth.user.id}"
+	# ADMIN_GATE_USER / ADMIN_GATE_HASH stay in .env either way: the website still signs the
+	# owner in with them, so that login keeps working with the same username and password.
+	route {
+		# Who is acting, for the audit log (src/lib/audit.ts reads X-Admin-User). Removed from
+		# every incoming request first, so a client cannot name itself; the answer below is the
+		# only thing that sets it.
+		request_header -X-Admin-User
+
+		forward_auth @admin web:3000 {
+			uri /api/admin-auth/verify?kind=page
+			copy_headers X-Admin-User
+		}
+		forward_auth @admin_action web:3000 {
+			uri /api/admin-auth/verify?kind=action
+			copy_headers X-Admin-User
+		}
 	}
-	basic_auth @admin_action {
-		{$ADMIN_GATE_USER} {$ADMIN_GATE_HASH}
-	}
-	# Who is acting, for the audit log (src/lib/audit.ts reads X-Admin-User). Set on EVERY
-	# request, so whatever a client sent is overwritten: it is the dashboard login name after
-	# basic_auth, and empty (= unknown) everywhere else. Runs after basic_auth in Caddy's order.
-	request_header X-Admin-User "{http.auth.user.id}"
 
 	# supabase-js calls <url>/rest/v1/<table>; PostgREST expects /<table>.
 	handle_path /rest/v1/* {

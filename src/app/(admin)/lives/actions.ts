@@ -29,7 +29,7 @@ import {
   type Result,
 } from "@/lib/live-service";
 import type { LiveMessage, LiveStream } from "@/lib/live";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 
 /**
  * The dashboard's door onto live shopping.
@@ -39,14 +39,14 @@ import { requireAdmin } from "@/lib/admin-guard";
  */
 
 export async function listLivesAction(): Promise<Result<LiveStream[]>> {
-  await requireAdmin();
+  await requireAdmin("app");
   // Videos uploaded as reels are managed under App, Reels; they never went on air.
   const res = await listLives();
   return res.ok ? { ok: true, data: res.data.filter((l) => l.kind !== "upload") } : res;
 }
 
 export async function getLiveAction(id: string): Promise<Result<LiveStream>> {
-  await requireAdmin();
+  await requireAdmin("app");
   return getLive(id);
 }
 
@@ -60,13 +60,13 @@ export async function saveLiveAction(input: {
   replayEnabled?: boolean;
   notes?: string | null;
 }): Promise<Result<LiveStream>> {
-  await requireAdmin();
+  await requireWrite("app");
   return saveLive(input);
 }
 
 /** Create the broadcast credentials. The only call that needs Cloudflare. */
 export async function prepareLiveAction(id: string): Promise<Result<LiveStream>> {
-  await requireAdmin();
+  await requireWrite("app");
   return prepareLive(id);
 }
 
@@ -74,7 +74,7 @@ export async function setLiveStatusAction(
   id: string,
   status: "scheduled" | "live" | "ended" | "cancelled",
 ): Promise<Result<LiveStream>> {
-  await requireAdmin();
+  await requireWrite("app");
   return setLiveStatus(id, status);
 }
 
@@ -82,7 +82,7 @@ export async function setLiveProductsAction(
   liveId: string,
   products: LiveProductInput[],
 ): Promise<Result<LiveStream>> {
-  await requireAdmin();
+  await requireWrite("app");
   return setLiveProducts(liveId, products);
 }
 
@@ -90,34 +90,34 @@ export async function pinLiveProductAction(
   liveId: string,
   productId: string | null,
 ): Promise<Result<LiveStream>> {
-  await requireAdmin();
+  await requireWrite("app");
   return pinLiveProduct(liveId, productId);
 }
 
 /** Can the server reach the video provider, and what does it say if not. */
 export async function checkProviderAction(): Promise<ProviderCheck> {
-  await requireAdmin();
+  await requireAdmin("app");
   return checkProvider();
 }
 
 export async function refreshRecordingAction(id: string): Promise<Result<ReplayState>> {
-  await requireAdmin();
+  await requireWrite("app");
   return refreshRecording(id);
 }
 
 export async function deleteLiveAction(id: string): Promise<Result<void>> {
-  await requireAdmin();
+  await requireWrite("app");
   return deleteLive(id);
 }
 
 export async function listLiveMessagesAction(liveId: string): Promise<Result<LiveMessage[]>> {
-  await requireAdmin();
+  await requireAdmin("app");
   return listMessages(liveId);
 }
 
 /** The shop's collections, so a live can be stocked from one she curates. */
 export async function listLiveCollectionsAction(): Promise<Result<LiveCollection[]>> {
-  await requireAdmin();
+  await requireAdmin("app");
   return listLiveCollections();
 }
 
@@ -125,7 +125,7 @@ export async function listLiveCollectionsAction(): Promise<Result<LiveCollection
 export async function collectionProductsAction(
   collectionId: string,
 ): Promise<Result<LiveProductInput[]>> {
-  await requireAdmin();
+  await requireAdmin("app");
   return collectionProducts(collectionId);
 }
 
@@ -134,19 +134,19 @@ export async function createRecordingUploadAction(
   liveId: string,
   extension: string,
 ) {
-  await requireAdmin();
+  await requireWrite("app");
   return createRecordingUpload(liveId, extension);
 }
 
 /** Throw the replay away, and the file with it. */
 export async function deleteRecordingAction(liveId: string): Promise<Result<LiveStream>> {
-  await requireAdmin();
+  await requireWrite("app");
   return deleteRecording(liveId);
 }
 
 /** Point the live at the recording once it is uploaded. */
 export async function attachRecordingAction(liveId: string, url: string): Promise<Result<LiveStream>> {
-  await requireAdmin();
+  await requireWrite("app");
   return attachRecording(liveId, url);
 }
 
@@ -156,18 +156,18 @@ export async function postHostMessageAction(
   authorName: string,
   body: string,
 ): Promise<Result<LiveMessage>> {
-  await requireAdmin();
+  await requireWrite("app");
   return postMessage({ liveId, authorName, body, isHost: true });
 }
 
 export async function hideLiveMessageAction(id: string, hidden: boolean): Promise<Result<void>> {
-  await requireAdmin();
+  await requireWrite("app");
   return hideMessage(id, hidden);
 }
 
 /** Walk the whole flow on a sample video, while there is no account yet. */
 export async function useTestStreamAction(id: string): Promise<Result<LiveStream>> {
-  await requireAdmin();
+  await requireWrite("app");
   return useTestStream(id);
 }
 
@@ -176,6 +176,6 @@ export async function providerStatusAction(): Promise<{
   configured: boolean;
   missing: string[];
 }> {
-  await requireAdmin();
+  await requireAdmin("app");
   return { configured: providerConfigured(), missing: providerMissing() };
 }

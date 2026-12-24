@@ -270,7 +270,7 @@ console.log("\n7. Triggers, the templates screen, the hub, the dashboard, the or
   ok("every event has its trigger (placing, shipping, courier, delivery, cancel, refund, return, exchange, invoice)", Object.values(triggers).every(Boolean), JSON.stringify(triggers));
   ok("the triggers never wait for the mailbox (fire and forget)", !/await notifyOrder\(/.test(orders + couriers + placed));
   const acts = read("src/app/(admin)/settings/notifications/actions.ts");
-  ok("templates screen: every action is admin-only and audited", (acts.match(/export async function/g) ?? []).length === (acts.match(/await requireAdmin\(\)/g) ?? []).length && /writeAudit\(/.test(acts));
+  ok("templates screen: every action is admin-only and audited", (acts.match(/export async function/g) ?? []).length === (acts.match(/await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/g) ?? []).length && /writeAudit\(/.test(acts));
   ok("…the default language saves in store_settings, the others as hub translations (one copy of each text)", /writeSettingKey\(sb, TEMPLATES_KEY/.test(acts) && /saveEntryTranslations\(supabaseRepo\(\), RES_TYPE\.notifications/.test(acts));
   ok("…an unknown {{ placeholder }} is refused before it reaches a customer", /unknown_placeholder/.test(acts));
   ok("…the preview renders the real email in a sandboxed frame", /previewMessage\(/.test(acts) && /sandbox=""/.test(read("src/app/(admin)/settings/notifications/page.tsx")));

@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { getBreakdowns, type Slice } from "@/lib/analytics-reports";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { listTemplates, normalisePhone, sendTemplate, type TemplateComponent } from "@/lib/whatsapp/client";
@@ -56,7 +56,7 @@ const merge = (a: Slice[], b: Slice[]) => {
 };
 
 export async function marketingOverview(days: number): Promise<Result<MarketingOverview>> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   const d = Math.min(365, Math.max(1, Math.round(days) || 30));
   const to = new Date();
   const from = new Date(to.getTime() - d * 86400_000);
@@ -141,7 +141,7 @@ async function audience(): Promise<{ phone: string; name: string }[]> {
 }
 
 export async function whatsappSetup(): Promise<WhatsAppSetup> {
-  await requireAdmin();
+  await requireAdmin("marketing");
   const missing = WA_VARS.filter((k) => !(process.env[k] ?? "").trim());
   if (missing.length) return { configured: false, missing };
   const people = (await audience()).length;
@@ -167,7 +167,7 @@ export async function whatsappSetup(): Promise<WhatsAppSetup> {
 export type BroadcastResult = { sent: number; failed: number; firstError: string | null };
 
 export async function broadcastWhatsApp(templateName: string, language: string): Promise<Result<BroadcastResult>> {
-  await requireAdmin();
+  await requireWrite("marketing");
   const setup = await whatsappSetup();
   if (!setup.configured) return { ok: false, error: "whatsapp_not_connected" };
   if (!setup.ok) return { ok: false, error: setup.error };

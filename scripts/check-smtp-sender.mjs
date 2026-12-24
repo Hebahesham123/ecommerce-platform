@@ -61,7 +61,7 @@ function query(name) {
 exports.isSupabaseConfigured = () => true;
 exports.getServerSupabase = () => ({ from: (t) => query(t), rpc: () => query("rpc") });
 `);
-const guardStub = w("guard.js", `exports.requireAdmin = async () => "owner@store";`);
+const guardStub = w("guard.js", `exports.requireAdmin = async () => "owner@store"; exports.requireWrite = async () => "owner@store"; exports.requireAnySection = async () => "owner@store";`);
 const auditStub = w("audit.js", `exports.writeAudit = async (e) => { globalThis.__SS.audit.push(JSON.parse(JSON.stringify(e))); };`);
 const cacheStub = w("cache.js", `exports.revalidatePath = () => {}; exports.revalidateTag = () => {}; exports.unstable_cache = (fn) => fn;`);
 const nodemailerStub = w("nodemailer.js", `

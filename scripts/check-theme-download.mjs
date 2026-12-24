@@ -287,7 +287,7 @@ console.log("\n-- The website route --");
 ok("it is a GET", /export async function GET\(/.test(route));
 // Caddy asks for the dashboard password first; this is the second lock, as on
 // every admin action. A route handler is NOT covered by the (admin) layout.
-ok("it guards on requireAdmin", /await requireAdmin\(\)/.test(route));
+ok("it guards on requireAdmin", /await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(route));
 ok("and answers 401 rather than throwing", /catch \{[\s\S]{0,80}?401/.test(route));
 ok("it is force-dynamic", /export const dynamic = "force-dynamic"/.test(route));
 ok("the theme id is validated before anything is read", /\[0-9a-f-\]\{36\}/.test(route));
@@ -312,8 +312,8 @@ console.log("\n-- The app's export and import --");
 // finds, so an action renamed out from under it is one it never has to guard
 // -- that exact mutation walked through an earlier version of this suite.
 ok("both actions exist under the names the screen calls", /export async function exportAppTheme\(/.test(appActions) && /export async function importAppTheme\(/.test(appActions));
-ok("export guards on requireAdmin", /export async function exportAppTheme\([\s\S]{0,260}?await requireAdmin\(\)/.test(appActions));
-ok("import guards on requireAdmin", /export async function importAppTheme\([\s\S]{0,260}?await requireAdmin\(\)/.test(appActions));
+ok("export guards on requireAdmin", /export async function exportAppTheme\([\s\S]{0,260}?await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(appActions));
+ok("import guards on requireAdmin", /export async function importAppTheme\([\s\S]{0,260}?await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(appActions));
 ok("export writes theme.json", /zip\.file\(THEME_FILE_NAME, buildThemeFile\(/.test(appActions));
 ok("export writes the note too", /zip\.file\(THEME_README_NAME, themeReadme\(/.test(appActions));
 // The name carries both, or two brands' "Default" themes both arrive as

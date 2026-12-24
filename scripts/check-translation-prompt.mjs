@@ -300,7 +300,7 @@ ok("the page's actions run the shared module", /from "@\/lib\/translation-backfi
 ok("each page request translates one item", /export async function translateOne\(kind: "products" \| "collections", id: string/.test(actions));
 ok("the page's AI timeout keeps two calls under the proxy's 120 s", (() => { const m = actions.match(/AI_TIMEOUT_MS = ([\d_]+)/); return m && 2 * Number(m[1].replace(/_/g, "")) < 120_000; })());
 const exported = [...actions.matchAll(/export async function (\w+)\([^)]*\)[^\n]*\{\s*\n\s*(.*)/g)];
-ok("every page action starts with requireAdmin()", exported.length === 10 && exported.every((m) => /^await requireAdmin\(\);/.test(m[2])), exported.map((m) => m[1]).join());
+ok("every page action starts with requireAdmin()", exported.length === 10 && exported.every((m) => /^await require(?:Admin|Write|AnySection|Owner)\([^)]*\);/.test(m[2])), exported.map((m) => m[1]).join());
 
 // ---- 10. bulk fixes for source problems (src/lib/source-fix.ts) --------------------
 {
@@ -414,7 +414,7 @@ ok("every page action starts with requireAdmin()", exported.length === 10 && exp
 }
 const fixActions = fs.readFileSync(path.join(ROOT, "src/app/(admin)/products/translations/fix-actions.ts"), "utf8");
 const fexported = [...fixActions.matchAll(/export async function (\w+)\([^)]*\)[^\n]*\{\s*\n\s*(.*)/g)];
-ok("every fix action starts with requireAdmin()", fexported.length === 5 && fexported.every((m) => /^await requireAdmin\(\);/.test(m[2])), fexported.map((m) => m[1]).join());
+ok("every fix action starts with requireAdmin()", fexported.length === 5 && fexported.every((m) => /^await require(?:Admin|Write|AnySection|Owner)\([^)]*\);/.test(m[2])), fexported.map((m) => m[1]).join());
 ok("a fix is recorded before anything is written", fixActions.indexOf('.from("admin_audit")\n      .insert') < fixActions.indexOf("await writeTexts(c.id"));
 const sourceFix = fs.readFileSync(path.join(ROOT, "src/lib/source-fix.ts"), "utf8");
 ok("a title change that would move the address is left out", /handleOf\(title\) !== str\(l\.row\.handle\)/.test(sourceFix));

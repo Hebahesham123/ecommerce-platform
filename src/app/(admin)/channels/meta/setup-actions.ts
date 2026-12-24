@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { getServerSupabase, isSupabaseConfigured } from "@/lib/supabase/server";
 import { getMetaConfig, invalidateMetaConfig, publicSiteUrl } from "@/lib/meta-config";
 import { sendConversionEvent } from "@/lib/meta";
@@ -64,7 +64,7 @@ async function row(): Promise<Record<string, unknown>> {
 const str = (v: unknown) => (v == null ? "" : String(v).trim());
 
 export async function getMetaSetup(): Promise<R<MetaSetupView>> {
-  await requireAdmin();
+  await requireAdmin("channels");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const r = await row();
@@ -125,7 +125,7 @@ const digits = (v: string | undefined, min: number, max: number) => {
 };
 
 export async function saveMetaSetup(input: MetaSetupInput): Promise<R> {
-  await requireAdmin();
+  await requireWrite("channels");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const cur = await row();
@@ -200,7 +200,7 @@ export async function saveMetaSetup(input: MetaSetupInput): Promise<R> {
  * server file (if any) still apply until they are replaced here.
  */
 export async function resetMetaSetup(): Promise<R> {
-  await requireAdmin();
+  await requireWrite("channels");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const clear = {
     connected: false,
@@ -252,7 +252,7 @@ async function graph(cfg: { graphVersion: string }, path: string, params: Record
 const errOf = (j: Record<string, unknown>) => String((j.error as { message?: string } | undefined)?.message ?? "unknown error");
 
 export async function checkMetaSetup(): Promise<R<HealthItem[]>> {
-  await requireAdmin();
+  await requireAdmin("channels");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const cfg = await getMetaConfig();
   const out: HealthItem[] = [];

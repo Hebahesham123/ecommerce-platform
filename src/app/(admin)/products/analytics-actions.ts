@@ -70,7 +70,7 @@ export async function getProductAnalytics(
   productName: string,
   period: Period = 30,
 ): Promise<{ ok: true; data: ProductAnalytics } | { ok: false; error: string }> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const name = productName.trim();
   if (!name) return { ok: false, error: "no_product" };

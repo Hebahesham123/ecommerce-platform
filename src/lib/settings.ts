@@ -98,23 +98,27 @@ export const SECTIONS: Section[] = [
       { key: "billing_address", label: { ar: "عنوان الفوترة", en: "Billing address" }, type: "textarea" },
     ],
   },
+  /*
+   * Users is a screen of its own now, not a list in this JSON.
+   *
+   * It used to be three fields saved into store_settings: a name, an email and
+   * a role. That could not be a sign-in — there was no username, no password
+   * and no permissions — so a member added here was a note to the owner rather
+   * than an account, and the dashboard still had exactly one login. The real
+   * thing lives in app_users (migration 0103) and is edited at the href below,
+   * the same way Locations are.
+   *
+   * The "Require two-factor authentication" toggle is gone with it. It saved a
+   * boolean that nothing anywhere read: no second factor was ever asked for,
+   * on or off. A switch that does nothing is worse than a missing feature,
+   * because it reads as a protection that is already in place.
+   */
   {
     key: "users",
     label: { ar: "المستخدمون والصلاحيات", en: "Users and permissions" },
-    desc: { ar: "أعضاء الفريق وأدوارهم", en: "Staff members & roles" },
+    desc: { ar: "من يدخل لوحة التحكم وأي أقسام يشوف", en: "Who can sign in, and which sections they see" },
     icon: "customers",
-    fields: [
-      { key: "require_2fa", label: { ar: "طلب المصادقة الثنائية", en: "Require two-step authentication" }, type: "toggle" },
-    ],
-    lists: [
-      { key: "staff", label: { ar: "أعضاء الفريق", en: "Staff members" }, addLabel: { ar: "إضافة عضو", en: "Add staff" },
-        itemFields: [
-          { key: "name", label: { ar: "الاسم", en: "Name" }, type: "text", half: true },
-          { key: "email", label: { ar: "البريد", en: "Email" }, type: "email", half: true },
-          { key: "role", label: { ar: "الدور", en: "Role" }, type: "select", half: true,
-            options: sel(["owner","مالك","Owner"],["admin","مدير","Admin"],["staff","موظف","Staff"],["limited","محدود","Limited"]) },
-        ] },
-    ],
+    href: "/settings/users",
   },
   {
     key: "payments",

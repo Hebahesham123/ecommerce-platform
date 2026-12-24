@@ -110,7 +110,14 @@ for (const f of files) {
   if (found.length && !/from "@\/lib\/admin-guard"/.test(text)) noImport.push(rel);
 
   for (const a of found) {
-    const at = a.body.indexOf("requireAdmin()");
+    // Step 3.3 gave the guard a section and a direction. An action may now say
+    // requireAdmin(section) to read, requireWrite(section) to change something,
+    // requireAnySection([...]) when it belongs to more than one screen, or
+    // requireOwner() on the Users screen. What none of them may do is skip it.
+    const at = ["requireAdmin(", "requireWrite(", "requireAnySection(", "requireOwner(", "requireViewer("]
+      .map((g) => a.body.indexOf(g))
+      .filter((i) => i !== -1)
+      .sort((x, y) => x - y)[0] ?? -1;
     if (at === -1) {
       unguarded.push(`${rel}:${a.name}`);
       continue;
@@ -153,8 +160,8 @@ ok("and on nothing else that could be set on the server",
 // at all, so the guard refuses before it reads anything.
 ok("the guard refuses outright on Vercel",
    guard.includes('if (process.env.VERCEL) throw new Error("not_authorised");'));
-ok("it refuses there before reading the header",
-   guard.indexOf("process.env.VERCEL") < guard.indexOf("await adminUser()"));
+ok("it refuses there before working out who this is",
+   guard.indexOf("process.env.VERCEL") < guard.indexOf("await currentViewer()"));
 ok("and before the development bypass",
    guard.indexOf("process.env.VERCEL") < guard.indexOf('process.env.NODE_ENV === "development"'));
 
@@ -180,11 +187,19 @@ ok("no customer or courier action requires an admin", leaked.length === 0,
 // All of the above rests on Caddy overwriting X-Admin-User rather than passing
 // a client's through. check:caddy pins it too; it is repeated here because
 // this is the file that explains why it matters.
-const caddy = fs.readFileSync(path.join(ROOT, "infra/server/Caddyfile"), "utf8");
-ok("Caddy sets X-Admin-User from the authenticated user",
-   /request_header X-Admin-User "\{http\.auth\.user\.id\}"/.test(caddy));
+// Comments are stripped first. A rollback note that quotes the old directive
+// would otherwise answer this question with text that Caddy never reads — and
+// it did, the first time this file was run after the gate changed.
+const caddy = fs.readFileSync(path.join(ROOT, "infra/server/Caddyfile"), "utf8")
+  .replace(/^\s*#.*$/gm, "");
+ok("Caddy throws away any X-Admin-User the client sent",
+   /request_header -X-Admin-User/.test(caddy));
+ok("and sets it from the gate's own answer instead",
+   /copy_headers X-Admin-User/.test(caddy));
 ok("it is set, not added, so a client value cannot survive",
    !/request_header \+X-Admin-User/.test(caddy));
+ok("the old shared password is not still in front of the dashboard",
+   !/basic_auth @admin/.test(caddy));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

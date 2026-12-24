@@ -32,9 +32,23 @@ function portalUrl(): string {
   return /^https:\/\/[a-z0-9.-]+(\/[^\s"<>]*)?$/i.test(v) ? v : "";
 }
 
+/**
+ * One sentence for every refusal but two.
+ *
+ * `wrong` covers a username that does not exist, a wrong password, a member
+ * whose password has not been set yet and a member who has been disabled.
+ * Saying which would turn this page into a way to find out whose accounts are
+ * real. `too_many` and `locked` are told plainly because a real person needs
+ * to know to wait rather than keep guessing, and neither reveals anything an
+ * attacker could not measure with a stopwatch.
+ */
 const ERRORS: Record<string, { ar: string; en: string }> = {
   wrong: { ar: "اسم المستخدم أو كلمة المرور غير صحيحة.", en: "Incorrect username or password." },
   too_many: { ar: "محاولات كثيرة. حاولي بعد ١٠ دقائق.", en: "Too many attempts. Try again in 10 minutes." },
+  locked: {
+    ar: "تم إيقاف الحساب مؤقتاً بعد محاولات كثيرة. حاولي بعد ١٥ دقيقة.",
+    en: "This account is locked after too many attempts. Try again in 15 minutes.",
+  },
   invalid: { ar: "حدث خطأ، حاولي مرة أخرى.", en: "Something went wrong. Please try again." },
 };
 

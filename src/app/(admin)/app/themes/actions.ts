@@ -2,7 +2,7 @@
 
 import JSZip from "jszip";
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import type { ActionResult } from "@/lib/orders";
 import type { Brand, ThemeRow } from "@/lib/app-brands";
 import { normalizeTheme } from "@/lib/app-theme";
@@ -50,7 +50,7 @@ import {
 export type AppThemesData = { brands: Brand[]; themes: ThemeRow[] };
 
 export async function loadAppThemes(): Promise<ActionResult<AppThemesData>> {
-  await requireAdmin();
+  await requireAdmin("app");
   try {
     const [brands, themes] = await Promise.all([listBrands(), listThemes(null)]);
     return { ok: true, data: { brands, themes } };
@@ -63,7 +63,7 @@ export async function addBrand(
   name: string,
   preset?: PresetKey | null,
 ): Promise<ActionResult<{ brandId: string }>> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await createBrand(name, { preset: preset ?? null });
   if (!res.ok) return res;
   revalidatePath("/app/themes");
@@ -71,7 +71,7 @@ export async function addBrand(
 }
 
 export async function renameAppBrand(id: string, name: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await renameBrand(id, name);
   if (!res.ok) return res;
   revalidatePath("/app/themes");
@@ -79,7 +79,7 @@ export async function renameAppBrand(id: string, name: string): Promise<ActionRe
 }
 
 export async function setAppBundleId(id: string, bundleId: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await setBrandBundleId(id, bundleId);
   if (!res.ok) return res;
   revalidatePath("/app/themes");
@@ -87,7 +87,7 @@ export async function setAppBundleId(id: string, bundleId: string): Promise<Acti
 }
 
 export async function makeDefaultBrand(id: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await setDefaultBrand(id);
   if (!res.ok) return res;
   revalidatePath("/app/themes");
@@ -95,7 +95,7 @@ export async function makeDefaultBrand(id: string): Promise<ActionResult> {
 }
 
 export async function removeBrand(id: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await deleteBrand(id);
   if (!res.ok) return res;
   revalidatePath("/app/themes");
@@ -106,7 +106,7 @@ export async function addTheme(
   appId: string,
   preset?: PresetKey | null,
 ): Promise<ActionResult<{ themeId: string }>> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await createTheme(appId, { preset: preset ?? null });
   if (!res.ok) return res;
   revalidatePath("/app/themes");
@@ -114,7 +114,7 @@ export async function addTheme(
 }
 
 export async function renameAppTheme(id: string, name: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await renameTheme(id, name);
   if (!res.ok) return res;
   revalidatePath("/app/themes");
@@ -122,7 +122,7 @@ export async function renameAppTheme(id: string, name: string): Promise<ActionRe
 }
 
 export async function publishAppTheme(id: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await publishTheme(id);
   if (!res.ok) return res;
   revalidatePath("/app/themes");
@@ -131,7 +131,7 @@ export async function publishAppTheme(id: string): Promise<ActionResult> {
 }
 
 export async function removeAppTheme(id: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireWrite("app");
   const res = await deleteTheme(id);
   if (!res.ok) return res;
   revalidatePath("/app/themes");
@@ -155,7 +155,7 @@ export async function removeAppTheme(id: string): Promise<ActionResult> {
 export async function exportAppTheme(
   themeId: string,
 ): Promise<ActionResult<{ name: string; base64: string }>> {
-  await requireAdmin();
+  await requireAdmin("app");
   const id = String(themeId ?? "").trim();
   if (!id) return { ok: false, error: "theme_not_found" };
   try {
@@ -208,7 +208,7 @@ export async function importAppTheme(
   appId: string,
   form: FormData,
 ): Promise<ActionResult<{ themeId: string }>> {
-  await requireAdmin();
+  await requireWrite("app");
   const brandId = String(appId ?? "").trim();
   if (!brandId) return { ok: false, error: "brand_not_found" };
   try {

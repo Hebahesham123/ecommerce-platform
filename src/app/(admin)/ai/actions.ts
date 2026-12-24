@@ -16,13 +16,14 @@ import {
   type TranslateCopyInput,
 } from "@/lib/ai-content";
 import { DEFAULT_AI, normalizeAi, type AiConfig, type AiProvider } from "@/lib/ai-types";
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite, requireAnySection } from "@/lib/admin-guard";
 
 export type AiActionResult = { ok: true } | { ok: false; error: string };
 
 /** Whether AI is usable, and for which provider — drives the Generate buttons. */
 export async function aiStatus(): Promise<{ enabled: boolean; provider: AiProvider }> {
-  await requireAdmin();
+  // Shown wherever a Generate button is - Products, the blog, SEO.
+  await requireAnySection(["products", "online_store", "marketing"], false);
   try {
     const cfg = await readAiConfig();
     return { enabled: await aiEnabled(), provider: cfg.provider };
@@ -38,7 +39,8 @@ export async function aiSeoMeta(input: {
   context?: string;
   lang: "ar" | "en";
 }): Promise<{ title: string; description: string } | null> {
-  await requireAdmin();
+  // Writing copy is work, so a view-only member may not spend it.
+  await requireAnySection(["products", "online_store", "marketing"], true);
   return generateSeoMeta(input);
 }
 
@@ -50,13 +52,15 @@ export async function aiCopy(input: {
   lang: "ar" | "en";
   instructions?: string;
 }): Promise<string | null> {
-  await requireAdmin();
+  // Writing copy is work, so a view-only member may not spend it.
+  await requireAnySection(["products", "online_store", "marketing"], true);
   return generateCopy(input);
 }
 
 /** Read the stored AI config (provider + optional model). */
 export async function getAiSettings(): Promise<AiConfig> {
-  await requireAdmin();
+  // Which provider the shop uses is a Settings answer.
+  await requireAdmin("settings");
   try {
     return await readAiConfig();
   } catch {
@@ -66,7 +70,8 @@ export async function getAiSettings(): Promise<AiConfig> {
 
 /** Merge-upsert the AI section into `store_settings.data.ai` (never stores keys). */
 export async function saveAiSettings(cfg: AiConfig): Promise<AiActionResult> {
-  await requireAdmin();
+  // Which provider the shop uses is a Settings answer.
+  await requireWrite("settings");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const supabase = getServerSupabase();
@@ -100,7 +105,8 @@ export async function saveAiSettings(cfg: AiConfig): Promise<AiActionResult> {
 export async function aiProductCopy(
   input: Omit<ProductCopyInput, "storeName">,
 ): Promise<ProductCopy | BilingualProductCopy | null> {
-  await requireAdmin();
+  // Writing copy is work, so a view-only member may not spend it.
+  await requireAnySection(["products", "online_store", "marketing"], true);
   let storeName = "";
   try {
     if (isSupabaseConfigured()) {
@@ -117,6 +123,7 @@ export async function aiProductCopy(
 
 /** A product's copy from one language into the other. Null when AI is off / fails. */
 export async function aiTranslateProductCopy(input: TranslateCopyInput): Promise<LocalizedProductCopy | null> {
-  await requireAdmin();
+  // Writing copy is work, so a view-only member may not spend it.
+  await requireAnySection(["products", "online_store", "marketing"], true);
   return translateProductCopy(input);
 }

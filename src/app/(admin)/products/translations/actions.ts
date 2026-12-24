@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { writeAudit } from "@/lib/audit";
 import { aiEnabled } from "@/lib/ai";
 import { generateProductCopy, translateProductCopy } from "@/lib/ai-content";
@@ -82,7 +82,7 @@ function section(p: Awaited<ReturnType<typeof planProducts>>): SectionReport {
 
 /** The report: counts and the source-problems lists. No AI, no writes. */
 export async function getTranslationReport(): Promise<R<TranslationReport>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const sb = getServerSupabase();
@@ -103,7 +103,7 @@ export async function nextToTranslate(
   includeFlagged: boolean,
   exclude: string[] = [],
 ): Promise<R<{ items: PlanItem[]; remaining: number }>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const sb = getServerSupabase();
@@ -118,7 +118,7 @@ export async function nextToTranslate(
 
 /** Translate and save one product or collection. Never overwrites an existing translation. */
 export async function translateOne(kind: "products" | "collections", id: string, includeFlagged: boolean): Promise<R<ItemResult>> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, error: "bad_id" };
   if (!(await aiEnabled())) return { ok: false, error: "ai_off" };
@@ -140,7 +140,7 @@ export async function translateOne(kind: "products" | "collections", id: string,
  * product that was skipped is not handed out again ahead of the rest.
  */
 export async function fillSeoBatch(exclude: string[] = []): Promise<R<{ results: ItemResult[]; remaining: number }>> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const sb = getServerSupabase();
@@ -170,7 +170,7 @@ async function storeName(): Promise<string> {
 
 /** The next products with no description, skipping ids already tried in this run. */
 export async function nextWithoutDescription(exclude: string[] = []): Promise<R<{ items: PlanItem[]; remaining: number }>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const plan = await planProducts(getServerSupabase());
@@ -194,7 +194,7 @@ const blank = (v: unknown) => !String(v ?? "").trim();
  * the write; an existing translation or SEO field is never replaced.
  */
 export async function writeDescriptionOne(id: string): Promise<R<ItemResult>> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, error: "bad_id" };
   if (!(await aiEnabled())) return { ok: false, error: "ai_off" };
@@ -297,7 +297,7 @@ export async function nextOutOfDate(
   kind: "products" | "collections",
   exclude: string[] = [],
 ): Promise<R<{ items: PlanItem[]; remaining: number }>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const sb = getServerSupabase();
@@ -312,7 +312,7 @@ export async function nextOutOfDate(
 
 /** Re-translate one out-of-date item; one edited by hand (or changed meanwhile) is left as it is. */
 export async function retranslateOne(kind: "products" | "collections", id: string): Promise<R<ItemResult>> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, error: "bad_id" };
   if (!(await aiEnabled())) return { ok: false, error: "ai_off" };
@@ -334,7 +334,7 @@ export async function retranslateOne(kind: "products" | "collections", id: strin
 export type AutoTranslate = { config: SweepConfig; status: SweepStatus; batch: number; everyMinutes: number; maxCap: number };
 
 export async function getAutoTranslate(): Promise<R<AutoTranslate>> {
-  await requireAdmin();
+  await requireAdmin("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const [config, status] = await Promise.all([readSweepRow(CONFIG_ROW), readSweepRow(STATUS_ROW)]);
@@ -354,7 +354,7 @@ export async function getAutoTranslate(): Promise<R<AutoTranslate>> {
 }
 
 export async function saveAutoTranslate(enabled: boolean, dailyCap: number): Promise<R<SweepConfig>> {
-  await requireAdmin();
+  await requireWrite("products");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const cap = Math.round(Number(dailyCap));
   if (!Number.isFinite(cap) || cap < 1 || cap > MAX_DAILY_CAP) return { ok: false, error: "bad_cap" };

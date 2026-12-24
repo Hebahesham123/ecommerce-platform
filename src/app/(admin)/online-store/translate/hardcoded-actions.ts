@@ -1,6 +1,6 @@
 "use server";
 
-import { requireAdmin } from "@/lib/admin-guard";
+import { requireAdmin, requireWrite } from "@/lib/admin-guard";
 import { writeAudit } from "@/lib/audit";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { resolveThemeId } from "@/lib/theme-pick";
@@ -73,7 +73,7 @@ const row = (i: HardItem): HardRow => ({
 });
 
 export async function scanHardcodedText(pick?: string | null): Promise<R<HardScan>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const { themeId, files, localePath, existing } = await load(pick);
@@ -127,7 +127,7 @@ export type HardPreview = {
 };
 
 export async function previewHardcoded(ids: string[], pick?: string | null): Promise<R<HardPreview>> {
-  await requireAdmin();
+  await requireAdmin("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const p = await plan(ids, pick);
@@ -160,7 +160,7 @@ export type HardApply = {
 const newFailures = (before: string[], after: string[]) => after.filter((m) => !before.includes(m));
 
 export async function applyHardcodedText(ids: string[], pick?: string | null): Promise<R<HardApply>> {
-  const who = await requireAdmin();
+  const who = await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
     const p = await plan(ids, pick);
@@ -247,7 +247,7 @@ export async function applyHardcodedText(ids: string[], pick?: string | null): P
 /** Put one Liquid file back exactly as uploaded (the keys added to the locale
  *  file stay: unused keys are harmless, and other files may use them). */
 export async function revertHardcodedFile(path: string, pick?: string | null): Promise<R<{ path: string }>> {
-  await requireAdmin();
+  await requireWrite("online_store");
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const clean = String(path ?? "");
   if (!HARDCODED_DIRS.test(clean)) return { ok: false, error: "bad_path" };

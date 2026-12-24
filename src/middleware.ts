@@ -11,9 +11,25 @@ import { NextResponse, type NextRequest } from "next/server";
  */
 const SERVER = "https://srv2120209.hstgr.cloud";
 
+/**
+ * The address the visitor asked for, as a request header.
+ *
+ * A layout in the App Router is not told which page is being rendered, and the
+ * dashboard's permission check has to know — so middleware, which does know,
+ * writes it down. Set on the REQUEST (not the response), so only the server
+ * sees it, and overwritten rather than added: a client that sends its own
+ * x-pathname gets it replaced, which is what stops the header being a way to
+ * claim you are somewhere you are not.
+ */
+export const PATH_HEADER = "x-pathname";
+
 export function middleware(req: NextRequest) {
   const host = req.headers.get("host") ?? "";
-  if (!host.endsWith(".vercel.app")) return NextResponse.next();
+  if (!host.endsWith(".vercel.app")) {
+    const headers = new Headers(req.headers);
+    headers.set(PATH_HEADER, req.nextUrl.pathname);
+    return NextResponse.next({ request: { headers } });
+  }
   if (req.method !== "GET" && req.method !== "HEAD") {
     // Security step 1.1: every page of this copy redirects to the server, so nothing legitimate
     // posts a form or a server action here any more, and the server's dashboard password does
