@@ -215,12 +215,14 @@ ok("the one exception is still the low-stock number, and still says why",
 group("Scenario 3 — a disabled member is out, and stays out");
 // =============================================================================
 const staffAuth = read("src/lib/staff-auth.ts");
-ok("signing in checks the member is active", /disabled/.test(staffAuth) && /row\.active/.test(staffAuth));
+ok("a disabled member is refused, not merely noticed",
+   /if \(!row\.active\) return \{ ok: false, reason: "disabled" \};/.test(staffAuth));
 ok("…and checks the password first, so a disabled name is not a clue",
    /compare[\s\S]{0,400}row\.active/.test(staffAuth) || /ok\s*=\s*await[\s\S]{0,300}active/.test(staffAuth));
 ok("a session carries the epoch it was signed at", /session_epoch|sessionEpoch/.test(staffAuth));
 ok("the guard refuses a cookie signed before the epoch moved",
-   /epoch/.test(guard) && /session_epoch|sessionEpoch/.test(guard));
+   /row && row\.active && row\.sessionEpoch === epoch/.test(guard),
+   "staffViewer must compare the cookie's epoch with the row's");
 ok("ending sessions raises the epoch", /export async function endSessions[\s\S]{0,400}session_epoch/.test(staffAuth));
 ok("…and setting a password ends them in the same breath",
    /export async function setPassword[\s\S]{0,700}session_epoch/.test(staffAuth));
@@ -229,7 +231,7 @@ ok("disabling a member ends their sessions", /setMemberActive[\s\S]{0,900}endSes
 ok("resetting a password ends them too", /resetMemberPassword[\s\S]{0,900}(setPassword|endSessions)/.test(users));
 ok("changing a role or the ticks ends them as well", /editMember[\s\S]{0,1400}endSessions/.test(users));
 ok("the viewer cache is keyed by the epoch, so it cannot keep someone in",
-   /\$\{[^}]*username[^}]*\}#\$\{[^}]*epoch[^}]*\}|username[^\n]*#[^\n]*epoch/.test(guard));
+   /const key = `\$\{username\}#\$\{epoch\}`/.test(guard));
 
 // =============================================================================
 group("Scenario 4 — a wrong password, and the owner's own login");
@@ -241,12 +243,26 @@ ok("a member is tried against their own hash", /checkStaffPassword/.test(login))
 ok("a wrong username and a wrong password end in the same place",
    /(wrong|bad)[\s\S]{0,200}redirect|e=1|error=/.test(login));
 ok("an unknown username still costs a password check, so timing says nothing",
-   /DUMMY_HASH/.test(staffAuth) && /burnTime/.test(staffAuth));
-ok("repeated failures lock the account", /LOCK_AFTER_FAILURES/.test(staffAuth) && /locked_until/.test(staffAuth));
+   /DUMMY_HASH/.test(staffAuth)
+   && (staffAuth.match(/await burnTime\(\);/g) ?? []).length >= 2,
+   "burnTime must be awaited on both the no-such-name paths, not merely defined");
+{
+  const n = Number((staffAuth.match(/LOCK_AFTER_FAILURES = (\d+)/) ?? [])[1]);
+  ok("repeated failures lock the account, at a number a person reaches",
+     n >= 3 && n <= 12 && /locked_until/.test(staffAuth), "LOCK_AFTER_FAILURES = " + n);
+ }
 ok("there is a per-address limit on top of that", /limit|attempts|tooMany|too_many/.test(login));
 ok("passwords are hashed with bcrypt at a real cost", /BCRYPT_ROUNDS = 12/.test(staffAuth));
-ok("a stored hash is never handed to the screen",
-   !/password_hash/.test(users) && /hasPassword: Boolean\(/.test(staffAuth));
+{
+  // Not "the word does not appear" — the row that leaves this module must
+  // carry no hash of any name. toRow is the one place it could escape.
+  const toRow = (staffAuth.match(/function toRow\([\s\S]*?\n\}/) ?? [""])[0];
+  ok("a stored hash is never handed to the screen",
+     !/password_hash/.test(users)
+     && /hasPassword: Boolean\(r\.password_hash\)/.test(toRow)
+     && !/(hash|Hash)\s*:\s*(String|r\.password_hash)/.test(toRow),
+     "toRow may expose hasPassword and nothing else about the hash");
+ }
 ok("nothing logs a password",
    !/console\.(log|info|warn|error)\([^)]*password(?!_)/i.test(login + staffAuth + users));
 ok("no password or key is written into the code",
@@ -255,16 +271,20 @@ ok("no password or key is written into the code",
 // =============================================================================
 group("Scenario 5 — one store's members stay in that store");
 // =============================================================================
-const migration = read("supabase/migrations/0103_staff_accounts.sql");
+// Comments stripped: "covered by the unique index above" is prose, and a check
+// that reads prose as SQL answers its own question. It did, until a mutation
+// dropped the word "unique" from the index and this still passed.
+const migration = read("supabase/migrations/0103_staff_accounts.sql").replace(/^\s*--.*$/gm, "");
 ok("the members table is created in the store's own database",
    /create table (if not exists )?public\.app_users/.test(migration));
 ok("it is locked down: row level security on, and no policy to open it",
    /enable row level security/.test(migration) && !/create policy/.test(migration));
 ok("only the service role reaches it", /grant [^;]*on table public\.app_users to service_role/.test(migration));
-ok("a username is unique inside the store", /unique index[\s\S]{0,120}app_users/.test(migration));
+ok("a username is unique inside the store",
+   /create unique index[\s\S]{0,120}app_users_username_idx/.test(migration));
 const platform = read("infra/platform/platform.sh");
 ok("the shared sign-in page reads each store's own members",
-   /staff_of_store/.test(platform) && /app_users/.test(platform));
+   /\bstaff_of_store\b/.test(platform) && /\bstaff_of_front\b/.test(platform) && /app_users/.test(platform));
 ok("…and sends nothing but a name and an address",
    /no password, hash or key/.test(platform));
 ok("a store whose migration has not run yet still lists its owner",
@@ -276,6 +296,8 @@ group("Three locks, not one");
 // =============================================================================
 const layout = read("src/app/(admin)/layout.tsx");
 ok("the dashboard layout asks who this is", /currentViewer\(\)/.test(layout));
+ok("…and refuses the address with canOpenPath, not with a guess",
+   /canOpenPath\(/.test(layout));
 ok("…sends a stranger to sign in", /admin-login/.test(layout));
 ok("…sends someone to the address they may not open to /no-permission", /no-permission/.test(layout));
 ok("…and makes a first-time password the only thing they can do",
@@ -291,10 +313,27 @@ ok("the layout learns the address from a header the server sets",
    /PATH_HEADER/.test(middleware) && /PATH_HEADER/.test(layout));
 
 // =============================================================================
+group("The front door lets a member in at all");
+// =============================================================================
+// basic_auth only ever knew the owner's password, so leaving it in front of the
+// dashboard would lock out every member however well the app knew them.
+const caddy = read("infra/server/Caddyfile").replace(/^\s*#.*$/gm, "");
+ok("the shared password is gone from in front of the dashboard", !/basic_auth @admin/.test(caddy));
+ok("the gate asks the website who this is instead", /forward_auth @admin web:3000/.test(caddy));
+ok("an action is asked about too", /forward_auth @admin_action web:3000/.test(caddy));
+ok("whatever X-Admin-User the client sent is thrown away first",
+   /request_header -X-Admin-User/.test(caddy));
+ok("…and the name comes from the gate's answer", /copy_headers X-Admin-User/.test(caddy));
+ok("sign-in itself is not behind the gate",
+   !/path \/admin-login/.test(caddy) && !/path \/api\/admin-auth/.test(caddy));
+
+// =============================================================================
 group("The menu hides, it does not protect");
 // =============================================================================
 const sidebar = read("src/components/sidebar.tsx");
 ok("the sidebar filters links through sectionForPath", /sectionForPath\(/.test(sidebar));
+ok("…and the filter is applied to the groups, not just written",
+   /items: g\.items\.filter\(\(i\) => mayOpen\(i\.href\)\)/.test(sidebar));
 ok("…and says out loud that it is not the lock", /not protect|does not protect/.test(sidebar));
 ok("a group with nothing left in it disappears", /items\.length > 0/.test(sidebar));
 ok("settings leaves the menu for someone who has no settings", /canSeeSettings/.test(sidebar));
