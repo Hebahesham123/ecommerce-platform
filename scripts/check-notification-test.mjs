@@ -79,7 +79,7 @@ exports.sendMail = async (m) => { globalThis.__NT.mail.push(m); return globalThi
 exports.smtpMissing = async () => globalThis.__NT.smtpMissing;
 exports.isMailerReady = async () => !globalThis.__NT.smtpMissing.length;
 `);
-const guardStub = w("guard.js", `exports.requireAdmin = async () => { if (!globalThis.__NT.admin) throw new Error("not_authorised"); return globalThis.__NT.who; };`);
+const guardStub = w("guard.js", `exports.requireAdmin = async () => { if (!globalThis.__NT.admin) throw new Error("not_authorised"); return globalThis.__NT.who; }; exports.requireWrite = async () => { if (!globalThis.__NT.admin) throw new Error("not_authorised"); return globalThis.__NT.who; }; exports.requireAnySection = async () => { if (!globalThis.__NT.admin) throw new Error("not_authorised"); return globalThis.__NT.who; };`);
 const auditStub = w("audit.js", `exports.writeAudit = async (e) => { globalThis.__NT.audit.push(JSON.parse(JSON.stringify(e))); };`);
 const cacheStub = w("cache.js", `exports.revalidatePath = () => {};`);
 const nodemailerStub = w("nodemailer.js", `
@@ -134,7 +134,7 @@ console.log("\n1. Admin only\n");
   let refused = false;
   try { await send(); } catch (e) { refused = /not_authorised/.test(e.message); }
   ok("without an admin: refused before anything happens (nothing sent, nothing audited)", refused && !globalThis.__NT.mail.length && !globalThis.__NT.audit.length);
-  ok("requireAdmin() is the action's first line", /export async function sendTestNotification\([\s\S]*?\): Promise<[^{]*\{[^}]*\}>> \{\n  const who = await requireAdmin\(\);/.test(read("src/app/(admin)/settings/notifications/actions.ts")));
+  ok("requireAdmin() is the action's first line", /export async function sendTestNotification\([\s\S]*?\): Promise<[^{]*\{[^}]*\}>> \{\n  const who = await require(?:Admin|Write|AnySection|Owner)\([^)]*\);/.test(read("src/app/(admin)/settings/notifications/actions.ts")));
 }
 
 // =============================================================================

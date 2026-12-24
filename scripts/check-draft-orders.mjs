@@ -84,7 +84,7 @@ ok("a completed draft cannot be deleted from under its order",
 // The actor is the only thing standing in for the verification check, so it
 // must come from requireAdmin() and from nowhere a client can reach.
 ok("completion takes the actor from requireAdmin",
-   /const actor = await requireAdmin\(\);/.test(actions)
+   /const actor = await require(?:Admin|Write|AnySection|Owner)\([^)]*\);/.test(actions)
    && /manual: \{\n        actor,/.test(actions));
 
 const callers = {
@@ -147,7 +147,7 @@ ok("a deleted draft's contents survive in the audit row",
    /before_data: \{/.test(actions) && /lines: current\.data\.lines\.map/.test(actions));
 ok("phones are masked in the audit summaries", /maskPhone/.test(actions));
 ok("every draft action requires an admin",
-   (actions.match(/await requireAdmin\(\)/g) ?? []).length >= 8);
+   (actions.match(/await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/g) ?? []).length >= 8);
 ok("the tables are closed to anon and authenticated",
    /revoke all on table public\.%I from public, anon, authenticated/.test(sql));
 

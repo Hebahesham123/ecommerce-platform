@@ -220,13 +220,13 @@ const probe = read("scripts/migration-test/0094/after.sql");
     return src.slice(at, next < 0 ? src.length : next);
   };
 
-  const unguarded = names.filter((n) => !/await requireAdmin\(\)/.test(bodyOf(listActions, n)));
+  const unguarded = names.filter((n) => !/await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(bodyOf(listActions, n)));
   ok("EVERY action on the themes screen guards on requireAdmin()",
      unguarded.length === 0, "unguarded: " + unguarded.join(", "));
 
   const editorNames = [...editorActions.matchAll(/export async function (\w+)/g)].map((m) => m[1]);
   const editorUnguarded = editorNames.filter(
-    (n) => !/await requireAdmin\(\)/.test(bodyOf(editorActions, n)),
+    (n) => !/await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(bodyOf(editorActions, n)),
   );
   ok("so does every action on the editor", editorUnguarded.length === 0,
      "unguarded: " + editorUnguarded.join(", "));

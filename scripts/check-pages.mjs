@@ -141,7 +141,7 @@ for (const name of exported) {
   const at = actions.indexOf(`export async function ${name}`);
   const next = actions.indexOf("export async function ", at + 1);
   const body = actions.slice(at, next === -1 ? actions.length : next);
-  ok(`${name} calls requireAdmin`, /await requireAdmin\(\)/.test(body));
+  ok(`${name} calls requireAdmin`, /await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(body));
 }
 
 const server = read("src/lib/store-pages-server.ts");

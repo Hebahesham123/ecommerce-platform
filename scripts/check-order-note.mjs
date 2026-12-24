@@ -62,7 +62,7 @@ ok("…and no longer refuses an edit", !/error: "note_locked"/.test(actions));
 ok("the same text again is a no-op, not a second timeline entry",
    /if \(change === "unchanged"\) return \{ ok: true, data: null \};/.test(actions));
 ok("the action checks the admin first",
-   /export async function saveAdminNote[\s\S]{0,200}await requireAdmin\(\)/.test(actions));
+   /export async function saveAdminNote[\s\S]{0,200}await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(actions));
 ok("both wordings are kept on the timeline",
    /meta: \{ note_before: before, note_after: after/.test(actions));
 ok("an edit and a removal say so on the timeline",

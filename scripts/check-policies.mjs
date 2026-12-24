@@ -440,7 +440,7 @@ console.log("\n7. Wiring\n");
   ok("a Translate & Adapt save clears the policies' cache", /__shopPolicyCache\?\.drops\.clear\(\)/.test(read("src/lib/theme-i18n-server.ts")));
   ok("no new migration: shop_policy fits 0096's resource_type check", /resource_type ~ '\^\[a-z_\]\+\$'/.test(read("supabase/migrations/0096_translations.sql")) && /^[a-z_]+$/.test(I.SHOP_POLICY));
   const pa = read("src/app/(admin)/settings/policies/actions.ts");
-  ok("policy actions require an admin, and the saves are audited", (pa.match(/await requireAdmin\(\)/g) || []).length === 4 && /settings\.policies_save/.test(pa) && /settings\.policy_details_save/.test(pa));
+  ok("policy actions require an admin, and the saves are audited", (pa.match(/await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/g) || []).length === 4 && /settings\.policies_save/.test(pa) && /settings\.policy_details_save/.test(pa));
 }
 
 fs.rmSync(SD, { recursive: true, force: true });

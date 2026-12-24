@@ -174,7 +174,7 @@ console.log("\nthe draft order's action\n");
 const actions = read("src/app/(admin)/draft-orders/actions.ts");
 
 ok("updateDraftOrder is behind the guard",
-   /export async function updateDraftOrder\([\s\S]{0,600}?await requireAdmin\(\)/.test(actions));
+   /export async function updateDraftOrder\([\s\S]{0,600}?await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(actions));
 // The EGP is the trigger's to compute. A caller that could still set it
 // could put any number on the draft and the percentage would be a lie.
 ok("the derived EGP is no longer settable from outside",

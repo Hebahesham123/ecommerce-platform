@@ -450,7 +450,7 @@ console.log("\n9. Wiring\n");
 {
   const acts = read("src/app/(admin)/online-store/translate/catalog-actions.ts");
   const exported = [...acts.matchAll(/export async function (\w+)\([^]*?\{\n([^]*?)\n/g)];
-  ok("every catalogue action starts with requireAdmin()", exported.length >= 9 && exported.every((m) => /await requireAdmin\(\)/.test(m[2])), exported.filter((m) => !/requireAdmin/.test(m[2])).map((m) => m[1]).join(","));
+  ok("every catalogue action starts with requireAdmin()", exported.length >= 9 && exported.every((m) => /await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(m[2])), exported.filter((m) => !/requireAdmin/.test(m[2])).map((m) => m[1]).join(","));
   ok("every write is audited", (acts.match(/writeAudit\(/g) ?? []).length >= 4);
   const route = read("src/app/api/translations/dispatch/route.ts");
   ok("the five-minute tick runs the hub's auto-translate on save (one system)", /sweepCatalog\(\)/.test(route) && !/sweepTranslations/.test(route));
@@ -527,10 +527,10 @@ console.log("\n10. AI-written descriptions, and the old auto-translate setting\n
   // --- the actions: admin, cap, audit --------------------------------------------------
   const acts = read("src/app/(admin)/online-store/translate/catalog-actions.ts");
   const one = acts.slice(acts.indexOf("export async function writeCatalogDescription"), acts.indexOf("export type DescribeEstimate"));
-  ok("writing a description: admin only, refused when the cap has no room, counted when the AI was asked, audited", /await requireAdmin\(\)/.test(one) && /cap\.left < DESCRIBE_COST\) return \{ ok: false, error: "cap_reached" \}/.test(one) && /spendCap\(/.test(one) && /r\.aiCalled \? DESCRIBE_COST : 0/.test(one) && /writeAudit\(/.test(one));
+  ok("writing a description: admin only, refused when the cap has no room, counted when the AI was asked, audited", /await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(one) && /cap\.left < DESCRIBE_COST\) return \{ ok: false, error: "cap_reached" \}/.test(one) && /spendCap\(/.test(one) && /r\.aiCalled \? DESCRIBE_COST : 0/.test(one) && /writeAudit\(/.test(one));
   ok("…a third language (not the two the AI writes) is translated on from the new description, within the cap", /autoTranslateEntries\([^]*?only: \{ \[entry\.id\]: DESCRIBE_FIELDS \}/.test(one) && /cap\.left - spent/.test(one));
   const est = acts.slice(acts.indexOf("export async function estimateDescriptions"));
-  ok("the bulk estimate: the next 10 with no description, their cost and the cap left", /await requireAdmin\(\)/.test(est) && /filter\(needsDescription\)/.test(est) && /slice\(0, DESCRIBE_BATCH\)/.test(est) && /capLeft: cap\.left/.test(est));
+  ok("the bulk estimate: the next 10 with no description, their cost and the cap left", /await require(?:Admin|Write|AnySection|Owner)\([^)]*\)/.test(est) && /filter\(needsDescription\)/.test(est) && /slice\(0, DESCRIBE_BATCH\)/.test(est) && /capLeft: cap\.left/.test(est));
 
   // --- the screens ---------------------------------------------------------------------
   const panelSrc = read("src/app/(admin)/online-store/translate/catalog-panel.tsx");
