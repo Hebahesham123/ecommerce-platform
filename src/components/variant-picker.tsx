@@ -127,11 +127,13 @@ export function VariantPicker({
               const avail = totalAvailable(i);
               const status = i.tracked ? stockStatus(avail) : "in_stock";
               const already = picked.has(i.id);
+              // A tracked item with nothing left cannot be sold: shown, but not pickable.
+              const soldOut = i.tracked && avail <= 0;
               return (
                 <li key={i.id}>
                   <button
                     type="button"
-                    disabled={already}
+                    disabled={already || soldOut}
                     onClick={() =>
                       onPick({
                         itemId: i.id,
@@ -144,7 +146,7 @@ export function VariantPicker({
                         tracked: i.tracked,
                       })
                     }
-                    className="flex w-full items-center gap-3 px-4 py-2.5 text-start transition-colors hover:bg-surface-page disabled:opacity-50"
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-start transition-colors hover:bg-surface-page disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-surface-page">
                       {i.imageUrl ? (
@@ -185,7 +187,11 @@ export function VariantPicker({
                             ? ar
                               ? "غير متتبع"
                               : "untracked"
-                            : `${num(avail, lang)} ${ar ? "متاح" : "available"}`}
+                            : soldOut
+                              ? ar
+                                ? "نفد المخزون"
+                                : "out of stock"
+                              : `${num(avail, lang)} ${ar ? "متاح" : "available"}`}
                       </span>
                     </span>
                   </button>
