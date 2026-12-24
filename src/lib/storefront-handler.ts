@@ -1727,7 +1727,10 @@ async function storefrontGet(req: Request, config: MountConfig): Promise<Respons
   // the campaign that fits her and this product — is asked for by the
   // browser once the page is open.
   const nudge = previewing ? "" : offerScript(mount);
-  const counter = previewing ? "" : analyticsScript(mount);
+  // The staff theme preview (/online-store/themes/<id>/preview) is the
+  // merchant looking at her own store, not a shopper: never counted either.
+  const staffPreview = mount.startsWith("/online-store/");
+  const counter = previewing || staffPreview ? "" : analyticsScript(mount);
   // Text this page already shows from a stored Arabic translation is not sent
   // to machine translation. The translator skips anything with Arabic letters
   // on its own; this names the stored Arabic that has none (a title that is

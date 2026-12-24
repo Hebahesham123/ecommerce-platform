@@ -17,6 +17,7 @@ import { getLowStockThreshold } from "../settings/stock-actions";
 import { listStoreOrders, type PlacedOrder } from "../orders/actions";
 import { PageHeader } from "@/components/page-header";
 import { KpiCard, Panel, ChartFrame, chartAxis } from "@/components/analytics-ui";
+import { dateWindow, inDateWindow, type DateKey } from "@/lib/order-filters";
 
 /**
  * The overview.
@@ -27,22 +28,37 @@ import { KpiCard, Panel, ChartFrame, chartAxis } from "@/components/analytics-ui
  * the truth, rather than a demo that flatters it.
  */
 
-const DAYS = 14;
+/**
+ * The periods the page can show - the same ones, with the same edges, as the
+ * date filter on the Orders list, so a figure here can be checked there.
+ */
+type Range = Exclude<DateKey, "all">;
+const RANGES: { key: Range; ar: string; en: string }[] = [
+  { key: "today", ar: "اليوم", en: "Today" },
+  { key: "yesterday", ar: "أمس", en: "Yesterday" },
+  { key: "7d", ar: "آخر ٧ أيام", en: "Last 7 days" },
+  { key: "30d", ar: "آخر ٣٠ يوماً", en: "Last 30 days" },
+  { key: "month", ar: "هذا الشهر", en: "This month" },
+];
+const DAY_MS = 86400000;
 
-/** The last N days as ISO dates, oldest first. */
-function lastDays(n: number) {
+/** A moment's calendar day in the shop's own time, as YYYY-MM-DD. */
+function localDay(at: Date): string {
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+}
+
+/** Every calendar day from `from` up to `to` (exclusive), oldest first. */
+function daysBetween(from: number, to: number): string[] {
   const out: string[] = [];
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  for (let i = n - 1; i >= 0; i--) {
-    const day = new Date(d);
-    day.setDate(d.getDate() - i);
-    out.push(day.toISOString().slice(0, 10));
+  const d = new Date(from);
+  while (d.getTime() < to && out.length < 62) {
+    out.push(localDay(d));
+    d.setDate(d.getDate() + 1);
   }
   return out;
 }
 
-const dayOf = (iso: string) => String(iso).slice(0, 10);
+const dayOf = (iso: string) => localDay(new Date(iso));
 
 /** How much this period is up or down on the one before it. */
 function delta(now: number, before: number): number | undefined {
@@ -91,7 +107,17 @@ export default function DashboardPage() {
 
   const live = useMemo(() => placed.filter((o) => o.lifecycle !== "cancelled"), [placed]);
 
-  const days = useMemo(() => lastDays(DAYS), []);
+  const [range, setRange] = useState<Range>("30d");
+  // The window, its end capped at the end of today, and the same length just
+  // before it for the up/down figures.
+  const win = useMemo(() => {
+    const w = dateWindow(range)!;
+    const now = new Date();
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() + DAY_MS;
+    const to = Math.min(w.to, endOfToday);
+    return { from: w.from, to, prevFrom: w.from - (to - w.from) };
+  }, [range]);
+  const days = useMemo(() => daysBetween(win.from, win.to), [win]);
   const series = useMemo(() => {
     const byDay = new Map(days.map((d) => [d, { sales: 0, orders: 0, phones: new Set<string>() }]));
     for (const o of live) {
@@ -114,16 +140,14 @@ export default function DashboardPage() {
     });
   }, [days, live, ar]);
 
-  // This fortnight against the one before it, so a delta means something.
+  // This period against the one just before it, so a delta means something.
   const stats = useMemo(() => {
-    const start = new Date(days[0]).getTime();
-    const before = start - DAYS * 86400000;
     const inWindow = (o: PlacedOrder, from: number, to: number) => {
       const at = new Date(o.createdAt || o.date).getTime();
       return at >= from && at < to;
     };
-    const nowOrders = live.filter((o) => inWindow(o, start, Date.now() + 86400000));
-    const prevOrders = live.filter((o) => inWindow(o, before, start));
+    const nowOrders = live.filter((o) => inDateWindow(o.createdAt || o.date, range));
+    const prevOrders = live.filter((o) => inWindow(o, win.prevFrom, win.from));
     const sum = (list: PlacedOrder[]) => list.reduce((s, o) => s + o.total, 0);
     const revenue = sum(nowOrders);
     const prevRevenue = sum(prevOrders);
@@ -143,22 +167,21 @@ export default function DashboardPage() {
       allRevenue: sum(live),
       allOrders: live.length,
     };
-  }, [live, days]);
+  }, [live, range, win]);
 
   // Every order in the window by where it stands, cancelled included: the
   // donut is about the pipeline, not the takings.
   const byStatus = useMemo(() => {
-    const start = new Date(days[0]).getTime();
     const counts = new Map<PlacedOrder["lifecycle"], number>();
     for (const o of placed) {
-      if (new Date(o.createdAt || o.date).getTime() < start) continue;
+      if (!inDateWindow(o.createdAt || o.date, range)) continue;
       counts.set(o.lifecycle, (counts.get(o.lifecycle) ?? 0) + 1);
     }
     const order: PlacedOrder["lifecycle"][] = ["placed", "confirmed", "packed", "shipped", "completed", "cancelled"];
     return order
       .map((k) => ({ key: k, name: t(labels.lifecycleKey[k]), value: counts.get(k) ?? 0, color: lifecycleHex[k] }))
       .filter((r) => r.value > 0);
-  }, [placed, days, t]);
+  }, [placed, range, t]);
   const statusTotal = byStatus.reduce((n, r) => n + r.value, 0);
 
   const stock = useMemo(() => {
@@ -173,7 +196,7 @@ export default function DashboardPage() {
     return [...seen.values()].slice(0, 5);
   }, [live]);
 
-  const period = ar ? `آخر ${DAYS} يوماً` : `Last ${DAYS} days`;
+  const period = RANGES.find((r) => r.key === range)![ar ? "ar" : "en"];
 
   return (
     <>
@@ -185,9 +208,24 @@ export default function DashboardPage() {
             : `${period} · ${num(stats.allOrders, lang)} orders worth ${egp(stats.allRevenue, lang)} all time.`
         }
         actions={
+          <>
+          <select
+            value={range}
+            onChange={(e) => setRange(e.target.value as Range)}
+            className="inp h-10 w-auto"
+            aria-label={ar ? "الفترة" : "Period"}
+          >
+            {RANGES.map((r) => (
+              <option key={r.key} value={r.key}>{ar ? r.ar : r.en}</option>
+            ))}
+          </select>
+          <Link href={`/orders?range=${range}`} className="btn-outline h-10">
+            {ar ? "عرض هذه الطلبات" : "View these orders"}
+          </Link>
           <Link href="/shop" className="btn-outline h-10">
             {ar ? "زيارة المتجر" : "Visit store"}
           </Link>
+          </>
         }
         primary={{ label: ar ? "إضافة منتج" : "Add product", href: "/inventory?new=1" }}
       />

@@ -101,6 +101,11 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
   // "any" / "none" / a specific code.
   const [discount, setDiscount] = useState<string>("all");
   const [dateRange, setDateRange] = useState<DateKey>("all");
+  // Arriving from the home page's "View these orders", the same period.
+  useEffect(() => {
+    const r = new URLSearchParams(window.location.search).get("range");
+    if (r && ["today", "yesterday", "7d", "30d", "month"].includes(r)) setDateRange(r as DateKey);
+  }, []);
   const [tag, setTag] = useState<string>("all");
   // "all", "none" (an order from before languages were saved) or a language code.
   const [language, setLanguage] = useState<string>("all");
@@ -682,6 +687,14 @@ export function OrdersList({ lockChannel }: { lockChannel?: Channel } = {}) {
             )}
             <span className="ms-auto text-xs text-ink-soft">
               {num(filtered.length, lang)} {t("results_word")}
+              {/* The same sum the home page shows for the same period:
+                  cancelled orders are listed but not counted as sales. */}
+              {" · "}
+              {ar ? "المبيعات" : "Sales"} {egp(filtered.reduce((n, o) => n + (o.lifecycle === "cancelled" ? 0 : o.total), 0), lang)}
+              {(() => {
+                const c = filtered.filter((o) => o.lifecycle === "cancelled").length;
+                return c > 0 ? (ar ? ` (${num(c, lang)} ملغي غير محسوب)` : ` (${c} cancelled not counted)`) : null;
+              })()}
             </span>
           </Toolbar>
         )}
