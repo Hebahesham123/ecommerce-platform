@@ -1,5 +1,6 @@
 import {
   ADMIN_COOKIE,
+  ADMIN_HOME,
   REMEMBER_SECONDS,
   SESSION_SECONDS,
   checkPassword,
@@ -39,7 +40,7 @@ function failed(ip: string) {
 const back = (next: string, error: string) =>
   new Response(null, {
     status: 303,
-    headers: { Location: `/admin-login?error=${error}${next !== "/" ? `&next=${encodeURIComponent(next)}` : ""}`, "Cache-Control": "no-store" },
+    headers: { Location: `/admin-login?error=${error}${next !== ADMIN_HOME ? `&next=${encodeURIComponent(next)}` : ""}`, "Cache-Control": "no-store" },
   });
 
 export async function POST(req: Request) {
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
   try {
     form = await req.formData();
   } catch {
-    return back("/", "invalid");
+    return back(ADMIN_HOME, "invalid");
   }
   const next = safeNext(String(form.get("next") ?? ""));
   if (blocked(ip)) return back(next, "too_many");

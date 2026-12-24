@@ -1,4 +1,4 @@
-import { readSessionCookie, safeNext } from "@/lib/admin-session";
+import { ADMIN_HOME, readSessionCookie, safeNext } from "@/lib/admin-session";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +18,6 @@ export function GET(req: Request) {
   const next = safeNext(req.headers.get("x-forwarded-uri"));
   return new Response(null, {
     status: 302,
-    headers: { Location: `/admin-login${next !== "/" ? `?next=${encodeURIComponent(next)}` : ""}`, "Cache-Control": "no-store" },
+    headers: { Location: `/admin-login${next !== ADMIN_HOME ? `?next=${encodeURIComponent(next)}` : ""}`, "Cache-Control": "no-store" },
   });
 }
