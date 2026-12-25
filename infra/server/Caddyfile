@@ -60,6 +60,8 @@
 		path /couriers /couriers/* /courier-system /courier-system/* /app /app/*
 		path /app-preview /app-preview/* /gift-cards /gift-cards/*
 		path /draft-orders /draft-orders/*
+		# A theme preview link can be shared with anyone (the theme id is a long random UUID).
+		not path_regexp ^/online-store/themes/[0-9a-fA-F-]{36}/preview(/.*)?$
 		path /api/meta/connect /api/meta/callback
 	}
 	# Dashboard buttons are server actions (POST + Next-Action header). Customers' actions are
