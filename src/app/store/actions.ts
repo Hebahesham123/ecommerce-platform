@@ -15,8 +15,9 @@ import {
   grantOrderView,
   mayViewOrder,
 } from "@/lib/store-session";
-import { clientIp, hit, LIMITS, reset } from "@/lib/rate-limit";
-import { generateOtp, hashOtp, looksLikeOtp, OTP_TTL_MS, sameOtpHash } from "@/lib/otp-code";
+import { hit, LIMITS, reset } from "@/lib/rate-limit";
+import { hashOtp, looksLikeOtp, sameOtpHash } from "@/lib/otp-code";
+import { deliverOtp } from "@/lib/otp-delivery";
 import { normalizeChannel, type Channel } from "@/lib/channel";
 import { withDeliveryNote } from "@/lib/offers";
 import {
@@ -169,16 +170,11 @@ export async function isPhoneVerified(phone: string): Promise<boolean> {
   }
 }
 
-// The delivery-only workflow. The old /webhook/send-otp generated and stored
-// codes in the retired Supabase; it must not be the default any more.
-const OTP_WEBHOOK_URL =
-  process.env.OTP_WEBHOOK_URL || "https://n8n.srv1155688.hstgr.cloud/webhook/send-otp-server";
-
 /**
- * Generate a code on the server, store its hash in otp_codes, and ask n8n to
- * deliver it. n8n only sends the message: it never sees the database.
- * `sent` reflects whether n8n accepted the delivery. The code is never
- * returned or logged, on success or failure.
+ * Checkout and sign-up: send a code, unless this number has proved itself
+ * before (verified_phones) -- checkout uses `sent: true` without a code to
+ * skip asking a returning customer again. This never signs anyone in; only
+ * verifyOtp does. Sending itself (limits, the code, n8n) is lib/otp-delivery.
  */
 export async function sendOtp(
   phone: string,
@@ -186,61 +182,15 @@ export async function sendOtp(
 ): Promise<ActionResult<{ sent: boolean }>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   try {
-    const supabase = getServerSupabase();
     const ph = normalizePhone(phone);
-    if (ph.replace(/\D/g, "").length < 10) return { ok: false, error: "invalid_phone" };
-    const ch = channel === "sms" ? "sms" : "whatsapp";
-
-    // Already verified before → caller should skip OTP entirely.
-    const { data: known } = await supabase
+    if (ph.replace(/D/g, "").length < 10) return { ok: false, error: "invalid_phone" };
+    const { data: known } = await getServerSupabase()
       .from("verified_phones")
       .select("phone")
       .eq("phone", ph)
       .maybeSingle();
     if (known) return { ok: true, data: { sent: true } };
-
-    // Limits before anything is sent: per phone (stops flooding one person), per IP (stops one
-    // script), and store-wide (caps the SMS/WhatsApp bill if many numbers are used at once).
-    const ip = await clientIp();
-    const allowed =
-      (await hit(`otp-send:phone:${ph}`, LIMITS.otpSendPerPhone.max, LIMITS.otpSendPerPhone.windowSeconds)) &&
-      (!ip || (await hit(`otp-send:ip:${ip}`, LIMITS.otpSendPerIp.max, LIMITS.otpSendPerIp.windowSeconds))) &&
-      (await hit("otp-send:global", LIMITS.otpSendGlobal.max, LIMITS.otpSendGlobal.windowSeconds));
-    if (!allowed) return { ok: false, error: "too_many_requests" };
-
-    // The webhook only delivers. Without its secret anyone could make our
-    // WhatsApp number message any phone, so no secret = no sending at all.
-    const secret = process.env.OTP_WEBHOOK_SECRET;
-    if (!secret) return { ok: false, error: "otp_not_configured" };
-
-    // The server makes the code and keeps only its hash; verifyOtp checks the
-    // same table, so the two can never look in different databases again.
-    const code = generateOtp();
-    const { error: storeError } = await supabase.from("otp_codes").upsert(
-      {
-        phone: ph,
-        code: hashOtp(ph, code),
-        expires_at: new Date(Date.now() + OTP_TTL_MS).toISOString(),
-        created_at: new Date().toISOString(),
-      },
-      { onConflict: "phone" },
-    );
-    if (storeError) return { ok: false, error: "otp_store_failed" };
-
-    let sent = false;
-    try {
-      const r = await fetch(OTP_WEBHOOK_URL, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-otp-secret": secret },
-        body: JSON.stringify({ phone: ph, code, channel: ch }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      sent = r.ok;
-    } catch {
-      sent = false;
-    }
-
-    return { ok: true, data: { sent } };
+    return deliverOtp(ph, channel);
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

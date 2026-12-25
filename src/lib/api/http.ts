@@ -48,6 +48,7 @@ const STATUS: Record<string, number> = {
   migration_missing: 503,
   too_many_requests: 429,
   too_many_attempts: 429,
+  resend_too_soon: 429,
 };
 
 /** Turn a shared ActionResult into a response, mapping the usual refusals. */

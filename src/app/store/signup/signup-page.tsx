@@ -1,15 +1,27 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { AuthButton, AuthCard, AuthHeading, FloatingInput } from "../auth-card";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useI18n } from "@/lib/i18n";
 import { say, type Copy } from "@/lib/page-copy";
+import { OTP_RESEND_SECONDS } from "@/lib/otp-timing";
 import { startSignup, completeSignup } from "../auth-actions";
 
 type Step = "details" | "code";
 type Channel = "whatsapp" | "sms";
+
+/** Seconds left before another code may be asked for; counts down to 0. */
+function useCountdown(): [number, (s: number) => void] {
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    if (left <= 0) return;
+    const t = setTimeout(() => setLeft((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [left]);
+  return [left, setLeft];
+}
 
 function SignupForm({ copy }: { copy: Copy }) {
   const { lang } = useI18n();
@@ -35,6 +47,7 @@ function SignupForm({ copy }: { copy: Copy }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [existing, setExisting] = useState(false);
+  const [wait, setWait] = useCountdown();
 
   const phoneOk = phone.replace(/\D/g, "").length >= 10;
 
@@ -56,6 +69,11 @@ function SignupForm({ copy }: { copy: Copy }) {
         setExisting(true);
         return;
       }
+      if (res.error === "resend_too_soon") {
+        setWait(OTP_RESEND_SECONDS);
+        setErr(ar ? "انتظري قليلاً قبل طلب كود جديد" : "Please wait a moment before asking for a new code.");
+        return;
+      }
       setErr(
         res.error === "invalid_phone"
           ? (ar ? "رقم هاتف غير صحيح" : "Invalid phone number")
@@ -69,6 +87,7 @@ function SignupForm({ copy }: { copy: Copy }) {
       setErr(ar ? "تعذّر إرسال الكود، حاولي مرة أخرى" : "Couldn't send the code, please try again");
       return;
     }
+    setWait(OTP_RESEND_SECONDS);
     setCode("");
     setStep("code");
   }
@@ -177,14 +196,20 @@ function SignupForm({ copy }: { copy: Copy }) {
             {busy ? (ar ? "جارٍ التأكيد…" : "Verifying…") : (ar ? "تأكيد وإنشاء الحساب" : "Verify & create account")}
           </AuthButton>
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 text-xs text-ink-muted">
-            <span>{ar ? "لم يصلك الكود؟" : "Didn't get it?"}</span>
-            <button onClick={() => send("whatsapp")} disabled={busy} className="font-semibold text-emerald-700 hover:underline">
-              {ar ? "عبر واتساب" : "WhatsApp"}
-            </button>
-            <span>·</span>
-            <button onClick={() => send("sms")} disabled={busy} className="font-semibold text-brand-600 hover:underline">
-              {ar ? "عبر SMS" : "SMS"}
-            </button>
+            {wait > 0 ? (
+              <span>{ar ? `يمكنك طلب كود جديد بعد ${wait} ثانية` : `You can ask for a new code in ${wait}s`}</span>
+            ) : (
+              <>
+                <span>{ar ? "لم يصلك الكود؟" : "Didn't get it?"}</span>
+                <button onClick={() => send("whatsapp")} disabled={busy} className="font-semibold text-emerald-700 hover:underline">
+                  {ar ? "عبر واتساب" : "WhatsApp"}
+                </button>
+                <span>·</span>
+                <button onClick={() => send("sms")} disabled={busy} className="font-semibold text-brand-600 hover:underline">
+                  {ar ? "عبر SMS" : "SMS"}
+                </button>
+              </>
+            )}
           </div>
           <button
             onClick={() => { setStep("details"); setErr(null); }}

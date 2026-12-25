@@ -17,12 +17,12 @@ attribution all live in `src/lib` and are shared.
 
 - Responses are always `{ "ok": true, "data": ... }` or `{ "ok": false, "error": "..." }`.
 - Nothing is cached: every route returns a shopper's own data or live stock.
-- **Auth** is `Authorization: Bearer <token>`, issued by `/auth/verify` or
-  `/auth/login`. The token carries exactly the same claim as the website's
-  session cookie — "this request belongs to this phone number" — and expires on
-  the same 30-day clock. Note that `/auth/login` inherits the website's
-  passwordless rule: a number the store already knows signs in without a code.
-  That is the store's chosen login model, not something the token strengthens.
+- **Auth** is `Authorization: Bearer <token>`, issued only by `/auth/verify`,
+  after the shopper proves the number with a WhatsApp / SMS code. The token
+  carries exactly the same claim as the website's session cookie — "this
+  request belongs to this phone number" — and expires on the same 30-day clock.
+  Every sign-in needs a code, new and existing customers alike, on the website
+  and in the app; `/auth/login` (number alone) is gone and answers `code_required`.
 - **Channel** is the `x-store-channel: app | web` header, defaulting to `app`.
   It is attribution only: it decides the label on the row and which Meta
   dataset a purchase reports to. Nothing grants access based on it.
@@ -74,9 +74,9 @@ because Liquid needs them; the conversion happens once, in `lib/api/catalog.ts`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/auth/request-code` | Without `channel`: check the number (`already_verified` \| `needs_code`), nothing sent. With `channel` (`whatsapp` \| `sms`): send it (`sent` \| `not_delivered`) |
+| POST | `/auth/request-code` | Without `channel`: check the number (`needs_code`), nothing sent. With `channel` (`whatsapp` \| `sms`): send it (`sent` \| `not_delivered`; `resend_too_soon` within a minute of the last code) |
 | POST | `/auth/verify` | Check the code, return a token |
-| POST | `/auth/login` | Sign in a number we already know, return a token |
+| POST | `/auth/login` | Removed: answers `code_required` (410). Sign in with a code instead |
 | GET | `/me` | Profile and order history |
 | GET | `/recommendations` | Complete your look: products that go with the shopper’s past orders, from the theme’s pairing rules. Guests and first-time shoppers get an empty list |
 | GET | `/home` | The front page in one request: the theme, its blocks' data, menus, collections — `?lang=` |

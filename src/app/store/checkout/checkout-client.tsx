@@ -642,7 +642,9 @@ export default function CheckoutClient({
       setErr(
         !res.ok && res.error === "too_many_requests"
           ? (ar ? "طلبات كثيرة للكود، يُرجى الانتظار ١٠ دقائق ثم المحاولة مرة أخرى" : "Too many codes requested. Please wait 10 minutes and try again.")
-          : (ar ? "تعذّر إرسال الكود، يُرجى المحاولة مرة أخرى" : "Couldn't send the code, please try again"),
+          : !res.ok && res.error === "resend_too_soon"
+            ? (ar ? "أُرسل كود منذ قليل، انتظري دقيقة ثم اطلبي كوداً جديداً" : "A code was just sent. Please wait a minute before asking for a new one.")
+            : (ar ? "تعذّر إرسال الكود، يُرجى المحاولة مرة أخرى" : "Couldn't send the code, please try again"),
       );
       return;
     }
