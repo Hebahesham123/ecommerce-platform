@@ -58,7 +58,7 @@ type OrderRow = {
 /** An order nobody is waiting on any more. Everything else is still in flight. */
 const SETTLED: ReadonlySet<Lifecycle> = new Set<Lifecycle>(["completed", "cancelled"]);
 
-/** Group orders into unique customers (by name + phone + governorate) and
+/** Group orders into unique customers (by phone number) and
  *  roll up their order count, total spend, most recent order date, the status
  *  that order is sitting at, how many are still open, and the payment method
  *  they use most often. */
@@ -79,7 +79,14 @@ function buildCustomers(orders: OrderRow[]): Customer[] {
     }
   >();
   for (const o of orders) {
-    const key = `${o.customer}|${o.phone}|${o.governorate}`;
+    // One customer per phone number, whatever spelling the number, the name's
+    // capitals or the governorate ("cairo" / "القاهرة") were typed in. A
+    // placeholder number (all zeros, or too short to be real) belongs to
+    // nobody, so those orders fall back to the name.
+    const digits = String(o.phone ?? "").replace(/\D/g, "");
+    const local = digits.replace(/^(0020|20|0)/, "");
+    const realPhone = local.length >= 9 && /[1-9]/.test(local);
+    const key = realPhone ? `phone:${local}` : `name:${o.customer.trim().toLowerCase()}`;
     const c = map.get(key) ?? {
       name: o.customer,
       phone: o.phone,
@@ -102,17 +109,21 @@ function buildCustomers(orders: OrderRow[]): Customer[] {
       c.lastAt = o.createdAt;
       c.lastDate = o.date;
       c.lastStatus = o.lifecycle;
+      // The newest order's name, number and governorate are the ones shown.
+      c.name = o.customer;
+      c.phone = o.phone;
+      c.governorate = o.governorate;
     }
     if (!SETTLED.has(o.lifecycle)) c.open += 1;
     c.methods[o.method] += 1;
     map.set(key, c);
   }
-  return [...map.values()].map((c) => {
+  return [...map.entries()].map(([key, c]) => {
     const method = (Object.keys(c.methods) as PayMethod[]).sort(
       (a, b) => c.methods[b] - c.methods[a],
     )[0];
     return {
-      key: `${c.name}|${c.phone}|${c.governorate}`,
+      key,
       name: c.name,
       phone: c.phone,
       governorate: c.governorate,

@@ -397,7 +397,13 @@ function accountFrameBody(src: string): string {
   // white shows below short pages. The fit sets height to the content EXACTLY
   // (no +N creep, which — against an inner min-h-screen — grows without bound).
   return `<iframe id="bb-account-frame" src="${escHtml(src)}" title="Account" style="width:100%;min-height:90vh;border:0;display:block;background:#F2E8DA"></iframe>
-<script>(function(){var f=document.getElementById('bb-account-frame');if(!f)return;function fit(){try{var d=f.contentWindow.document;var h=Math.max(d.body.scrollHeight,d.documentElement.scrollHeight);if(h>0)f.style.height=h+'px';}catch(e){}}f.addEventListener('load',fit);setInterval(fit,500);})();</script>`;
+<script>(function(){var f=document.getElementById('bb-account-frame');if(!f)return;function fit(){try{var d=f.contentWindow.document;var h=Math.max(d.body.scrollHeight,d.documentElement.scrollHeight);if(h>0)f.style.height=h+'px';}catch(e){}sync();}
+var base=location.pathname.replace(/\\/account(\\/.*)?$/,'/account');
+function sync(){try{var p=f.contentWindow.location.pathname;if(p.indexOf('/store/account')!==0)return;var want=base+p.slice('/store/account'.length);if(want!==location.pathname)history.replaceState(history.state,'',want+location.search);}catch(e){}}
+f.addEventListener('load',fit);setInterval(fit,500);})();</script>`;
+  // sync(): the address bar follows the page open inside the frame (an order,
+  // the wishlist…), so a link copied or reloaded opens the same place.
+  // replaceState, so it adds no extra Back steps.
 }
 
 /** Best-effort: add Reviews & Requests into the theme's menu by cloning an
