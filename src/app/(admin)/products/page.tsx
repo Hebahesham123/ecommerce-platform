@@ -183,8 +183,10 @@ export default function ProductsPage() {
       else if (st === "low_stock") low += 1;
       else inStock += 1;
     }
-    const sellThrough = allProducts.length ? Math.round((inStock / allProducts.length) * 100) : 0;
-    return { total: allProducts.length, inStock, low, out, sellThrough };
+    // The share of products in the "In stock" tile beside it - a stock
+    // figure, not sales. (Sell-through, from orders, is in Analytics.)
+    const inStockShare = allProducts.length ? Math.round((inStock / allProducts.length) * 100) : 0;
+    return { total: allProducts.length, inStock, low, out, inStockShare };
   }, [allProducts]);
 
   const tabs: { key: StatusTab; label: string }[] = [
@@ -430,7 +432,7 @@ export default function ProductsPage() {
           period={<span>{ar ? "الكتالوج" : "Catalog"}</span>}
           segments={[
             { label: t("kpi_products"), value: loading ? "—" : num(kpi.total, lang), tone: "brand" },
-            { label: ar ? "معدل التصريف" : "Sell-through rate", value: loading ? "—" : `${kpi.sellThrough}%`, delta: loading ? undefined : 4, tone: "emerald" },
+            { label: ar ? "نسبة المنتجات المتوفرة" : "Products in stock", value: loading ? "—" : `${kpi.inStockShare}%`, tone: "emerald" },
             { label: t("in_stock"), value: loading ? "—" : num(kpi.inStock, lang), tone: "emerald", active: stock === "in_stock", onClick: () => setStock(stock === "in_stock" ? "all" : "in_stock") },
             { label: t("low_stock"), value: loading ? "—" : num(kpi.low, lang), tone: "slate", active: stock === "low_stock", onClick: () => setStock(stock === "low_stock" ? "all" : "low_stock") },
             { label: t("out_stock"), value: loading ? "—" : num(kpi.out, lang), tone: "rose", active: stock === "out_stock", onClick: () => setStock(stock === "out_stock" ? "all" : "out_stock") },

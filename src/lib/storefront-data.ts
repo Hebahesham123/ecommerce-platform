@@ -879,6 +879,10 @@ export async function getCatalog(mount = ""): Promise<Catalog> {
             .from("inventory_items")
             .select(columns)
             .order("created_at", { ascending: true })
+            // Variants created together share created_at: id keeps their
+            // order (and the product's main photo) stable, and keeps a tie
+            // from landing on two pages or none.
+            .order("id", { ascending: true })
             .range(i * PAGE, i * PAGE + PAGE - 1),
         ),
       );

@@ -54,6 +54,7 @@ type SortKey =
 
 export default function InventoryPage() {
   const { t, lang } = useI18n();
+  const ar = lang === "ar";
   const [items, setItems] = useState<InventoryItem[]>([]);
 
   // The merchant's own "running low" line, from Settings -> Notifications.
@@ -69,6 +70,8 @@ export default function InventoryPage() {
   const [locations, setLocations] = useState<Location[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** A stock number typed in the grid that the database refused. */
+  const [levelErr, setLevelErr] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<InventoryItem | null>(null);
 
   // Filters
@@ -264,8 +267,21 @@ export default function InventoryPage() {
               <EditableQty
                 value={levelAt(item, loc).onHand}
                 onSave={async (v) => {
+                  const before = levelAt(item, loc).onHand;
                   patchLevel(item.id, loc, v);
-                  await setLevel(item.id, loc, { onHand: v });
+                  const r = await setLevel(item.id, loc, { onHand: v });
+                  if (r.ok) {
+                    setLevelErr(null);
+                    return;
+                  }
+                  // Not saved: put the old number back and say so.
+                  patchLevel(item.id, loc, before);
+                  const name = [item.productName, item.variantTitle].filter(Boolean).join(" — ");
+                  setLevelErr(
+                    ar
+                      ? `لم تُحفظ كمية «${name}»، وأُعيد الرقم السابق (${before}). ${r.error}`
+                      : `The stock of "${name}" was not saved; the previous number (${before}) is back. ${r.error}`,
+                  );
                 }}
               />
             ) : (
@@ -377,6 +393,18 @@ export default function InventoryPage() {
           <span className="text-sm font-medium text-amber-800">
             {t("supabase_missing")}
           </span>
+        </Card>
+      )}
+
+      {levelErr && (
+        <Card className="mb-4 flex items-center gap-3 bg-rose-50/70 p-3.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface text-rose-600 shadow-card">
+            <IcAlert className="h-4 w-4" />
+          </span>
+          <span className="flex-1 text-sm font-medium text-rose-800">{levelErr}</span>
+          <button onClick={() => setLevelErr(null)} className="text-xs text-rose-700 underline">
+            {ar ? "إغلاق" : "Dismiss"}
+          </button>
         </Card>
       )}
 

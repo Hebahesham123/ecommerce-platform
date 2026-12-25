@@ -22,6 +22,8 @@ export function ImagePicker({
   ar,
   title,
   libraryOnly = false,
+  multiple = false,
+  onChangeMany,
 }: {
   value: string;
   onChange: (url: string) => void;
@@ -30,6 +32,14 @@ export function ImagePicker({
   title?: string;
   /** Only the pictures already in Content → Files: no upload, no pasted link. */
   libraryOnly?: boolean;
+  /**
+   * Several pictures at once: many files from the device, or several library
+   * pictures ticked and then added together. They arrive through
+   * onChangeMany, in the order they were chosen. Off by default, so every
+   * other caller stays one picture at a time.
+   */
+  multiple?: boolean;
+  onChangeMany?: (urls: string[]) => void;
 }) {
   const [tab, setTab] = useState<"library" | "link">("library");
   const [files, setFiles] = useState<FileAsset[]>([]);
@@ -38,7 +48,15 @@ export function ImagePicker({
   const [url, setUrl] = useState(value);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Library pictures ticked in multiple mode, in the order they were ticked. */
+  const [picked, setPicked] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const many = multiple && !!onChangeMany;
+  const give = (urls: string[]) => {
+    if (!urls.length) return;
+    if (many) onChangeMany!(urls);
+    else onChange(urls[0]);
+  };
 
   useEffect(() => {
     listFiles()
@@ -50,20 +68,40 @@ export function ImagePicker({
   }, []);
 
   async function upload(list: FileList | null) {
-    const file = list?.[0];
-    if (!file) return;
+    // One at a time and in the order chosen, so the gallery keeps that order.
+    const chosen = Array.from(list ?? []).slice(0, many ? undefined : 1);
+    if (!chosen.length) return;
     setUploading(true);
     setError(null);
-    const form = new FormData();
-    form.append("file", file);
-    const res = await uploadFile(form);
+    const done: string[] = [];
+    const failed: string[] = [];
+    let lastError = "";
+    for (const file of chosen) {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await uploadFile(form);
+      if (!res.ok) {
+        failed.push(file.name);
+        lastError = res.error;
+        continue;
+      }
+      const asset = res.data;
+      setFiles((cur) => [asset, ...cur]);
+      done.push(asset.url);
+    }
     setUploading(false);
-    if (!res.ok) {
-      setError(res.error);
+    // What uploaded is kept even when another file failed.
+    give(done);
+    if (failed.length) {
+      setError(
+        chosen.length === 1
+          ? lastError
+          : ar
+            ? `لم يُرفع: ${failed.join("، ")} (${lastError}).${done.length ? ` أُضيفت الصور الأخرى (${done.length}).` : ""}`
+            : `Not uploaded: ${failed.join(", ")} (${lastError}).${done.length ? ` The other ${done.length} were added.` : ""}`,
+      );
       return;
     }
-    setFiles((cur) => [res.data, ...cur]);
-    onChange(res.data.url);
     onClose();
   }
 
@@ -121,6 +159,7 @@ export function ImagePicker({
           ref={inputRef}
           type="file"
           accept="image/*"
+          multiple={many}
           className="hidden"
           onChange={(e) => {
             upload(e.target.files);
@@ -150,7 +189,7 @@ export function ImagePicker({
             )}
             <button
               onClick={() => {
-                onChange(url.trim());
+                give([url.trim()]);
                 onClose();
               }}
               className="btn-primary h-11 w-full justify-center text-sm"
@@ -193,25 +232,57 @@ export function ImagePicker({
                 </div>
               ) : (
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                  {shown.map((f) => (
-                    <button
-                      key={f.id}
-                      onClick={() => {
-                        onChange(f.url);
-                        onClose();
-                      }}
-                      className={`overflow-hidden rounded-xl border-2 transition ${
-                        value === f.url ? "border-brand-600" : "border-transparent hover:border-line"
-                      }`}
-                      title={f.name}
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={f.url} alt={f.alt ?? f.name} className="aspect-square w-full object-cover" />
-                    </button>
-                  ))}
+                  {shown.map((f) => {
+                    const order = picked.indexOf(f.url);
+                    return (
+                      <button
+                        key={f.id}
+                        onClick={() => {
+                          if (many) {
+                            setPicked((p) => (p.includes(f.url) ? p.filter((u) => u !== f.url) : [...p, f.url]));
+                            return;
+                          }
+                          onChange(f.url);
+                          onClose();
+                        }}
+                        className={`relative overflow-hidden rounded-xl border-2 transition ${
+                          (many ? order >= 0 : value === f.url) ? "border-brand-600" : "border-transparent hover:border-line"
+                        }`}
+                        title={f.name}
+                        aria-pressed={many ? order >= 0 : undefined}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={f.url} alt={f.alt ?? f.name} className="aspect-square w-full object-cover" />
+                        {many && order >= 0 && (
+                          <span className="absolute end-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-600 px-1 text-[11px] font-bold text-white">
+                            {order + 1}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
+            {many && (
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3">
+                <span className="text-xs text-ink-soft">
+                  {ar
+                    ? `المحدد: ${picked.length} — تُضاف بنفس ترتيب التحديد`
+                    : `Selected: ${picked.length} — added in the order ticked`}
+                </span>
+                <button
+                  onClick={() => {
+                    give(picked);
+                    onClose();
+                  }}
+                  disabled={!picked.length}
+                  className="btn-primary h-9 px-4 text-sm disabled:opacity-50"
+                >
+                  {ar ? `إضافة (${picked.length})` : `Add (${picked.length})`}
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>

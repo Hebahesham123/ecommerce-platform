@@ -344,8 +344,11 @@ ok("the products page hands the editor the product's variants",
    /siblings=\{editFamily\}/.test(productsPage));
 ok("the inventory page, which edits one row, is left as it was",
    !/siblings=/.test(read("src/app/(admin)/inventory/page.tsx")));
+// Each row carries the pictures ticked for its combination, and the ids come
+// back by row key (a retry after a failed save reuses them, never inserts again).
 ok("each created variant gets the pictures it was ticked for",
-   /res\.data\.ids\.map\(\(id, i\) =>/.test(editor));
+   /const own = imagesFor\(key\);[\s\S]{0,80}images: own,/.test(editor) &&
+   /setVariantImages\(rows\.map\(\(r, i\) => \(\{ itemId: ids\[i\], urls: r\.item\.images \}\)\)\)/.test(editor));
 
 // ---- renaming from the editor ----------------------------------------------
 ok("the name is changed on the product, not on the one variant",

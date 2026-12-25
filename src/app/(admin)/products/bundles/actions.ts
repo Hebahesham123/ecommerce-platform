@@ -119,6 +119,45 @@ export type BundleInput = {
   components: { itemId: string; quantity: number }[];
 };
 
+/** One line of a bundle's automatic description. */
+const includeLine = (quantity: unknown, name: unknown, variant: unknown) =>
+  `• ${s(quantity)}× ${s(name)}${variant && variant !== "Default Title" ? ` (${s(variant)})` : ""}`;
+const autoDescription = (lines: string[]) => `يحتوي على:\n${lines.join("\n")}`;
+/**
+ * The same text, whatever order its lines are in: bundle_components has no
+ * fixed order when it is read back, so neither has the text built from it.
+ */
+const sameLines = (a: string, b: string) => {
+  const norm = (t: string) =>
+    t
+      .replace(/\r/g, "")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .sort()
+      .join("\n");
+  return norm(a) === norm(b);
+};
+
+/** The automatic description the bundle had before this save, from its stored components. */
+async function previousAutoDescription(itemId: string): Promise<string | null> {
+  const sb = getServerSupabase();
+  const { data: old } = await sb.from("bundle_components").select("component_item_id,quantity").eq("bundle_item_id", itemId);
+  const rows = (old ?? []) as Row[];
+  if (!rows.length) return null;
+  const { data: items } = await sb
+    .from("inventory_items")
+    .select("id,product_name,variant_title")
+    .in("id", rows.map((r) => s(r.component_item_id)));
+  const byId = new Map(((items ?? []) as Row[]).map((r) => [s(r.id), r]));
+  return autoDescription(
+    rows.map((r) => {
+      const c = byId.get(s(r.component_item_id)) ?? {};
+      return includeLine(r.quantity, c.product_name, c.variant_title);
+    }),
+  );
+}
+
 async function uniqueHandle(base: string, ownProductId: string | null): Promise<string> {
   const sb = getServerSupabase();
   const root = handleize(base) || "bundle";
@@ -155,10 +194,13 @@ export async function saveBundle(input: BundleInput): Promise<R<{ itemId: string
     if (nested?.length) return { ok: false, error: "bundle_in_bundle" };
     const listTotal = comps.reduce((a, c) => a + n(c.price) * (parts.get(s(c.id)) ?? 1), 0);
 
-    const includes = comps
-      .map((c) => `• ${parts.get(s(c.id))}× ${s(c.product_name)}${c.variant_title && c.variant_title !== "Default Title" ? ` (${s(c.variant_title)})` : ""}`)
-      .join("\n");
-    const description = s(input.description).trim() || `يحتوي على:\n${includes}`;
+    const auto = autoDescription(comps.map((c) => includeLine(parts.get(s(c.id)), c.product_name, c.variant_title)));
+    // Written for the merchant when the field is empty, and rewritten when it
+    // still holds the text written for the previous components (a quantity
+    // or a piece changed). Anything a person typed is kept as it is.
+    const typed = s(input.description).trim();
+    const before = typed && input.itemId ? await previousAutoDescription(input.itemId) : null;
+    const description = !typed || (before && sameLines(typed, before)) ? auto : typed;
 
     let itemId = input.itemId ?? null;
     let productId: string | null = null;
