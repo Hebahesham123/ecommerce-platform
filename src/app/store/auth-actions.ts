@@ -6,16 +6,17 @@ import { setSession, getSessionPhone, clearSession } from "@/lib/store-session";
 import { sendOtp, verifyOtp, type ActionResult } from "./actions";
 import { accountFor, type Account } from "@/lib/account-service";
 import { clientIp, hit, LIMITS } from "@/lib/rate-limit";
+import { deliverOtp } from "@/lib/otp-delivery";
 
 export type { AccountOrder, Account } from "@/lib/account-service";
 
 /**
  * Phone-based customer accounts.
  *
- * Verification is delegated entirely to the existing n8n workflow via sendOtp /
- * verifyOtp — this module never generates or delivers a code itself. A phone
- * counts as verified when it has a row in `verified_phones`, which is exactly
- * what checkout already relies on.
+ * Sign up and sign in both prove the number with a code (lib/otp-delivery
+ * sends it, n8n delivers it), and only verifyOtp signs anyone in. A phone
+ * counts as verified when it has a row in `verified_phones`, which is what
+ * checkout relies on to skip asking a returning customer again.
  */
 
 async function isVerified(phone: string): Promise<boolean> {
@@ -117,15 +118,19 @@ export async function completeSignup(
 }
 
 /**
- * Log in with a phone number alone — no code, as specified.
+ * Step 1 of signing in: send a code to a number we already have.
  *
- * Any number we already have counts, not just ones carrying a verified_phones
- * row: a customer with orders on file is not a new sign-up. Genuinely unknown
- * numbers are still reported back so the caller can route into sign up.
+ * Knowing a phone number is not enough to open someone's account (their
+ * orders, addresses and points), so every sign-in proves the number with a
+ * WhatsApp / SMS code; step 2 is verifyOtp, which is what signs in. Any number
+ * we already have counts, not just ones carrying a verified_phones row: a
+ * customer with orders on file is not a new sign-up. Unknown numbers are
+ * reported back so the page can route into sign up.
  */
-export async function loginWithPhone(
+export async function startLogin(
   phone: string,
-): Promise<ActionResult<{ phone: string }>> {
+  channel: "whatsapp" | "sms" = "whatsapp",
+): Promise<ActionResult<{ sent: boolean }>> {
   if (!isSupabaseConfigured()) return { ok: false, error: "not_configured" };
   const ph = normalizePhone(phone);
   if (ph.replace(/\D/g, "").length < 12) return { ok: false, error: "invalid_phone" };
@@ -138,8 +143,7 @@ export async function loginWithPhone(
 
   try {
     if (!(await isKnownCustomer(ph))) return { ok: false, error: "not_registered" };
-    await setSession(ph);
-    return { ok: true, data: { phone: ph } };
+    return deliverOtp(ph, channel);
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

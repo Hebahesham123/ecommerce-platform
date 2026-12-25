@@ -35,21 +35,7 @@ export function SignIn({ ar, onDone }: { ar: boolean; onDone: (phone: string) =>
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
-  /**
-   * Sign in a number the store already knows — no code involved.
-   *
-   * It says so before it does it: signing someone in silently, while they
-   * stand there expecting a code, looks identical to nothing happening.
-   */
-  async function login(p: string) {
-    const res = await api.post<{ token: string; phone: string }>("/auth/login", { phone: p });
-    if (!res.ok) return setErr(res.error);
-    setToken(res.data.token, res.data.phone);
-    // Long enough to read, short enough not to feel like a wait.
-    setTimeout(() => onDone(res.data.phone), 1000);
-  }
-
-  /** Step one: is this number one we know? Nothing is sent here. */
+  /** Step one: check the number (nothing is sent). Every sign-in then proves it with a code. */
   async function check() {
     setBusy(true);
     setErr(null);
@@ -58,14 +44,6 @@ export function SignIn({ ar, onDone }: { ar: boolean; onDone: (phone: string) =>
     setBusy(false);
     if (!res.ok) return setErr(res.error);
 
-    if (res.data.status === "already_verified") {
-      setNote(
-        ar
-          ? "هذا الرقم موثَّق بالفعل — لا حاجة لكود. جارٍ تسجيل دخولك…"
-          : "This number is already verified — no code needed. Signing you in…",
-      );
-      return login(res.data.phone);
-    }
     setStage("channel");
   }
 

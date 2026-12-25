@@ -20,7 +20,7 @@ const page = (name: string) => PAGE.replace("__STORE_NAME__", esc(name.toUpperCa
 
 const PAGE = `<!doctype html><html lang="ar" dir="auto"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Signed out · تم تسجيل الخروج</title>
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f4f2ef;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a}main{width:100%;max-width:380px;margin:16px;background:#fff;border-radius:12px;padding:32px 28px;box-shadow:0 1px 3px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);text-align:center}h1{font-size:20px;margin:0 0 6px}p{color:#616161;font-size:14px;line-height:1.6;margin:0 0 4px}a{display:block;margin-top:20px;background:#2b1b10;color:#fff;text-decoration:none;border-radius:8px;padding:13px;font-weight:600;font-size:15px}.b{letter-spacing:.18em;font-weight:600;color:#2b1b10;margin-bottom:22px}</style></head>
-<body><main><div class="b">__STORE_NAME__</div><h1>تم تسجيل الخروج · Signed out</h1><p>تم تسجيل خروجك من لوحة التحكم.</p><p>You've signed out of the dashboard.</p><a href="/">تسجيل الدخول مرة أخرى · Sign in again</a></main></body></html>`;
+<body><main><div class="b">__STORE_NAME__</div><h1>تم تسجيل الخروج · Signed out</h1><p>تم تسجيل خروجك من لوحة التحكم.</p><p>You've signed out of the dashboard.</p><a href="/admin-login">تسجيل الدخول مرة أخرى · Sign in again</a></main></body></html>`;
 
 export async function GET() {
   if (sessionLoginOn()) {

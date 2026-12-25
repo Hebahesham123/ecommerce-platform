@@ -20,7 +20,6 @@ import { IcCopy, IcAlert } from "@/components/icons";
 const ROUTES: { method: string; path: string; ar: string; en: string; auth: boolean }[] = [
   { method: "POST", path: "/auth/request-code", ar: "فحص الرقم، ثم إرسال الكود بالقناة المختارة", en: "Check the number, then send a code on the chosen channel", auth: false },
   { method: "POST", path: "/auth/verify", ar: "التحقق من الكود وإصدار توكن", en: "Check the code, return a token", auth: false },
-  { method: "POST", path: "/auth/login", ar: "دخول رقم معروف وإصدار توكن", en: "Sign in a known number, return a token", auth: false },
   { method: "GET", path: "/me", ar: "بيانات العميل وطلباته", en: "Profile and order history", auth: true },
   { method: "GET", path: "/home", ar: "الصفحة الرئيسية كاملة في نداء واحد", en: "The whole front page in one request", auth: false },
   { method: "GET", path: "/theme", ar: "مظهر التطبيق وأقسام صفحته الرئيسية", en: "The app's brand and its home-screen blocks", auth: false },
@@ -123,8 +122,8 @@ export function ConnectPage() {
           <Step n={1} title={ar ? "افحصي الرقم" : "Check the number"}>
             <code className="font-mono text-xs" dir="ltr">POST /auth/request-code</code>{" "}
             {ar
-              ? "بالرقم وحده — لا يُرسل شيء. الرد إمّا already_verified (سجّلي الدخول مباشرة بلا كود) أو needs_code."
-              : "with the phone alone — nothing is sent. The reply is already_verified (sign straight in, no code) or needs_code."}
+              ? "بالرقم وحده — لا يُرسل شيء. الرد needs_code: كل دخول يحتاج كوداً، للعملاء الجدد والحاليين."
+              : "with the phone alone — nothing is sent. The reply is needs_code: every sign-in needs a code, new and existing customers alike."}
           </Step>
           <Step n={2} title={ar ? "اسألي عن القناة، ثم أرسلي" : "Ask how, then send"}>
             {ar
@@ -149,8 +148,8 @@ export function ConnectPage() {
           <IcAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
             {ar
-              ? "‏/auth/login يدخل أي رقم يعرفه المتجر بدون كود — هذه سياسة الموقع نفسها. إذا أردتِ أن يكون التطبيق أكثر تشدّداً، استخدمي مسار الكود فقط."
-              : "Note that /auth/login signs in any number the store already knows, with no code — the same passwordless rule the website uses. If you want the app to be stricter than the website, use the code path only and don't ship the login call."}
+              ? "‏/auth/login (الدخول بالرقم وحده) أُلغي ويرد code_required. معرفة رقم شخص لا تكفي لفتح طلباته وعناوينه ونقاطه — الموقع يطلب الكود أيضاً. لا يمكن طلب كود جديد لنفس الرقم قبل دقيقة (resend_too_soon)."
+              : "/auth/login (signing in with the number alone) is gone and answers code_required: knowing someone's number must not open their orders, addresses and points, and the website asks for the code too. A new code for the same number can't be asked for within a minute (resend_too_soon)."}
           </span>
         </div>
       </Card>

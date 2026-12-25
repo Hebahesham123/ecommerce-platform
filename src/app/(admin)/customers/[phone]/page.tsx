@@ -23,6 +23,7 @@ import {
 } from "@/components/icons";
 import { getCustomerProfile, type CustomerProfile, type TimelineItem } from "../tracking-actions";
 import { ExclusiveOffers } from "./exclusive-offers";
+import { ForgetCustomer } from "./forget-customer";
 import { JourneyView } from "@/components/journey-view";
 import type { Journey } from "@/lib/analytics-reports";
 import { customerJourneyAction } from "../../analytics/report-actions";
@@ -353,6 +354,8 @@ export default function CustomerPage({ params }: { params: Promise<{ phone: stri
           <div className="card p-6 text-center text-sm text-ink-soft">{journeyError ?? (ar ? "جارٍ التحميل…" : "Loading…")}</div>
         )}
       </div>
+
+      <ForgetCustomer phone={data.phone || phone} name={data.name} ar={ar} />
     </>
   );
 }

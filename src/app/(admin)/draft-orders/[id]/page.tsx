@@ -26,6 +26,11 @@ import {
 /** What the catalogue says about a line's product right now. */
 type Live = { available: number; tracked: boolean; price: number };
 
+/** The customer's text fields, as typed (or filled by the browser) on screen. */
+const CUSTOMER_FIELDS = ["customerName", "phone", "email", "governorate", "city", "address", "note"] as const;
+type CustomerField = (typeof CUSTOMER_FIELDS)[number];
+type CustomerForm = Record<CustomerField, string>;
+
 export default function DraftOrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { lang } = useI18n();
@@ -38,6 +43,10 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  // What is on screen. The browser's autofill changes these without the field
+  // ever being focused, so saving only on blur lost it — kept here instead,
+  // and everything unsaved is written before the order is completed.
+  const [form, setForm] = useState<CustomerForm | null>(null);
 
   const load = useCallback(async () => {
     const res = await getDraftOrder(id);
@@ -48,6 +57,35 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Filled once from the saved draft; after that the screen is the truth.
+  const draftId = draft?.id;
+  useEffect(() => {
+    if (!draft || form) return;
+    setForm(Object.fromEntries(CUSTOMER_FIELDS.map((f) => [f, String(draft[f] ?? "")])) as CustomerForm);
+  }, [draftId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The customer fields that differ from what the server has. */
+  function unsaved(): Partial<CustomerForm> {
+    if (!draft || !form) return {};
+    const out: Partial<CustomerForm> = {};
+    for (const f of CUSTOMER_FIELDS) if (form[f] !== String(draft[f] ?? "")) out[f] = form[f];
+    return out;
+  }
+
+  /** One customer field: kept on screen as typed, saved when she leaves it. */
+  function bind(f: CustomerField) {
+    return {
+      value: form?.[f] ?? String(draft?.[f] ?? ""),
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+        const value = e.target.value;
+        setForm((cur) => ({ ...(cur ?? ({} as CustomerForm)), [f]: value }));
+      },
+      onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+        if (e.target.value !== String(draft?.[f] ?? "")) void patch({ [f]: e.target.value });
+      },
+    };
+  }
 
   // The catalogue, once, for availability and for "the price has moved since
   // you added this". The picker loads the same cached call.
@@ -89,6 +127,10 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
   async function addLine(v: PickedVariant) {
     if (!draft) return;
     setPicking(false);
+    if (v.tracked && v.available <= 0) {
+      setErr("out_of_stock");
+      return;
+    }
     setErr(null);
     const res = await setDraftLine(draft.id, {
       itemId: v.itemId,
@@ -105,6 +147,16 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
 
   async function changeLine(lineId: string, p: { unitPrice?: number; quantity?: number }) {
     if (!draft) return;
+    // No more than is in stock: the order would be refused at completion anyway.
+    if (p.quantity != null) {
+      const line = draft.lines.find((l) => l.id === lineId);
+      const k = line?.itemId ? live.get(line.itemId) : undefined;
+      if (k?.tracked && p.quantity > k.available) {
+        setErr(`only_available:${k.available}`);
+        await load();
+        return;
+      }
+    }
     setErr(null);
     const res = await setDraftLine(draft.id, { lineId, ...p });
     if (!res.ok) setErr(res.error);
@@ -120,20 +172,28 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
 
   async function complete() {
     if (!draft) return;
-    const warn = short.length
-      ? ar
-        ? `\n\nتحذير: ${short.length} سطر غير متاح بالكمية المطلوبة.`
-        : `\n\nWarning: ${short.length} line(s) do not have enough stock.`
-      : "";
-    const question =
-      (ar
-        ? `تحويل ${draft.draftNumber} إلى طلب حقيقي بقيمة ${egp(draft.total, lang)}؟ سيتم حجز المخزون.`
-        : `Turn ${draft.draftNumber} into a real order for ${egp(draft.total, lang)}? The stock will be reserved.`) +
-      warn;
+    if (short.length) {
+      setErr("short_stock");
+      return;
+    }
+    const question = ar
+      ? `تحويل ${draft.draftNumber} إلى طلب حقيقي بقيمة ${egp(draft.total, lang)}؟ سيتم حجز المخزون.`
+      : `Turn ${draft.draftNumber} into a real order for ${egp(draft.total, lang)}? The stock will be reserved.`;
     if (!window.confirm(question)) return;
 
     setBusy(true);
     setErr(null);
+    // Whatever is on screen but not yet saved (autofill, or a field still
+    // focused) is written first, so the order gets exactly what she sees.
+    const pending = unsaved();
+    if (Object.keys(pending).length) {
+      const saved = await updateDraftOrder(draft.id, pending);
+      if (!saved.ok) {
+        setBusy(false);
+        setErr(saved.error);
+        return;
+      }
+    }
     const res = await completeDraftOrder(draft.id);
     setBusy(false);
     if (!res.ok) {
@@ -223,6 +283,18 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
                   ? ar
                     ? "رقم العميلة مطلوب"
                     : "The customer's phone is needed"
+                  : err === "out_of_stock"
+                    ? ar
+                      ? "هذا المنتج نفد من المخزون — لا يمكن إضافته"
+                      : "This product is out of stock — it can't be added"
+                  : err.startsWith("only_available:")
+                    ? ar
+                      ? `المتاح ${err.split(":")[1]} فقط`
+                      : `Only ${err.split(":")[1]} in stock`
+                  : err === "short_stock"
+                    ? ar
+                      ? "أحد الأسطر أكثر من المتاح — قلّلي الكمية أو احذفيه أولاً"
+                      : "A line asks for more than is in stock — lower it or remove it first"
                   : err.startsWith("insufficient_stock")
                     ? ar
                       ? "المخزون لا يكفي لأحد الأسطر — لم يتم إنشاء الطلب"
@@ -325,6 +397,8 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
                         disabled={completed}
                         onBlur={(e) => {
                           const v = Math.round(Number(e.target.value));
+                          // Refused (too many, or not a number): the box shows the saved quantity again.
+                          if (!(v > 0) || (k?.tracked && v > k.available)) e.target.value = String(l.quantity);
                           if (v > 0 && v !== l.quantity) void changeLine(l.id, { quantity: v });
                         }}
                         className="inp h-9 w-16 text-center"
@@ -362,8 +436,8 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
           {short.length > 0 && !completed && (
             <p className="mt-3 rounded-xl bg-rose-50 p-3 text-xs text-rose-700">
               {ar
-                ? `${short.length} سطر بكمية أكبر من المتاح. المخزون يُحجز عند التحويل، فقد يُرفض الطلب.`
-                : `${short.length} line(s) ask for more than is available. Stock is only reserved when you complete, so completion may be refused.`}
+                ? `${short.length} سطر بكمية أكبر من المتاح. قلّلي الكمية أو احذفي السطر قبل تحويل المسودة إلى طلب.`
+                : `${short.length} line(s) ask for more than is in stock. Lower the quantity or remove the line before completing the order.`}
             </p>
           )}
         </Card>
@@ -376,59 +450,52 @@ export default function DraftOrderPage({ params }: { params: Promise<{ id: strin
             </h2>
             <Field label={ar ? "الاسم" : "Name"}>
               <input
-                defaultValue={draft.customerName}
+                {...bind("customerName")}
                 disabled={completed}
-                onBlur={(e) => void patch({ customerName: e.target.value })}
                 className="inp"
               />
             </Field>
             <Field label={ar ? "الموبايل" : "Phone"}>
               <input
-                defaultValue={draft.phone}
+                {...bind("phone")}
                 disabled={completed}
-                onBlur={(e) => void patch({ phone: e.target.value })}
                 className="inp"
                 dir="ltr"
               />
             </Field>
             <Field label={ar ? "البريد (اختياري)" : "Email (optional)"}>
               <input
-                defaultValue={draft.email}
+                {...bind("email")}
                 disabled={completed}
-                onBlur={(e) => void patch({ email: e.target.value })}
                 className="inp"
                 dir="ltr"
               />
             </Field>
             <Field label={ar ? "المحافظة" : "Governorate"}>
               <input
-                defaultValue={draft.governorate}
+                {...bind("governorate")}
                 disabled={completed}
-                onBlur={(e) => void patch({ governorate: e.target.value })}
                 className="inp"
               />
             </Field>
             <Field label={ar ? "المدينة" : "City"}>
               <input
-                defaultValue={draft.city}
+                {...bind("city")}
                 disabled={completed}
-                onBlur={(e) => void patch({ city: e.target.value })}
                 className="inp"
               />
             </Field>
             <Field label={ar ? "العنوان" : "Address"}>
               <input
-                defaultValue={draft.address}
+                {...bind("address")}
                 disabled={completed}
-                onBlur={(e) => void patch({ address: e.target.value })}
                 className="inp"
               />
             </Field>
             <Field label={ar ? "ملاحظة" : "Note"}>
               <input
-                defaultValue={draft.note}
+                {...bind("note")}
                 disabled={completed}
-                onBlur={(e) => void patch({ note: e.target.value })}
                 className="inp"
               />
             </Field>

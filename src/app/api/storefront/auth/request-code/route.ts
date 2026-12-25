@@ -1,4 +1,4 @@
-import { isPhoneVerified, sendOtp } from "@/app/store/actions";
+import { deliverOtp } from "@/lib/otp-delivery";
 import { bodyOf, fail, fromResult, ok, str } from "@/lib/api/http";
 import { normalizePhone } from "@/lib/phone";
 
@@ -6,30 +6,20 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Check a number, then — separately — send it a code.
+ * Step 1 of signing in or up in the app: check a number, then send it a code.
  *
- * Two steps in one endpoint, told apart by whether you have said how to
- * deliver:
- *
- *   no `channel`  → a check. Nothing is sent.
- *       already_verified  we know this number; sign in, no code needed
- *       needs_code        new to us; ask how they want it, then call again
+ *   no `channel`  → nothing is sent.
+ *       needs_code        ask WhatsApp or SMS, then call again with `channel`
+ *     (`already_verified`, which used to sign a known number in with no code,
+ *      is never returned any more: every sign-in proves the number.)
  *
  *   `channel`     → send it.
  *       sent              a code is on its way
  *       not_delivered     the webhook refused; do not sit on a code screen
+ *       resend_too_soon   (error) a code went out under a minute ago
  *
- * They are separate because the shopper picks WhatsApp or SMS, and a code that
- * goes out before they have chosen makes the choice a lie. And because the
- * three outcomes used to be one: `sendOtp` returns `sent: true` both when a
- * code went out AND when the number is already verified, in which case it
- * deliberately sends nothing — the website uses that to avoid asking a
- * returning customer to prove themselves twice. An app reading only "ok" shows
- * a code screen and waits forever for a message nobody sent, which is exactly
- * what it did.
- *
- * Delivery is still n8n's, so a number verified in the app is verified on the
- * website too.
+ * Step 2 is /auth/verify, the only place a token is handed out. The website
+ * signs in the same way, and a number verified here is verified there too.
  */
 export async function POST(request: Request) {
   const body = await bodyOf(request);
@@ -39,17 +29,11 @@ export async function POST(request: Request) {
   const normalized = normalizePhone(phone);
   if (normalized.replace(/\D/g, "").length < 12) return fail("invalid_phone");
 
-  // Asked before anything is sent, so a verified number is never told to wait
-  // for something that was never going to arrive.
-  if (await isPhoneVerified(normalized)) {
-    return ok({ status: "already_verified" as const, phone: normalized });
-  }
-
   const asked = str(body.channel, 12);
   if (!asked) return ok({ status: "needs_code" as const, phone: normalized });
 
   const channel = asked === "sms" ? "sms" : "whatsapp";
-  const res = await sendOtp(normalized, channel);
+  const res = await deliverOtp(normalized, channel);
   if (!res.ok) return fromResult(res);
 
   return ok({

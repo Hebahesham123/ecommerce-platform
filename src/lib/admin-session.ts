@@ -90,9 +90,13 @@ export async function checkPassword(user: string, password: string): Promise<boo
   return userOk && passOk;
 }
 
+/** Where signing in lands when there is nowhere better to go back to. The
+ *  site's own address ("/") is the shop now, not the dashboard. */
+export const ADMIN_HOME = "/dashboard";
+
 /** A same-site path to go back to after signing in, never another site. */
 export function safeNext(raw: string | null | undefined): string {
   const v = String(raw ?? "");
-  if (!v.startsWith("/") || v.startsWith("//") || v.includes("\\") || v.startsWith("/admin-login") || v.startsWith("/api/")) return "/";
+  if (v === "/" || !v.startsWith("/") || v.startsWith("//") || v.includes("\\") || v.startsWith("/admin-login") || v.startsWith("/api/")) return ADMIN_HOME;
   return v.slice(0, 500);
 }
